@@ -1,0 +1,25 @@
+{
+  "name": "@tucana/source-control-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@tucana/source-control-azure-devops": "workspace:*",
+    "@tucana/source-control-bitbucket": "workspace:*",
+    "@tucana/source-control-core": "workspace:*",
+    "@tucana/source-control-cursor-origin": "workspace:*",
+    "@tucana/source-control-forgejo": "workspace:*",
+    "@tucana/source-control-gitcafe": "workspace:*",
+    "@tucana/source-control-github": "workspace:*",
+    "@tucana/source-control-gitlab": "workspace:*",
+    "@tucana/source-control-tanstack-source": "workspace:*"
+  }
+}

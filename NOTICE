@@ -1,0 +1,19 @@
+Tucana Code — Attribution & Transparency Notice
+
+This project (Tucana Code) is an independent open-source software distribution
+licensed under the MIT License. It is NOT affiliated with, endorsed by, or
+maintained by T3 Tools, Inc.
+
+Upstream Source Attribution:
+- Initial codebase derived from the MIT-licensed source code of
+  pingdotgg/t3code at commit 16858030aab2d7d2df8c6bcc3031df68a96f76a5
+  (Copyright (c) 2026 T3 Tools Inc.).
+
+Modifications & Clean-Room Audit:
+- All T3 Tools, Inc. trademarks, logos, icons, domains (t3.codes, app.t3.codes),
+  and T3 Connect / Clerk hosted relay configurations have been removed.
+- Native mobile apps (apps/mobile), desktop Electron packaging (apps/desktop),
+  marketing site (apps/marketing), and cloud relay infrastructure (infra/)
+  were pruned.
+- Outbound product analytics (PostHog ingest) and OTLP/Axiom relay trace
+  exporters were removed and verified inert (zero telemetry).

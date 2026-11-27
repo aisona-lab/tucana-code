@@ -1,0 +1,64 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "rules": { "types": "off", "nsTypes": "off" },
+  "ignoreBinaries": ["file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
+  "workspaces": {
+    ".": {
+      "project": ["*.{js,mjs,cjs,ts,mts,cts}"]
+    },
+    "scripts": {
+      "entry": [
+        "knip-schemas.ts",
+        "setup-worktree.ts",
+        "prepare-server-compile-cache.cjs"
+      ],
+      "ignoreDependencies": ["esbuild"],
+      "ignore": [".knip-test-*/**"]
+    },
+    "apps/server": {
+      "entry": [
+        "src/bin.ts!",
+        "src/claude-history-worker.ts!",
+        "src/process-launcher.ts!",
+        "scripts/cli.ts",
+        "scripts/probe-claude-fork-local-rollback-replay.ts",
+        "scripts/update-test-shard-weights.ts",
+        "scripts/verify-background-live.ts",
+        "src/provider/testFixtures/*.mjs",
+        "graphql.config.ts"
+      ],
+      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      "ignoreDependencies": [
+        "@effect/platform-node-shared",
+        "@tucana/web",
+        "ffi-rs",
+        "transcribe-cpp"
+      ]
+    },
+    "apps/web": {
+      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] }
+    },
+    "packages/*": {
+      "includeEntryExports": true
+    },
+    "packages/effect-acp": {
+      "includeEntryExports": true,
+      "entry": ["test/fixtures/*.ts"],
+      "ignoreIssues": { "src/_generated/**": ["exports", "types"] }
+    },
+    "packages/effect-codex-app-server": {
+      "includeEntryExports": true,
+      "entry": ["test/fixtures/*.ts"],
+      "ignoreIssues": { "src/_generated/**": ["exports", "types"] }
+    },
+    "packages/issue-tracker-linear": {
+      "entry": ["graphql.config.ts"],
+      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] }
+    },
+    "packages/source-control-github": {
+      "entry": ["graphql.config.ts", "scripts/measure-pr-preview.ts"],
+      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] }
+    }
+  }
+}
