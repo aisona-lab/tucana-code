@@ -5,6 +5,15 @@
   "private": false,
   "license": "MIT",
   "type": "module",
+  "homepage": "https://github.com/aisona-lab/tucana-code#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aisona-lab/tucana-code.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/aisona-lab/tucana-code/issues"
+  },
   "bin": {
     "tucana-code": "./dist/bin.mjs"
   },

@@ -99,7 +99,7 @@ Every decision is written locally to `~/.tucana-code/traces/decision-trace.jsonl
 npx tucana-code trace summary --currency MXN
 ```
 
-Validate, review, measure ECE/Brier calibration, and export SFT JSONL datasets locally with [`tucana-lab`](https://github.com/tucana-ai/tucana-lab):
+Validate, review, measure ECE/Brier calibration, and export SFT JSONL datasets locally with [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) ([`tucana-code`](https://github.com/aisona-lab/tucana-code)):
 
 ```bash
 python3 /path/to/tucana-lab/python/tucana_lab_worker/cli.py validate-traces ~/.tucana-code/traces/decision-trace.jsonl

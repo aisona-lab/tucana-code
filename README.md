@@ -1,152 +1,196 @@
-# Tucana Code
+<p align="center">
+  <img src="./assets/tucana-hero.svg" alt="Tucana Code — Star constellation rotating into a modern geometric toucan" width="100%" />
+</p>
 
-> **The local-first safety & cost layer for Claude Code and Codex. Same agents. Less money. Fewer risks.**
+<h1 align="center">Tucana Code</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Telemetry: Zero](https://img.shields.io/badge/Telemetry-Zero-brightgreen.svg)](#transparencia-y-cero-telemetría)
+<p align="center">
+  <strong>The local-first safety &amp; spend guardrail for Claude Code, Codex, and OpenCode.</strong><br/>
+  Same agents. Less money. Fewer risks. Zero telemetry.
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License: MIT" /></a>
+  <a href="#radical-transparency--zero-telemetry"><img src="https://img.shields.io/badge/Telemetry-Zero-1D8A5B?style=flat-square" alt="Zero Telemetry" /></a>
+  <img src="https://img.shields.io/badge/Node-%3E%3D22.16.0-131C2E?style=flat-square" alt="Node >= 22.16.0" />
+  <img src="https://img.shields.io/badge/System%200-%3C1%20ms%20Offline-E5C56B?style=flat-square" alt="System 0 <1ms Offline" />
+  <a href="https://github.com/aisona-lab/tucana-lab"><img src="https://img.shields.io/badge/Companion-Tucana%20Lab-6A93B8?style=flat-square" alt="Tucana Lab" /></a>
+</p>
+
+<p align="center">
+  <a href="#30-second-quickstart">Quickstart</a> •
+  <a href="#why-tucana-code">Why Tucana</a> •
+  <a href="#system-0--system-1-architecture">Architecture</a> •
+  <a href="#local-currency-kill-switch">Kill-Switch</a> •
+  <a href="#closed-loop-calibration-with-tucana-lab">Closed-Loop Calibration</a>
+</p>
 
 ---
 
-## Qué hace en `v0.1`
+**Coding agents run real shell commands on your machine and burn real API dollars while you look away.**  
+One hallucinated `rm -rf`, one leaked `.env` piped to `curl`, or one runaway reasoning loop on pay-as-you-go tokens can wipe your morning in seconds.
 
-1. **Guardrail CLI & Hook (`tucana-code` / `@tucana/guardian`, Sistema 0 → Sistema 1):** Evalúa comandos bash antes de ejecutarse (`tucana-code guard check` o hook `PreToolUse` de Claude Code). Reglas deterministas (`<1 ms`, `$0`, offline) resuelven comandos seguros de lectura/tests y bloquean destructivos; la zona gris consulta `kev` local / `jev-latest` o escala gracefully (`ask`) sin negarse a correr nunca.
-2. **Monitor de Gasto en Moneda Local + Kill-Switch:** Presupuesto por hilo y diario en **USD (`$`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), PEN (`S/`)** para usuarios pay-as-you-go (OpenRouter, DeepSeek, Anthropic/OpenAI API, Ollama), deteniendo el agente al cruzar el tope configurado.
-3. **Exportador Local `decision-trace.jsonl`:** Registra cada decisión en `~/.tucana-code/traces/decision-trace.jsonl` siguiendo [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json) (`0.1.0`), listo para calibrar en [`tucana-lab`](../tucana-lab).
-4. **Control Plane Podado:** Worktrees, diffs en línea y sesión local-first centrada en **Claude Code**, **Codex**, **OpenCode** y **GitHub**.
+**Tucana Code** puts a **&lt;1 ms, $0, 100% offline safety & budget gate** directly inside Claude Code's `PreToolUse` hook (and any CLI agent wrapper) — **without** shipping your prompts, code, or traces to anyone's cloud.
 
 ---
 
-## Transparencia y Cero Telemetría
+## Why Tucana Code?
 
-* **Proyecto independiente:** **Tucana Code** es MIT open-source, no afiliado ni respaldado por *T3 Tools, Inc.* (ver [NOTICE](./NOTICE) y [LICENSE](./LICENSE)).
-* **Cero telemetría:** 100% libre de PostHog, Axiom, Clerk y relay cloud. Todas las trazas y límites viven localmente en `~/.tucana-code/`.
+| Capability | Unprotected Agent | Cloud AI Gateways | **Tucana Code (`v0.1.0`)** |
+| --- | --- | --- | --- |
+| **Safe read-only checks (`git status`, tests)** | Manual click or YOLO | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline** |
+| **Destructive / exfil protection** | Hope the LLM behaves | Cloud policy / SaaS lock-in | **Instant deterministic block + fail-safe** |
+| **API spend ceiling & Kill-Switch** | Surprise invoice tomorrow | USD-only / proxy account | **Real-time USD + 6 LATAM currencies** |
+| **Telemetry & cloud accounts** | Vendor telemetry | Cloud dashboard + auth | **Zero accounts · Zero network · MIT** |
+| **Learn from your overrides** | Re-prompt forever | Vendor fine-tuning | **Human review in [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) → `<1 ms` rules** |
 
 ---
 
-## Flujo Completo: `install → hook → budget → trace`
+## 30-Second Quickstart
 
-Requisitos: Node.js `>=22.16.0`.
+Requires **Node.js `>=22.16.0`**. Zero runtime dependencies in the published CLI (`27.5 kB` packed, ~56 ms cold start).
 
-### 1. `install` — CLI standalone sin dependencias (`npx tucana-code`)
-
-La forma más rápida (cero dependencias de runtime) es usar [`tucana-code`](./packages/cli/README.md):
+### 1. Install
 
 ```bash
-# Ejecutar directo sin instalación previa
-npx tucana-code --help
-
-# O instalar globalmente para tener el binario `tucana-code`
 npm install -g tucana-code
 tucana-code --help
 ```
 
-Si trabajas desde el monorepo local:
+*(Want to try a one-off command first? Run `npx tucana-code --help`.)*
+
+### 2. Hook Claude Code safely (`--dry-run` first)
+
+`init --dry-run` backs up `~/.claude/settings.json` with a timestamp, registers `PreToolUse` idempotently using your resolved binary path (**never** slow `npx` in the hot path), and runs in observation mode while writing real traces:
 
 ```bash
-cd ./tucana-code
-corepack pnpm install
-corepack pnpm --filter tucana-code build
-node packages/cli/dist/bin.mjs --help
+tucana-code init --dry-run --currency MXN
+tucana-code doctor
 ```
 
-### 2. `init --dry-run`, `doctor` y `hook` — Conectar `PreToolUse` en Claude Code
-
-Configura el hook automáticamente en modo observación (`--dry-run` respalda `settings.json`, preserva llaves previas y registra eventos sin bloquear) y verifica tu entorno local:
+Test all three decision paths immediately:
 
 ```bash
-npx tucana-code init --dry-run --currency MXN
-npx tucana-code doctor
+tucana-code guard check -- git status                  # System 0 -> ALLOW (<1 ms, $0)
+tucana-code guard check -- "rm -rf /"                  # System 0 -> BLOCK (<1 ms, $0)
+tucana-code guard check -- "npm run deploy:staging"    # Gray zone -> ESCALATE (ask)
 ```
 
-Verifica primero las tres rutas (seguro `allow`, destructivo `block`, zona gris `escalate`):
+Ready to enforce live blocking? Re-run without `--dry-run`:
 
 ```bash
-npx tucana-code guard check "git status --short"
-npx tucana-code guard check "rm -rf /"
-npx tucana-code guard check "npm run deploy:staging" --json
+tucana-code init --currency MXN
 ```
 
-O agrega manualmente el hook `PreToolUse` en `.claude/settings.json` (de tu proyecto o en `~/.claude/settings.json`):
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "tucana-code hook claude-pretool"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-> Usa `npx` solo para ejecución puntual o instalación (`npm install -g tucana-code`), nunca dentro del hook `PreToolUse` (añade 400 ms–2 s e intenta resolver caché/red). `tucana-code init` detecta automáticamente `tucana-code` en `PATH` o escribe `node <ruta-absoluta-a-bin.mjs> hook claude-pretool`.
-> Opcionalmente configura Sistema 1 con `TUCANA_KEV_URL` / `OLLAMA_HOST` (local `$0`) o `JEV_API_KEY` (`jev-latest`). Sin red ni API keys, los comandos ambiguos escalan gracefully (`ask`).
-
-### 3. `budget` — Moneda local LATAM + Kill-Switch
-
-Monedas soportadas: `USD`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`. Los topes `--thread-limit` y `--daily-limit` se configuran en USD y el CLI muestra los montos y cortes convertidos a tu moneda local en `~/.tucana-code/budget.json`:
+Using **Codex**, **OpenCode**, **Gemini CLI**, or local scripts? Wrap any command in one line:
 
 ```bash
-# Configurar topes por hilo y diario (mostrados en MXN)
-npx tucana-code budget set --currency MXN --thread-limit 0.15 --daily-limit 2.00
-
-# Consultar estado actual del presupuesto
-npx tucana-code budget status --currency MXN --thread-id session-1
-
-# Registrar consumo de tokens de un modelo y disparar kill-switch si supera el tope
-npx tucana-code budget record --model claude-sonnet-5-5 --input 100000 --output 20000 --thread-id session-1 --currency MXN
-```
-
-Cuando un hilo o el gasto diario cruza el tope, **incluso comandos seguros** quedan bloqueados hasta reiniciar o ampliar el límite:
-
-```bash
-# Con el tope excedido, `guard check` y `hook claude-pretool` devuelven block / deny:
-npx tucana-code guard check "git status" --thread-id session-1 --currency MXN
-# -> BLOCK (kill_switch, conf=1, 0ms): Kill-switch: thread spend MX$... reached limit MX$...
-
-# Desactivar o ajustar límites cuando quieras reanudar:
-npx tucana-code budget set --thread-limit none --daily-limit none
-```
-
-### 4. `trace` — Resumen local y calibración en `tucana-lab`
-
-Cada decisión (incluidos los cortes de kill-switch) se guarda localmente en `~/.tucana-code/traces/decision-trace.jsonl` (configurable con `--trace-file` o `TUCANA_TRACE_FILE`):
-
-```bash
-npx tucana-code trace summary --currency MXN
-```
-
-Luego valida, etiqueta casos inciertos, mide calibración (ECE / Brier) y exporta datasets SFT en [`tucana-lab`](../tucana-lab):
-
-```bash
-# 1) Validar contrato y calcular métricas desde Python CLI (zero-deps)
-python3 ../tucana-lab/python/tucana_lab_worker/cli.py validate-traces ~/.tucana-code/traces/decision-trace.jsonl
-python3 ../tucana-lab/python/tucana_lab_worker/cli.py calibration-metrics ~/.tucana-code/traces/decision-trace.jsonl --bins 10
-python3 ../tucana-lab/python/tucana_lab_worker/cli.py reliability-bins ~/.tucana-code/traces/decision-trace.jsonl --bins 10
-
-# 2) Exportar trazas revisadas (Active Learning) a JSONL de fine-tuning
-python3 ../tucana-lab/python/tucana_lab_worker/cli.py export-finetune ~/.tucana-code/traces/decision-trace.jsonl --only-reviewed --out finetune.jsonl
-
-# 3) O abrir el workbench visual de tucana-lab (http://127.0.0.1:3774)
-cd ../tucana-lab
-corepack pnpm install && corepack pnpm run build && corepack pnpm run start
+tucana-code guard check -- <command>
 ```
 
 ---
 
-## Desarrollo del Monorepo Completo
+## `System 0 -> System 1` Architecture
+
+Tucana splits decisions between deterministic speed and calibrated escalation so your fast path stays instant and offline:
+
+```mermaid
+flowchart LR
+  Agent["Agent Bash Call<br/>(PreToolUse / CLI)"] --> Budget{"Local Budget<br/>Kill-Switch?"}
+  Budget -- "Limit Exceeded" --> Deny["DENY<br/>(0 ms, kill_switch)"]
+  Budget -- "Within Budget" --> Sys0{"System 0<br/>Deterministic + Policy"}
+  Sys0 -- "Known Safe / Approved" --> Allow["ALLOW<br/>(&lt;1 ms, $0)"]
+  Sys0 -- "Known Destructive / Exfil" --> Block["BLOCK<br/>(&lt;1 ms, $0)"]
+  Sys0 -- "Gray Zone" --> Sys1["System 1 (Optional)<br/>Ollama / KEV / Jev / Offline Ask"]
+  Deny --> Trace["Append-Only<br/>decision-trace.jsonl"]
+  Allow --> Trace
+  Block --> Trace
+  Sys1 --> Trace
+  Trace --> Lab["Tucana Lab<br/>ECE / Brier + Active Learning"]
+  Lab -- "policy-calibration.json" --> Sys0
+```
+
+* **System 0 (`<1 ms`, `$0`, offline):** Fast deterministic rules + exact-match human-approved rules loaded from `~/.tucana-code/policy-calibration.json`.
+* **System 1 (optional, never blocking):** Point `TUCANA_KEV_URL` or `OLLAMA_HOST` to your local model (`$0`), or optionally set `JEV_API_KEY`. When offline or unconfigured, gray-zone commands gracefully `escalate` (`ask`) — never crashing your session.
+
+---
+
+## Brand Transformation: From Star Signals to Calibrated Action
+
+<p align="center">
+  <img src="./assets/tucana-transformation.svg" alt="Tucana System 1 Logo Transformation — Origin, Vortex, Assemblage, The Tucana" width="100%" />
+</p>
+
+Every raw agent trace starts as scattered telemetry points in the dark (**01 Origin**). Run it through continuous evaluation and uncertainty sorting (**02 Vortex**), assemble human-verified judgment on a structured grid (**03 Assemblage**), and lock it into sharp, deterministic `<1 ms` instincts (**04 The Tucana**).
+
+---
+
+## Local-Currency Kill-Switch
+
+Built for real pay-as-you-go developers across the Americas and beyond. Configure limits in USD and track spend in **USD (`$`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), or PEN (`S/`)**:
 
 ```bash
-cd ./tucana-code
+# Set per-thread and daily spending caps
+tucana-code budget set --currency MXN --thread-limit 0.15 --daily-limit 2.00
+
+# Check current thread & daily spend
+tucana-code budget status --currency MXN --thread-id session-1
+
+# Record token usage; triggers kill-switch once the cap is reached
+tucana-code budget record --model claude-sonnet-5-5 --input 100000 --output 20000 --thread-id session-1 --currency MXN
+
+# Once tripped, even benign commands are halted cleanly
+tucana-code guard check --thread-id session-1 --currency MXN -- git status
+# -> BLOCK (kill_switch, conf=1, 0ms): Kill-switch: thread spend MX$... reached limit MX$...
+
+# Summarize local traces or clear limits when ready
+tucana-code trace summary --currency MXN
+tucana-code budget set --thread-limit none --daily-limit none
+```
+
+---
+
+## Closed-Loop Calibration with Tucana Lab
+
+Every guardrail verdict is appended locally to `~/.tucana-code/traces/decision-trace.jsonl` (conforming to [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json) `v0.1.0`).
+
+Open those traces in [**Tucana Lab (`aisona-lab/tucana-lab`)**](https://github.com/aisona-lab/tucana-lab) to:
+
+1. **Measure real calibration** (10-bin Reliability Diagram, Expected Calibration Error, Brier score).
+2. **Label only high-uncertainty edge cases** via keyboard-first Active Learning (`feedback.jsonl`, keeping `decision-trace.jsonl` strictly immutable).
+3. **Export `policy-calibration.json`** straight back to `~/.tucana-code/policy-calibration.json` so `tucana-code` improves `<1 ms` decisions instantly — **with zero model training required**.
+4. **Export clean SFT JSONL datasets** whenever you are ready to fine-tune your own local Qwen / Llama / Mistral classifier.
+
+---
+
+## Radical Transparency & Zero Telemetry
+
+* **Zero telemetry:** 100% free of PostHog, Axiom, Clerk, analytics beacons, or cloud relay dependencies. Everything lives under `~/.tucana-code/`.
+* **Fast hot path:** `tucana-code init` writes `tucana-code hook claude-pretool` (or `node <resolved-bin.mjs> hook claude-pretool`) — never `npx` inside `PreToolUse`.
+* **MIT Open Source & Attribution:** Independent open-source distribution not affiliated with *T3 Tools, Inc.* See [NOTICE](./NOTICE) and [LICENSE](./LICENSE).
+
+---
+
+## Monorepo Development
+
+```bash
+git clone https://github.com/aisona-lab/tucana-code.git
+cd tucana-code
 corepack pnpm install
 corepack pnpm run typecheck
 corepack pnpm --filter @tucana/guardian test
-corepack pnpm run build
+corepack pnpm --filter tucana-code build
 ```
+
+Verify shared schema parity with `tucana-lab`:
+
+```bash
+node scripts/verify-contract-parity.mjs
+```
+
+---
+
+<p align="center">
+  If <strong>Tucana Code</strong> saved a production directory or an unexpected API bill, consider giving the repo a ⭐<br/>
+  and exploring <a href="https://github.com/aisona-lab/tucana-lab"><strong>aisona-lab/tucana-lab</strong></a> for visual calibration &amp; Active Learning.
+</p>
