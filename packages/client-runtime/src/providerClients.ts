@@ -8,13 +8,7 @@ import {
 import { acpRegistryClient } from "@tucana/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@tucana/provider-core/client";
 import { modelShortName } from "@tucana/provider-core/modelShortName";
-import { cursorClient } from "@tucana/provider-cursor/client";
-import { fxClient } from "@tucana/provider-fx/client";
-import { grokClient } from "@tucana/provider-grok/client";
-import { kiroClient } from "@tucana/provider-kiro/client";
-import { museClient } from "@tucana/provider-muse/client";
 import { openCodeClient } from "@tucana/provider-opencode/client";
-import { piClient } from "@tucana/provider-pi/client";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -42,9 +36,6 @@ export const providerClients = makeProviderClientRegistry([
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
   },
-  cursorClient,
-  grokClient,
-  fxClient,
   openCodeClient,
   {
     driverKind: ProviderDriverKind.make("antigravity"),
@@ -53,9 +44,6 @@ export const providerClients = makeProviderClientRegistry([
     acpRegistryAgentIds: ["antigravity-acp"],
     settingsSchema: AntigravitySettings,
   },
-  kiroClient,
-  museClient,
-  piClient,
   acpRegistryClient,
 ]);
 

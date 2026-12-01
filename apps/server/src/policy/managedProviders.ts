@@ -16,13 +16,7 @@ import {
   type ServerSettings,
 } from "@tucana/contracts";
 import { acpRegistryClient } from "@tucana/provider-acp-registry/client";
-import { cursorClient } from "@tucana/provider-cursor/client";
-import { fxClient } from "@tucana/provider-fx/client";
-import { grokClient } from "@tucana/provider-grok/client";
-import { kiroClient } from "@tucana/provider-kiro/client";
-import { museClient } from "@tucana/provider-muse/client";
 import { openCodeClient } from "@tucana/provider-opencode/client";
-import { piClient } from "@tucana/provider-pi/client";
 import type { ProviderClientDefinition } from "@tucana/provider-core/client";
 
 interface KnownDriver {
@@ -43,13 +37,7 @@ const known = (
   ] as const;
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
-  cursorClient,
-  grokClient,
-  fxClient,
-  kiroClient,
-  museClient,
   openCodeClient,
-  piClient,
   acpRegistryClient,
 ];
 

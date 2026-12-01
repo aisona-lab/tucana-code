@@ -4,10 +4,6 @@ import {
   SecretProviderLabel,
   type SecretProviderConfig,
 } from "@tucana/contracts";
-import {
-  OnePasswordSecretProviderConfig,
-  type OnePasswordAccount,
-} from "@tucana/secret-provider-onepassword/shared/definition";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -16,19 +12,14 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
-const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
 
 export type ClassifiedSecretProvider =
-  | { readonly kind: "one_password"; readonly account: OnePasswordAccount }
+  | { readonly kind: "one_password"; readonly account: string }
   | { readonly kind: "unsupported" };
 
-/** Unknown kinds and configs that no longer decode are shown read-only; removal stays available. */
-export function classifySecretProvider(provider: SecretProviderConfig): ClassifiedSecretProvider {
-  if (provider.kind !== "one_password") return { kind: "unsupported" };
-  const decoded = decodeOnePasswordConfig(provider.config);
-  return decoded._tag === "Some"
-    ? { kind: "one_password", account: decoded.value.account }
-    : { kind: "unsupported" };
+/** External secret providers are pruned in Tucana v0.1; stored configs render read-only for cleanup. */
+export function classifySecretProvider(_provider: SecretProviderConfig): ClassifiedSecretProvider {
+  return { kind: "unsupported" };
 }
 
 /** Stable and readable in settings.json, so re-adding a provider under the same name restores its variables. */
@@ -84,11 +75,7 @@ export function secretProviderFromDraft(
   SecretProviderDraftIssues
 > {
   const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
-  const account = decodeField(
-    OnePasswordSecretProviderConfig.fields.account,
-    draft.account,
-    resolve(msg("Enter the 1Password account.")),
-  );
+  const accountError = resolve(msg("External secret providers are disabled in Tucana v0.1."));
 
   let id: SecretProviderId | null = null;
   let nameIssue: string | undefined;
@@ -101,23 +88,8 @@ export function secretProviderFromDraft(
       nameIssue = resolve(msg("A secret provider with this name exists."));
   }
 
-  if (
-    id === null ||
-    nameIssue !== undefined ||
-    Result.isFailure(label) ||
-    Result.isFailure(account)
-  ) {
-    return Result.fail({
-      ...(nameIssue === undefined ? {} : { name: nameIssue }),
-      ...(Result.isFailure(account) ? { account: account.failure } : {}),
-    });
-  }
-  return Result.succeed({
-    id,
-    config: {
-      kind: SecretProviderKind.make("one_password"),
-      label: label.success,
-      config: { account: account.success },
-    },
+  return Result.fail({
+    ...(nameIssue === undefined ? {} : { name: nameIssue }),
+    account: accountError,
   });
 }

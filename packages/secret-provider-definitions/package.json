@@ -12,7 +12,6 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "@tucana/secret-provider-core": "workspace:*",
-    "@tucana/secret-provider-onepassword": "workspace:*"
+    "@tucana/secret-provider-core": "workspace:*"
   }
 }

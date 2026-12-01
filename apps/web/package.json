@@ -40,7 +40,6 @@
     "@tucana/contracts": "workspace:*",
     "@tucana/provider-core": "workspace:*",
     "@tucana/secret-provider-definitions": "workspace:*",
-    "@tucana/secret-provider-onepassword": "workspace:*",
     "@tucana/shared": "workspace:*",
     "@tanstack/react-pacer": "^0.19.4",
     "@tanstack/react-router": "1.169.2",

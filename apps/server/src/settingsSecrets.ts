@@ -17,12 +17,7 @@ import {
 } from "@tucana/contracts";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@tucana/provider-acp-registry/client";
-import { cursorClient } from "@tucana/provider-cursor/client";
-import { grokClient } from "@tucana/provider-grok/client";
-import { kiroClient } from "@tucana/provider-kiro/client";
-import { museClient } from "@tucana/provider-muse/client";
 import { openCodeClient } from "@tucana/provider-opencode/client";
-import { piClient } from "@tucana/provider-pi/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -36,15 +31,7 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[
-    cursorClient,
-    grokClient,
-    kiroClient,
-    museClient,
-    openCodeClient,
-    piClient,
-    acpRegistryClient,
-  ].map(
+  ...[openCodeClient, acpRegistryClient].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),

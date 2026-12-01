@@ -2,8 +2,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IssueTrackerKind } from "@tucana/contracts";
-import * as JiraDriver from "@tucana/issue-tracker-jira/server/driver";
-import * as LinearDriver from "@tucana/issue-tracker-linear/server/driver";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
@@ -36,8 +34,8 @@ export function fromTrackers(
   };
 }
 
-/** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
-const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
+const STANDALONE_TRACKERS: ReadonlyArray<Effect.Effect<StandaloneIssueTrackerApi, never, never>> =
+  [];
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;

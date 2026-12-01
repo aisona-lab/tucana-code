@@ -1,36 +1,41 @@
 # SPEC.md — Tucana Code (`MVP v0.1` Alcance Congelado)
 
+> **The local-first safety & cost layer for Claude Code and Codex. Same agents. Less money. Fewer risks.**
+>
 > **Contrato de alcance para `/Users/carlos/Tucana/tucana-code`**. Ninguna funcionalidad fuera de la sección **IN** puede agregarse antes de completar y verificar `v0.1`.
 
 ---
 
-## 1. Definición del Producto
+## 1. Definición del Producto y ICP Día 1
 
-Plano de control open-source, privado y local-first para orquestar agentes de programación, potenciado con **Jev (Sistema 1)** para reducir costes de tokens en LATAM y automatizar la seguridad.
+Capa local-first de seguridad y control de gasto (CLI sidecar + hooks + UI ligera) para agentes de programación existentes (**Claude Code**, **Codex** y **OpenCode**).
 
-* **Licencia:** MIT desde el commit 0.
-* **Coste de infraestructura para el creador:** \$0 (local-first, SQLite local, sin backend cloud obligatorio).
+* **ICP Día 1:** Desarrolladores que consumen modelos mediante **API pay-as-you-go** (OpenRouter, DeepSeek, Anthropic API, OpenAI API) o fallback gratuito con Ollama, donde el control presupuestario y el bloqueo temprano generan ahorro real en dinero.
+* **Arquitectura de ejecución:** **Sistema 0 → Sistema 1**, nunca se niega a operar sin internet ni sin API keys externas:
+  1. **Sistema 0 (`<1 ms`, `$0`, 100% offline):** Reglas deterministas para comandos seguros de solo lectura/validación (`allow`) y comandos destructivos/exfiltración (`block`).
+  2. **Sistema 1 opcional (`kev` local / Ollama o `jev-latest` vía `@typesafe-ai/sdk`):** Se ejecuta únicamente sobre comandos en zona gris (`uncertain`). Si no hay motor Sistema 1 configurado o alcanzable, escala gracefully al usuario (`escalate`) y registra la traza igualmente.
+* **Licencia:** MIT desde el commit 0 (con atribución upstream a *T3 Tools Inc.* en `NOTICE`).
 * **Contrato puente compartido:** [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json) (`schema_version: "0.1.0"`).
 
 ---
 
-## 2. ✅ IN — Entra en MVP v0.1
+## 2. ✅ IN — Entra en MVP v0.1 (Lanzamiento 7–10 días)
 
 | # | Módulo | Qué hace exactamente | Criterio de "Terminado" |
 | :--- | :--- | :--- | :--- |
-| **1** | **Núcleo Limpio Tucana** | `apps/server` + `apps/web` (Web/PWA) con Git Worktrees, diffs en línea y PR en 1 clic. Sin PostHog, sin Axiom, sin marcas T3. | Levanta en local en `<10s` y verifica 0 peticiones salientes no autorizadas. |
-| **2** | **Onboarding 60s (3 Perfiles LATAM)** | Asistente ES/EN para conectar: **Gratis** (Ollama / Gemini Free / OpenRouter Free), **Ahorro** (DeepSeek / Qwen / GLM vía OpenCode/OpenRouter) o **Pro BYOS** (Claude Code / Codex). | Un usuario nuevo corre su primer hilo sin editar JSON a mano. |
-| **3** | **`jev-guardian` (Cerebro Sistema 1)** | 3 funciones sobre `packages/jev-core`: **(a)** Auto-router (`Choice`: modelo barato vs. frontera), **(b)** Guardrail de comandos (`Noul`: auto-aprueba si confianza `>0.95`, frena si `<0.85`), **(c)** Detector de bucles (`Noul`). | Decisiones y probabilidades calibradas visibles en tiempo real en cada hilo. |
-| **4** | **Monitor en Moneda Local + Kill Switch** | Estima y muestra coste por hilo/día en **USD, MXN, COP, ARS, BRL, CLP, PEN** y pausa el agente al llegar al tope configurado. | El agente se detiene automáticamente al alcanzar el límite configurado. |
-| **5** | **Control Remoto Telegram BYOB** | Conector opcional con token de `@BotFather`: alertas de comandos bloqueados/diffs y botones aprobar/rechazar. | Flujo completo: agente bloqueado → notificación Telegram → aprobación remota. |
-| **6** | **Exportador de Trazas + Recetas** | Exporta decisiones de `jev-guardian` a `decision-trace.jsonl` (para `tucana-lab`) + carga plantillas `AGENTS.md` curadas desde JSON local/GitHub. | Archivo `.jsonl` válido contra `schemas/decision-trace.schema.json`. |
+| **1** | **Núcleo Limpio Podado + CLI Sidecar** | Base `tucana-code` (Opción A podada: Claude Code + Codex + OpenCode + GitHub + Worktrees/Diffs, sin telemetría ni proveedores/forjas fuera de alcance) + fast-paths CLI (`guard`, `hook`, `budget`, `trace`) sin arrancar servidor pesado. | `typecheck` + `build` verdes; CLI responde en frío sin cargar UI/Effect pesado. |
+| **2** | **`@tucana/guardian` (`Sistema 0 → Sistema 1`)** | Evalúa comandos bash antes de ejecutarse (`PreToolUse` hook de Claude Code o `guard check` wrapper): auto-aprueba seguros (`Sistema 0` o `Noul >= 0.95`), bloquea destructivos (`Sistema 0` o `Noul <= 0.25`) y escala zona gris offline/online sin negarse a correr. | 0 falsos auto-aprobados; fallback offline graceful verificado en tests y CLI. |
+| **3** | **Monitor en Moneda Local + Kill Switch** | Calcula gasto por hilo y diario para modelos pay-as-you-go en **USD, MXN, COP, ARS, BRL, CLP, PEN**, persiste estado local (`~/.tucana-code/budget.json`) y detiene el agente al superar el límite (`guard`/`hook` devuelve `deny`). | Al superar `threadLimitUsd` o `dailyLimitUsd`, detiene ejecución mostrando moneda local. |
+| **4** | **Exportador Local `decision-trace.jsonl`** | Registra cada decisión de guardrail y corte de kill-switch en `~/.tucana-code/traces/decision-trace.jsonl` (cero red) válido contra [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json) y resumible con `tucana-code trace summary`. | Archivo `.jsonl` validado con `tucana-lab-worker validate-traces` (`errors: []`). |
 
 ---
 
-## 3. ❌ OUT — Prohibido en MVP v0.1
+## 3. ❌ OUT — Prohibido en MVP v0.1 (Diferido o Eliminado)
 
-* Apps nativas iOS / Android (`apps/mobile`).
-* Relay cloud propio tipo `T3 Connect` (para acceso remoto completo se documenta Tailscale/LAN + Telegram BYOB).
-* Instaladores Electron firmados para macOS/Windows (`v0.1` sale como CLI + Web local; Electron pasa a `v0.2`).
-* Cuentas de usuario, login, pasarelas de pago o modo B2B multi-tenant.
-* Más de 3 proveedores de agentes (solo OpenCode/API + Claude Code + Codex en `v0.1`).
+* **Diferido a `v0.1.1`:** Auto-Router de complejidad (`Choice`: barato vs. frontera) — se activa solo cuando existan trazas reales del primer lanzamiento.
+* **Diferido a `v0.2`:** Conector Telegram BYOB, instaladores Electron firmados para macOS/Windows.
+* **Eliminado en Poda Fase 2 (OUT permanente de v0.1):**
+  * Apps nativas iOS / Android (`apps/mobile`), relay cloud tipo `T3 Connect`, cuentas/login/pagos.
+  * Proveedores adicionales (`cursor`, `fx`, `grok`, `kiro`, `muse`, `pi`).
+  * Forjas adicionales fuera de GitHub (`azure-devops`, `bitbucket`, `cursor-origin`, `forgejo`, `gitcafe`, `gitlab`, `tanstack-source`).
+  * Trackers externos (`jira`, `linear`) y secretos `1Password`.

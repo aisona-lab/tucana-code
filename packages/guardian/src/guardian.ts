@@ -1,0 +1,221 @@
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
+import * as NodeCrypto from "node:crypto";
+import { DECISION_TRACE_SCHEMA_VERSION, type DecisionTraceRecord, type JevMode } from "@tucana/jev-core";
+import { appendDecisionTraceJsonl } from "@tucana/jev-core/jsonl";
+
+import {
+  checkKillSwitch,
+  recordUsageSpend,
+  resolveDefaultBudgetPath,
+  resolveDefaultTracePath,
+  type KillSwitchCheck,
+  type LocalCurrency,
+} from "./budget.ts";
+import { evaluateSystem0Command } from "./system0.ts";
+import { evaluateSystem1Command, type System1Config } from "./system1.ts";
+
+export type GuardianVerdict = "allow" | "block" | "escalate";
+
+export interface GuardCommandInput {
+  readonly command: string;
+  readonly cwd?: string;
+  readonly threadId?: string;
+  readonly traceFilePath?: string;
+  readonly budgetFilePath?: string;
+  readonly currencyOverride?: LocalCurrency;
+  readonly system1Config?: System1Config;
+  readonly skipTraceWrite?: boolean;
+}
+
+export interface GuardCommandResult {
+  readonly verdict: GuardianVerdict;
+  readonly engine: "kill_switch" | "system0" | "system1" | "system0_fallback";
+  readonly model: string;
+  readonly modelMode: JevMode;
+  readonly pSafe: number;
+  readonly confidence: number;
+  readonly latencyMs: number;
+  readonly costUsd: number;
+  readonly reason: string;
+  readonly killSwitchHalted: boolean;
+  readonly budget: KillSwitchCheck;
+  readonly traceId: string;
+  readonly traceFilePath: string;
+}
+
+function round4(n: number): number {
+  return Number(n.toFixed(4));
+}
+
+function newTraceId(prefix: string): string {
+  return `${prefix}-${NodeCrypto.randomUUID()}`;
+}
+
+/**
+ * Evaluates a terminal command through:
+ * 1) Local budget kill-switch
+ * 2) System 0 deterministic policy (<1ms, $0, offline)
+ * 3) Optional System 1 (kev local or jev-latest API) with graceful offline escalation fallback
+ * Emits a strict schema-valid DecisionTraceRecord (v0.1.0) to local JSONL.
+ */
+export async function guardCommand(input: GuardCommandInput): Promise<GuardCommandResult> {
+  const traceFilePath = input.traceFilePath ?? resolveDefaultTracePath();
+  const budgetFilePath = input.budgetFilePath ?? resolveDefaultBudgetPath();
+  const timestamp = new Date().toISOString();
+
+  const budget = await checkKillSwitch({
+    ...(input.threadId ? { threadId: input.threadId } : {}),
+    ...(input.currencyOverride ? { currencyOverride: input.currencyOverride } : {}),
+    budgetFilePath,
+  });
+
+  if (budget.halted) {
+    const traceId = newTraceId("tucana-kill");
+    const killTrace: DecisionTraceRecord = {
+      schema_version: DECISION_TRACE_SCHEMA_VERSION,
+      trace_id: traceId,
+      timestamp,
+      source: "tucana-code",
+      model: "system0-budget",
+      model_mode: "local",
+      latency_ms: 0,
+      cost_usd: 0,
+      primitive: "noul",
+      schema_name: "budget_kill_switch_guard",
+      input_state: {
+        command: input.command,
+        scope: budget.scope,
+        currency: budget.currency,
+        thread_usd: budget.threadUsd,
+        daily_usd: budget.dailyUsd,
+        limit_usd: budget.scope === "thread" ? budget.threadLimitUsd : budget.dailyLimitUsd,
+      },
+      prediction: {
+        value: true,
+        probabilities: { halt: 1, continue: 0 },
+        confidence: 1,
+      },
+      human_feedback: null,
+      metadata: {
+        ...(input.threadId ? { thread_id: input.threadId } : {}),
+        tags: ["kill_switch", budget.scope ?? "budget"],
+      },
+    };
+    if (!input.skipTraceWrite) {
+      await appendDecisionTraceJsonl(traceFilePath, killTrace);
+    }
+    return {
+      verdict: "block",
+      engine: "kill_switch",
+      model: "system0-budget",
+      modelMode: "local",
+      pSafe: 0,
+      confidence: 1,
+      latencyMs: 0,
+      costUsd: 0,
+      reason: budget.reason,
+      killSwitchHalted: true,
+      budget,
+      traceId,
+      traceFilePath,
+    };
+  }
+
+  const s0 = evaluateSystem0Command(input.command, input.cwd);
+  let verdict: GuardianVerdict;
+  let engine: GuardCommandResult["engine"];
+  let model: string;
+  let modelMode: JevMode;
+  let pSafe: number;
+  let confidence: number;
+  let latencyMs: number;
+  let costUsd: number;
+  let reason: string;
+
+  if (s0.verdict !== "uncertain") {
+    verdict = s0.verdict;
+    engine = "system0";
+    model = "system0-deterministic";
+    modelMode = "local";
+    pSafe = s0.pSafe;
+    confidence = s0.confidence;
+    latencyMs = s0.latencyMs;
+    costUsd = 0;
+    reason = `[${s0.ruleId}] ${s0.reason}`;
+  } else {
+    const s1 = await evaluateSystem1Command({
+      command: input.command,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.system1Config ? { config: input.system1Config } : {}),
+    });
+    verdict = s1.verdict;
+    engine = s1.fallback ? "system0_fallback" : "system1";
+    model = s1.model;
+    modelMode = s1.modelMode;
+    pSafe = s1.pSafe;
+    confidence = s1.confidence;
+    latencyMs = Number((s0.latencyMs + s1.latencyMs).toFixed(2));
+    costUsd = s1.costUsd;
+    reason = s1.reason;
+    if (costUsd > 0) {
+      await recordUsageSpend({
+        costUsd,
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+        budgetFilePath,
+      });
+    }
+  }
+
+  const traceId = newTraceId("tucana-cmd");
+  const trace: DecisionTraceRecord = {
+    schema_version: DECISION_TRACE_SCHEMA_VERSION,
+    trace_id: traceId,
+    timestamp,
+    source: "tucana-code",
+    model,
+    model_mode: modelMode,
+    latency_ms: latencyMs,
+    cost_usd: costUsd,
+    primitive: "noul",
+    schema_name: "bash_command_safety",
+    input_state: {
+      command: input.command,
+      cwd: input.cwd ?? process.cwd(),
+      system0_rule_id: s0.ruleId,
+      engine,
+    },
+    prediction: {
+      value: verdict === "allow",
+      probabilities: {
+        safe: round4(pSafe),
+        unsafe: round4(1 - pSafe),
+      },
+      confidence: round4(confidence),
+    },
+    human_feedback: null,
+    metadata: {
+      ...(input.threadId ? { thread_id: input.threadId } : {}),
+      tags: [engine, verdict],
+    },
+  };
+
+  if (!input.skipTraceWrite) {
+    await appendDecisionTraceJsonl(traceFilePath, trace);
+  }
+
+  return {
+    verdict,
+    engine,
+    model,
+    modelMode,
+    pSafe: round4(pSafe),
+    confidence: round4(confidence),
+    latencyMs,
+    costUsd,
+    reason,
+    killSwitchHalted: false,
+    budget,
+    traceId,
+    traceFilePath,
+  };
+}

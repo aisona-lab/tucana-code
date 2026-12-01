@@ -1,27 +1,7 @@
-import * as AzureDevOpsDriver from "@tucana/source-control-azure-devops/server/driver";
-import * as BitbucketDriver from "@tucana/source-control-bitbucket/server/driver";
-import * as CursorOriginDriver from "@tucana/source-control-cursor-origin/server/driver";
 import { builtInSourceControlDefinitions } from "@tucana/source-control-definitions/registry";
-import * as ForgejoDriver from "@tucana/source-control-forgejo/server/driver";
-import * as GitCafeDriver from "@tucana/source-control-gitcafe/server/driver";
 import * as GitHubDriver from "@tucana/source-control-github/server/driver";
-import * as GitLabDriver from "@tucana/source-control-gitlab/server/driver";
-import * as TanStackSourceDriver from "@tucana/source-control-tanstack-source/server/driver";
 
-/**
- * In the shared registry's order, which is the order hosts are listed and probed in. Feature
- * flags leave some out; see `builtInDrivers.ts`.
- */
-export const BUILT_IN_SOURCE_CONTROL_DRIVER_LIST = [
-  GitHubDriver.driver,
-  CursorOriginDriver.driver,
-  GitLabDriver.driver,
-  GitCafeDriver.driver,
-  TanStackSourceDriver.driver,
-  ForgejoDriver.driver,
-  BitbucketDriver.driver,
-  AzureDevOpsDriver.driver,
-];
+export const BUILT_IN_SOURCE_CONTROL_DRIVER_LIST = [GitHubDriver.driver];
 
 export const sourceControlDefinitions = builtInSourceControlDefinitions;
 
