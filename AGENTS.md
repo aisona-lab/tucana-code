@@ -1,6 +1,6 @@
 # AGENTS.md — Reglas para Agentes de Desarrollo (`tucana-code`)
 
-Este repositorio (`/Users/carlos/Tucana/tucana-code`) implementa **Tucana Code**: *the local-first safety & cost layer for Claude Code and Codex.*
+Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first safety & cost layer for Claude Code and Codex.*
 
 ---
 

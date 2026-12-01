@@ -66,7 +66,6 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import * as HttpClient from "effect/http/HttpClient";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
@@ -81,7 +80,6 @@ import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 import * as HostProcess from "@tucana/shared/HostProcess";
-import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 
@@ -1596,35 +1594,11 @@ export const make = Effect.gen(function* () {
     }),
   );
   const easAccount: DeviceService["Service"]["easAccount"] = Effect.fn("DeviceService.easAccount")(
-    function* (input) {
-      const saved =
-        input.hostId === undefined
-          ? ""
-          : ((yield* settings.getSettings).easDeviceHosts.find((host) => host.id === input.hostId)
-              ?.accessToken ?? "");
-      const credential = yield* EasDeviceHost.resolveSavedExpoCredential(
-        secrets,
-        input.accessToken ?? saved,
-      );
-      const viewer = yield* makeExpoApi(yield* HttpClient.HttpClient, credential).viewer;
-      return { signedInAs: viewer.name, credentialSource: credential.source, apps: viewer.apps };
+    function* (_input) {
+      return yield* new DeviceEasAccountError({
+        reason: "Expo Simulators integration is disabled in this build.",
+      });
     },
-    Effect.provide(easContext),
-    // Only bounded text reaches the browser: the credential errors' own
-    // guidance, or a category for what Expo answered, never Expo's text.
-    Effect.mapError(
-      (cause) =>
-        new DeviceEasAccountError({
-          reason:
-            cause._tag === "ExpoApiError"
-              ? cause.status === 401 || cause.status === 403
-                ? `Expo rejected the credential (HTTP ${cause.status}).`
-                : cause.rejected
-                  ? "Expo refused the account check."
-                  : "Could not complete the Expo account check."
-              : cause.message,
-        }),
-    ),
   );
 
   const simlockIdentity: DeviceService["Service"]["simlockIdentity"] = Effect.fn(

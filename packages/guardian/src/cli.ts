@@ -3,18 +3,16 @@ import * as NodeFS from "node:fs/promises";
 import { parseDecisionTraceLine, type DecisionTraceRecord } from "@tucana/jev-core";
 
 import {
-  checkKillSwitch,
-  computeModelSpendUsd,
   formatLocalCurrency,
   isSupportedCurrency,
-  recordUsageSpend,
-  resolveDefaultBudgetPath,
   resolveDefaultTracePath,
-  setBudgetPolicy,
-  SUPPORTED_CURRENCIES,
   type LocalCurrency,
 } from "./budget.ts";
+import { runBudgetCli, runTraceCli } from "./budgetCli.ts";
+import { runDoctorCli } from "./doctor.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
+import { runInitCli } from "./init.ts";
+import type { GuardianProfile } from "./policy.ts";
 
 export interface ClaudePreToolHookPayload {
   readonly session_id?: string;
@@ -41,7 +39,13 @@ export function verdictToClaudePermission(verdict: GuardianVerdict): "allow" | "
 
 export async function handleClaudePreToolHook(
   rawStdin: string,
-  options?: { readonly traceFilePath?: string; readonly budgetFilePath?: string },
+  options?: {
+    readonly traceFilePath?: string;
+    readonly budgetFilePath?: string;
+    readonly policyFilePath?: string;
+    readonly profile?: GuardianProfile;
+    readonly dryRun?: boolean;
+  },
 ): Promise<ClaudePreToolHookOutput> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return {};
@@ -54,13 +58,33 @@ export async function handleClaudePreToolHook(
   if (payload.tool_name !== "Bash" || typeof payload.tool_input?.command !== "string") {
     return {};
   }
+  const dryRun = options?.dryRun === true;
   const result = await guardCommand({
     command: payload.tool_input.command,
     ...(payload.cwd ? { cwd: payload.cwd } : {}),
     ...(payload.session_id ? { threadId: payload.session_id } : {}),
     ...(options?.traceFilePath ? { traceFilePath: options.traceFilePath } : {}),
     ...(options?.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
+    ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
+    ...(options?.profile ? { profile: options.profile } : {}),
+    ...(dryRun ? { dryRun: true } : {}),
   });
+  if (dryRun) {
+    if (result.verdict === "block" || result.verdict === "escalate") {
+      const actionLabel = result.verdict === "block" ? "BLOCKED" : "ESCALATED";
+      process.stderr.write(`[tucana dry-run] Would have ${actionLabel}: ${result.reason}\n`);
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        permissionDecisionReason:
+          result.verdict === "allow"
+            ? `[dry-run] ${result.reason} (${result.engine}, conf=${result.confidence})`
+            : `[dry-run] Would have ${result.verdict === "block" ? "BLOCKED" : "ESCALATED"}: ${result.reason} (${result.engine}, conf=${result.confidence})`,
+      },
+    };
+  }
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -141,13 +165,20 @@ export async function summarizeTraceFile(options?: {
 }
 
 function readFlagValue(args: readonly string[], name: string): string | undefined {
-  const idx = args.indexOf(name);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  return args[idx + 1];
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === name) {
+      return i + 1 < args.length ? args[i + 1] : undefined;
+    }
+    if (token.startsWith(`${name}=`)) {
+      return token.slice(name.length + 1);
+    }
+  }
+  return undefined;
 }
 
 function hasFlag(args: readonly string[], name: string): boolean {
-  return args.includes(name);
+  return args.some((token) => token === name || token.startsWith(`${name}=`));
 }
 
 function positionalArgs(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
@@ -155,12 +186,37 @@ function positionalArgs(args: readonly string[], valueFlags: ReadonlySet<string>
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i]!;
     if (token.startsWith("--")) {
-      if (valueFlags.has(token)) i += 1;
+      const eqIdx = token.indexOf("=");
+      if (eqIdx === -1 && valueFlags.has(token)) {
+        i += 1;
+      }
       continue;
     }
     out.push(token);
   }
   return out;
+}
+
+function parseProfileFlag(args: readonly string[]): {
+  readonly ok: boolean;
+  readonly profile: GuardianProfile | undefined;
+} {
+  if (!hasFlag(args, "--profile")) {
+    return { ok: true, profile: undefined };
+  }
+  const raw = readFlagValue(args, "--profile");
+  if (!raw) {
+    process.stderr.write('Missing value for --profile. Expected "balanced" or "strict".\n');
+    process.exitCode = 1;
+    return { ok: false, profile: undefined };
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "balanced" || normalized === "strict") {
+    return { ok: true, profile: normalized };
+  }
+  process.stderr.write(`Invalid --profile "${raw}". Expected "balanced" or "strict".\n`);
+  process.exitCode = 1;
+  return { ok: false, profile: undefined };
 }
 
 async function readStdinAll(): Promise<string> {
@@ -178,11 +234,14 @@ function printUsage(): void {
       "Tucana Guardian CLI (@tucana/guardian)",
       "",
       "Commands:",
-      "  guard check <command> [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--currency <ISO>] [--json]",
-      "  hook claude-pretool [--trace-file <path>] [--budget-file <path>]",
+      "  init [--dry-run] [--currency USD|MXN|COP|ARS|BRL|CLP|PEN] [--settings-file <path>] [--budget-file <path>] [--hook-command <cmd>] [--json]",
+      "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--json]",
+      "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
+      "  hook claude-pretool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--profile balanced|strict] [--dry-run]",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
       "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--budget-file <path>]",
-      "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--thread-id <id>] [--budget-file <path>]",
+      "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
+      "  budget ingest <log-path> [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  trace summary [--trace-file <path>] [--currency <ISO>]",
       "",
     ].join("\n"),
@@ -196,131 +255,107 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     return;
   }
 
+  if (group === "init") {
+    await runInitCli(argv.slice(1));
+    return;
+  }
+
+  if (group === "doctor") {
+    await runDoctorCli(argv.slice(1));
+    return;
+  }
+
   if (group === "guard" && subcommand === "check") {
-    const valueFlags = new Set(["--cwd", "--thread-id", "--trace-file", "--budget-file", "--currency"]);
-    const positionals = positionalArgs(rest, valueFlags);
-    const command = positionals.join(" ").trim();
+    const dashIdx = rest.indexOf("--");
+    const flagArgs = dashIdx === -1 ? rest : rest.slice(0, dashIdx);
+    const afterDash = dashIdx === -1 ? [] : rest.slice(dashIdx + 1);
+    const valueFlags = new Set([
+      "--cwd",
+      "--thread-id",
+      "--trace-file",
+      "--budget-file",
+      "--policy-file",
+      "--profile",
+      "--currency",
+    ]);
+    const positionalsBefore = positionalArgs(flagArgs, valueFlags);
+    const command = [...positionalsBefore, ...afterDash].join(" ").trim();
     if (!command) {
       process.stderr.write("Missing <command> argument.\n");
       process.exitCode = 1;
       return;
     }
-    const rawCurrency = readFlagValue(rest, "--currency")?.toUpperCase();
+
+    const parsedProfile = parseProfileFlag(flagArgs);
+    if (!parsedProfile.ok) return;
+
+    const rawCurrency = readFlagValue(flagArgs, "--currency")?.toUpperCase();
     const currencyOverride =
       rawCurrency && isSupportedCurrency(rawCurrency) ? rawCurrency : undefined;
-    const cwd = readFlagValue(rest, "--cwd");
-    const threadId = readFlagValue(rest, "--thread-id");
-    const traceFilePath = readFlagValue(rest, "--trace-file");
-    const budgetFilePath = readFlagValue(rest, "--budget-file");
+    const cwd = readFlagValue(flagArgs, "--cwd");
+    const threadId = readFlagValue(flagArgs, "--thread-id");
+    const traceFilePath = readFlagValue(flagArgs, "--trace-file");
+    const budgetFilePath = readFlagValue(flagArgs, "--budget-file");
+    const policyFilePath = readFlagValue(flagArgs, "--policy-file");
+    const dryRun = hasFlag(flagArgs, "--dry-run");
+
     const result = await guardCommand({
       command,
       ...(cwd ? { cwd } : {}),
       ...(threadId ? { threadId } : {}),
       ...(traceFilePath ? { traceFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
+      ...(policyFilePath ? { policyFilePath } : {}),
+      ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
       ...(currencyOverride ? { currencyOverride } : {}),
+      ...(dryRun ? { dryRun: true } : {}),
     });
-    if (hasFlag(rest, "--json")) {
+    if (dryRun && (result.verdict === "block" || result.verdict === "escalate")) {
+      const actionLabel = result.verdict === "block" ? "BLOCKED" : "ESCALATED";
+      process.stderr.write(`[tucana dry-run] Would have ${actionLabel}: ${result.reason}\n`);
+    }
+    if (hasFlag(flagArgs, "--json")) {
       process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    } else if (dryRun) {
+      process.stdout.write(
+        `[dry-run] ALLOW (underlying ${result.verdict.toUpperCase()}, ${result.engine}, conf=${result.confidence}, ${result.latencyMs}ms): ${result.reason}\n`,
+      );
     } else {
       process.stdout.write(
         `${result.verdict.toUpperCase()} (${result.engine}, conf=${result.confidence}, ${result.latencyMs}ms): ${result.reason}\n`,
       );
     }
-    process.exitCode = result.verdict === "allow" ? 0 : result.verdict === "block" ? 2 : 3;
+    process.exitCode = dryRun ? 0 : result.verdict === "allow" ? 0 : result.verdict === "block" ? 2 : 3;
     return;
   }
 
   if (group === "hook" && subcommand === "claude-pretool") {
+    const parsedProfile = parseProfileFlag(rest);
+    if (!parsedProfile.ok) return;
+
     const traceFilePath = readFlagValue(rest, "--trace-file");
     const budgetFilePath = readFlagValue(rest, "--budget-file");
+    const policyFilePath = readFlagValue(rest, "--policy-file");
+    const dryRun = hasFlag(rest, "--dry-run");
     const stdin = await readStdinAll();
     const out = await handleClaudePreToolHook(stdin, {
       ...(traceFilePath ? { traceFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
+      ...(policyFilePath ? { policyFilePath } : {}),
+      ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
+      ...(dryRun ? { dryRun: true } : {}),
     });
     process.stdout.write(JSON.stringify(out) + "\n");
     return;
   }
 
   if (group === "budget") {
-    const budgetFilePath = readFlagValue(rest, "--budget-file") ?? resolveDefaultBudgetPath();
-    const threadId = readFlagValue(rest, "--thread-id");
-    const rawCurrency = readFlagValue(rest, "--currency")?.toUpperCase();
-    if (rawCurrency && !isSupportedCurrency(rawCurrency)) {
-      process.stderr.write(
-        `Unsupported currency ${rawCurrency}. Supported: ${SUPPORTED_CURRENCIES.join(", ")}\n`,
-      );
-      process.exitCode = 1;
-      return;
-    }
-    const currency = rawCurrency as LocalCurrency | undefined;
-
-    if (subcommand === "status") {
-      const check = await checkKillSwitch({
-        ...(threadId ? { threadId } : {}),
-        ...(currency ? { currencyOverride: currency } : {}),
-        budgetFilePath,
-      });
-      process.stdout.write(JSON.stringify(check, null, 2) + "\n");
-      return;
-    }
-
-    if (subcommand === "set") {
-      const parseLimit = (raw: string | undefined): number | null | undefined => {
-        if (raw === undefined) return undefined;
-        if (raw === "none" || raw === "off" || raw === "null") return null;
-        const n = Number(raw);
-        return Number.isFinite(n) && n >= 0 ? n : undefined;
-      };
-      const threadLimitUsd = parseLimit(readFlagValue(rest, "--thread-limit"));
-      const dailyLimitUsd = parseLimit(readFlagValue(rest, "--daily-limit"));
-      const updated = await setBudgetPolicy({
-        ...(currency ? { currency } : {}),
-        ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
-        ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
-        budgetFilePath,
-      });
-      process.stdout.write(JSON.stringify(updated, null, 2) + "\n");
-      return;
-    }
-
-    if (subcommand === "record") {
-      const model = readFlagValue(rest, "--model") ?? "claude-sonnet-5-5";
-      const uncachedInputTokens = Number(readFlagValue(rest, "--input") ?? 0);
-      const cachedInputTokens = Number(readFlagValue(rest, "--cached") ?? 0);
-      const outputTokens = Number(readFlagValue(rest, "--output") ?? 0);
-      const costUsd = computeModelSpendUsd({
-        model,
-        uncachedInputTokens,
-        cachedInputTokens,
-        outputTokens,
-      });
-      await recordUsageSpend({
-        costUsd,
-        ...(threadId ? { threadId } : {}),
-        budgetFilePath,
-      });
-      const check = await checkKillSwitch({
-        ...(threadId ? { threadId } : {}),
-        ...(currency ? { currencyOverride: currency } : {}),
-        budgetFilePath,
-      });
-      process.stdout.write(JSON.stringify({ recordedUsd: costUsd, ...check }, null, 2) + "\n");
-      if (check.halted) process.exitCode = 2;
-      return;
-    }
+    await runBudgetCli(subcommand, rest);
+    return;
   }
 
-  if (group === "trace" && subcommand === "summary") {
-    const traceFilePath = readFlagValue(rest, "--trace-file");
-    const rawCurrency = readFlagValue(rest, "--currency")?.toUpperCase();
-    const currency = rawCurrency && isSupportedCurrency(rawCurrency) ? rawCurrency : "USD";
-    const summary = await summarizeTraceFile({
-      ...(traceFilePath ? { traceFilePath } : {}),
-      currency,
-    });
-    process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+  if (group === "trace") {
+    await runTraceCli(subcommand, rest);
     return;
   }
 

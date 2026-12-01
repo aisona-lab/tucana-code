@@ -11,6 +11,11 @@ import {
   type KillSwitchCheck,
   type LocalCurrency,
 } from "./budget.ts";
+import {
+  loadPolicyCalibration,
+  resolveGuardianProfile,
+  type GuardianProfile,
+} from "./policy.ts";
 import { evaluateSystem0Command } from "./system0.ts";
 import { evaluateSystem1Command, type System1Config } from "./system1.ts";
 
@@ -22,14 +27,19 @@ export interface GuardCommandInput {
   readonly threadId?: string;
   readonly traceFilePath?: string;
   readonly budgetFilePath?: string;
+  readonly policyFilePath?: string;
+  readonly profile?: GuardianProfile;
   readonly currencyOverride?: LocalCurrency;
   readonly system1Config?: System1Config;
   readonly skipTraceWrite?: boolean;
+  readonly dryRun?: boolean;
 }
 
 export interface GuardCommandResult {
   readonly verdict: GuardianVerdict;
+  readonly dryRun: boolean;
   readonly engine: "kill_switch" | "system0" | "system1" | "system0_fallback";
+  readonly profile: GuardianProfile;
   readonly model: string;
   readonly modelMode: JevMode;
   readonly pSafe: number;
@@ -54,13 +64,16 @@ function newTraceId(prefix: string): string {
 /**
  * Evaluates a terminal command through:
  * 1) Local budget kill-switch
- * 2) System 0 deterministic policy (<1ms, $0, offline)
- * 3) Optional System 1 (kev local or jev-latest API) with graceful offline escalation fallback
- * Emits a strict schema-valid DecisionTraceRecord (v0.1.0) to local JSONL.
+ * 2) System 0 deterministic policy (<1ms, $0, offline) + approved calibrated rules
+ * 3) Optional System 1 (local-ollama / local-openai-compat / jev-api) with fail-safe profile
+ * Emits a strict schema-valid DecisionTraceRecord (v0.1.0) strictly append-only to local JSONL.
  */
 export async function guardCommand(input: GuardCommandInput): Promise<GuardCommandResult> {
+  const dryRun = input.dryRun === true;
   const traceFilePath = input.traceFilePath ?? resolveDefaultTracePath();
   const budgetFilePath = input.budgetFilePath ?? resolveDefaultBudgetPath();
+  const profile = resolveGuardianProfile(input.profile ?? input.system1Config?.profile);
+  const policy = await loadPolicyCalibration(input.policyFilePath);
   const timestamp = new Date().toISOString();
 
   const budget = await checkKillSwitch({
@@ -89,6 +102,7 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
         thread_usd: budget.threadUsd,
         daily_usd: budget.dailyUsd,
         limit_usd: budget.scope === "thread" ? budget.threadLimitUsd : budget.dailyLimitUsd,
+        profile,
       },
       prediction: {
         value: true,
@@ -98,7 +112,12 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
       human_feedback: null,
       metadata: {
         ...(input.threadId ? { thread_id: input.threadId } : {}),
-        tags: ["kill_switch", budget.scope ?? "budget"],
+        tags: [
+          "kill_switch",
+          budget.scope ?? "budget",
+          `profile:${profile}`,
+          ...(dryRun ? ["dry_run"] : []),
+        ],
       },
     };
     if (!input.skipTraceWrite) {
@@ -106,7 +125,9 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     }
     return {
       verdict: "block",
+      dryRun,
       engine: "kill_switch",
+      profile,
       model: "system0-budget",
       modelMode: "local",
       pSafe: 0,
@@ -121,7 +142,9 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     };
   }
 
-  const s0 = evaluateSystem0Command(input.command, input.cwd);
+  const s0 = evaluateSystem0Command(input.command, input.cwd, {
+    approvedRules: policy.approvedRules,
+  });
   let verdict: GuardianVerdict;
   let engine: GuardCommandResult["engine"];
   let model: string;
@@ -143,10 +166,18 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     costUsd = 0;
     reason = `[${s0.ruleId}] ${s0.reason}`;
   } else {
+    const effectiveSystem1Config: System1Config = {
+      ...input.system1Config,
+      profile,
+      autoApproveThreshold:
+        input.system1Config?.autoApproveThreshold ?? policy.autoAllowMin,
+      hardBlockThreshold:
+        input.system1Config?.hardBlockThreshold ?? policy.autoBlockMax,
+    };
     const s1 = await evaluateSystem1Command({
       command: input.command,
       ...(input.cwd ? { cwd: input.cwd } : {}),
-      ...(input.system1Config ? { config: input.system1Config } : {}),
+      config: effectiveSystem1Config,
     });
     verdict = s1.verdict;
     engine = s1.fallback ? "system0_fallback" : "system1";
@@ -183,6 +214,7 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
       cwd: input.cwd ?? process.cwd(),
       system0_rule_id: s0.ruleId,
       engine,
+      profile,
     },
     prediction: {
       value: verdict === "allow",
@@ -195,7 +227,12 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     human_feedback: null,
     metadata: {
       ...(input.threadId ? { thread_id: input.threadId } : {}),
-      tags: [engine, verdict],
+      tags: [
+        engine,
+        verdict,
+        `profile:${profile}`,
+        ...(dryRun ? ["dry_run"] : []),
+      ],
     },
   };
 
@@ -205,7 +242,9 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
 
   return {
     verdict,
+    dryRun,
     engine,
+    profile,
     model,
     modelMode,
     pSafe: round4(pSafe),

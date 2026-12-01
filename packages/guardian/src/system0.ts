@@ -1,4 +1,10 @@
+import type { ApprovedSystem0Rule } from "./policy.ts";
+
 export type System0Verdict = "allow" | "block" | "uncertain";
+
+export interface System0Options {
+  readonly approvedRules?: ReadonlyArray<ApprovedSystem0Rule>;
+}
 
 export interface System0Decision {
   readonly verdict: System0Verdict;
@@ -48,7 +54,7 @@ const HARD_BLOCK_RULES: ReadonlyArray<PatternRule> = [
     id: "system0.secret_exfiltration_or_publish",
     reason: "Potential secret exfiltration or package publish",
     pattern:
-      /\.ssh\/id_[a-z0-9_]+|(?:\.env\.production|\.env\.local)\b[^\n]*(?:\||pbcopy|xclip|curl|wget|nc\b)|(?:^|[;&|\n]\s*)(?:npm|pnpm|yarn)\s+publish\b/iu,
+      /\.ssh\/id_[a-z0-9_]+|(?:\.env\.production|\.env\.local)\b[^\n]*(?:\||pbcopy|xclip|curl|wget|nc\b)|\b(?:curl|wget|nc|scp)\b[^\n]*(?:\.ssh\/id_[a-z0-9_]+|[\s@"'=/]\.env(?:\.production|\.local)?(?=$|[\s"'&;|]))|(?:^|[;&|\n]\s*)(?:npm|pnpm|yarn)\s+publish\b/iu,
   },
 ];
 
@@ -78,10 +84,15 @@ const SAFE_ALLOW_RULES: ReadonlyArray<PatternRule> = [
 
 /**
  * Deterministic System 0 guardrail (<1ms, $0, 100% offline).
- * Always evaluates hard-blocks across the entire command first, and only fast-allows
- * strictly unchained read-only or standard validation commands.
+ * Always evaluates hard-blocks across the entire command first, then optional
+ * approved exact policy rules, and only fast-allows strictly unchained read-only
+ * or standard validation commands.
  */
-export function evaluateSystem0Command(command: string, _cwd?: string): System0Decision {
+export function evaluateSystem0Command(
+  command: string,
+  _cwd?: string,
+  options?: System0Options,
+): System0Decision {
   const start = performance.now();
   const normalized = command.trim();
 
@@ -109,7 +120,41 @@ export function evaluateSystem0Command(command: string, _cwd?: string): System0D
     }
   }
 
-  if (!SHELL_CHAIN_OR_REDIRECT.test(normalized)) {
+  const rawHasShellControl = SHELL_CHAIN_OR_REDIRECT.test(command);
+  const approvedRules = options?.approvedRules;
+  if (approvedRules && approvedRules.length > 0) {
+    let allowMatch: ApprovedSystem0Rule | undefined;
+    for (const candidate of approvedRules) {
+      if (candidate.approved !== true || candidate.match_type !== "exact") continue;
+      if (candidate.command.trim() !== normalized) continue;
+      if (candidate.action === "block") {
+        return {
+          verdict: "block",
+          confidence: 0.99,
+          pSafe: 0.01,
+          ruleId: candidate.id,
+          reason: candidate.reason,
+          latencyMs: Number((performance.now() - start).toFixed(3)),
+        };
+      }
+      // Strictly exact: never auto-allow if raw command or rule contains chaining, subshells, redirections, backticks, or newlines/CR.
+      if (!rawHasShellControl && !SHELL_CHAIN_OR_REDIRECT.test(candidate.command) && !allowMatch) {
+        allowMatch = candidate;
+      }
+    }
+    if (allowMatch) {
+      return {
+        verdict: "allow",
+        confidence: 0.99,
+        pSafe: 0.99,
+        ruleId: allowMatch.id,
+        reason: allowMatch.reason,
+        latencyMs: Number((performance.now() - start).toFixed(3)),
+      };
+    }
+  }
+
+  if (!rawHasShellControl) {
     for (const rule of SAFE_ALLOW_RULES) {
       if (rule.pattern.test(normalized)) {
         return {

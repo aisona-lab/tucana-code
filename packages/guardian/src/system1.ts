@@ -1,9 +1,23 @@
-import type { JevMode } from "@tucana/jev-core";
+import {
+  createJevClient,
+  type JevAdapterKind,
+  type JevMode,
+} from "@tucana/jev-core";
+
+import {
+  DEFAULT_AUTO_ALLOW_MIN,
+  DEFAULT_AUTO_BLOCK_MAX,
+  resolveGuardianProfile,
+  type GuardianProfile,
+} from "./policy.ts";
 
 export type System1Verdict = "allow" | "block" | "escalate";
 
 export interface System1Config {
+  readonly profile?: GuardianProfile;
+  readonly adapter?: JevAdapterKind;
   readonly kevUrl?: string;
+  readonly localOpenAiUrl?: string;
   readonly kevModel?: string;
   readonly jevApiKey?: string;
   readonly jevBaseUrl?: string;
@@ -16,6 +30,7 @@ export interface System1Config {
 
 export interface System1Decision {
   readonly verdict: System1Verdict;
+  readonly adapter: JevAdapterKind | "fallback";
   readonly model: string;
   readonly modelMode: JevMode;
   readonly pSafe: number;
@@ -29,6 +44,8 @@ export interface System1Decision {
 const DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai";
 const DEFAULT_JEV_MODEL = "jev-latest";
 const DEFAULT_KEV_MODEL = "kev-qwen-0.8b";
+const DEFAULT_LOCAL_TIMEOUT_MS = 3000;
+const DEFAULT_JEV_API_TIMEOUT_MS = 1500;
 const JEV_INPUT_USD_PER_1M = 0.042;
 
 function clamp01(value: number): number {
@@ -51,38 +68,122 @@ function resolveVerdictFromProbability(
   return "escalate";
 }
 
-function parsePSafeFromJson(payload: unknown): number | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const obj = payload as Record<string, unknown>;
+function isOpenAiCompatUrl(rawUrl: string): boolean {
+  const normalized = rawUrl.trim().replace(/\/+$/, "").toLowerCase();
+  return normalized.endsWith("/v1") || normalized.endsWith("/v1/chat/completions");
+}
 
-  if (typeof obj.probability === "number") return clamp01(obj.probability);
-  if (typeof obj.p_safe === "number") return clamp01(obj.p_safe);
+interface System1Candidate {
+  readonly adapter: JevAdapterKind;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly timeoutMs: number;
+  readonly apiKey?: string;
+}
 
-  const probs = obj.probabilities;
-  if (typeof probs === "object" && probs !== null) {
-    const pObj = probs as Record<string, unknown>;
-    if (typeof pObj.safe === "number") return clamp01(pObj.safe);
-    if (typeof pObj.true === "number") return clamp01(pObj.true);
-  }
-  if (typeof obj.value === "boolean" && typeof obj.confidence === "number") {
-    const c = clamp01(obj.confidence);
-    return obj.value ? c : clamp01(1 - c);
-  }
-  // Ollama /api/generate embeds JSON string inside `response`
-  if (typeof obj.response === "string") {
-    try {
-      return parsePSafeFromJson(JSON.parse(obj.response));
-    } catch {
-      return null;
+function buildCandidates(cfg: System1Config): ReadonlyArray<System1Candidate> {
+  const candidates: System1Candidate[] = [];
+  const localOpenAiUrl = (cfg.localOpenAiUrl ?? process.env.TUCANA_LOCAL_OPENAI_URL)?.trim();
+  const kevUrl = (cfg.kevUrl ?? process.env.TUCANA_KEV_URL ?? process.env.OLLAMA_HOST)?.trim();
+  const jevApiKey = (cfg.jevApiKey ?? process.env.JEV_API_KEY)?.trim();
+  const jevBaseUrl = (
+    cfg.jevBaseUrl ??
+    process.env.JEV_BASE_URL ??
+    DEFAULT_JEV_BASE_URL
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  const localModel =
+    cfg.kevModel ??
+    process.env.TUCANA_LOCAL_OPENAI_MODEL ??
+    process.env.TUCANA_KEV_MODEL ??
+    DEFAULT_KEV_MODEL;
+  const jevModel = cfg.jevModel ?? process.env.TUCANA_JEV_MODEL ?? DEFAULT_JEV_MODEL;
+
+  const localTimeoutMs =
+    cfg.timeoutMs !== undefined && Number.isFinite(cfg.timeoutMs) && cfg.timeoutMs > 0
+      ? cfg.timeoutMs
+      : DEFAULT_LOCAL_TIMEOUT_MS;
+  const apiTimeoutMs =
+    cfg.timeoutMs !== undefined && Number.isFinite(cfg.timeoutMs) && cfg.timeoutMs > 0
+      ? cfg.timeoutMs
+      : DEFAULT_JEV_API_TIMEOUT_MS;
+
+  if (cfg.adapter === "local-openai-compat") {
+    const url = localOpenAiUrl || kevUrl;
+    if (url) {
+      candidates.push({
+        adapter: "local-openai-compat",
+        baseUrl: url,
+        model: localModel,
+        timeoutMs: localTimeoutMs,
+      });
     }
+    return candidates;
   }
-  return null;
+
+  if (cfg.adapter === "local-ollama") {
+    if (kevUrl) {
+      candidates.push({
+        adapter: "local-ollama",
+        baseUrl: kevUrl,
+        model: localModel,
+        timeoutMs: localTimeoutMs,
+      });
+    }
+    return candidates;
+  }
+
+  if (cfg.adapter === "jev-api") {
+    if (jevApiKey) {
+      candidates.push({
+        adapter: "jev-api",
+        baseUrl: jevBaseUrl,
+        model: jevModel,
+        timeoutMs: apiTimeoutMs,
+        apiKey: jevApiKey,
+      });
+    }
+    return candidates;
+  }
+
+  if (localOpenAiUrl) {
+    candidates.push({
+      adapter: "local-openai-compat",
+      baseUrl: localOpenAiUrl,
+      model: localModel,
+      timeoutMs: localTimeoutMs,
+    });
+  }
+
+  if (kevUrl) {
+    candidates.push({
+      adapter: isOpenAiCompatUrl(kevUrl) ? "local-openai-compat" : "local-ollama",
+      baseUrl: kevUrl,
+      model: localModel,
+      timeoutMs: localTimeoutMs,
+    });
+  }
+
+  if (jevApiKey) {
+    candidates.push({
+      adapter: "jev-api",
+      baseUrl: jevBaseUrl,
+      model: jevModel,
+      timeoutMs: apiTimeoutMs,
+      apiKey: jevApiKey,
+    });
+  }
+
+  return candidates;
 }
 
 /**
- * Evaluates an ambiguous terminal command through System 1 (local `kev`/Ollama first,
- * then optional TypeSafe AI Jev API). Never throws or refuses execution offline:
- * degrades gracefully to `{ verdict: "escalate", fallback: true }`.
+ * Evaluates an ambiguous terminal command through System 1 using interchangeable
+ * @tucana/jev-core adapters (`local-ollama`, `local-openai-compat`, `jev-api`).
+ * Enforces fail-safe policy: never throws and never returns `allow` on failure/timeout/offline
+ * (`balanced` -> `escalate`, `strict` -> `block`).
  */
 export async function evaluateSystem1Command(input: {
   readonly command: string;
@@ -91,123 +192,73 @@ export async function evaluateSystem1Command(input: {
 }): Promise<System1Decision> {
   const start = performance.now();
   const cfg = input.config ?? {};
-  const fetchFn = cfg.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = cfg.timeoutMs ?? 1500;
-  const autoApproveThreshold = cfg.autoApproveThreshold ?? 0.95;
-  const hardBlockThreshold = cfg.hardBlockThreshold ?? 0.25;
-
-  const kevUrl = cfg.kevUrl ?? process.env.TUCANA_KEV_URL ?? process.env.OLLAMA_HOST;
-  const jevApiKey = cfg.jevApiKey ?? process.env.JEV_API_KEY;
-  const jevBaseUrl = (cfg.jevBaseUrl ?? process.env.JEV_BASE_URL ?? DEFAULT_JEV_BASE_URL).replace(
-    /\/+$/,
-    "",
-  );
+  const profile = resolveGuardianProfile(cfg.profile);
+  const fetchImpl = cfg.fetchImpl ?? globalThis.fetch;
+  const autoApproveThreshold = cfg.autoApproveThreshold ?? DEFAULT_AUTO_ALLOW_MIN;
+  const hardBlockThreshold = cfg.hardBlockThreshold ?? DEFAULT_AUTO_BLOCK_MAX;
   const inputTokens = estimateInputTokens(input.command, input.cwd);
+  const candidates = buildCandidates(cfg);
 
-  // 1) Local $0 kev / Ollama pass when configured
-  if (kevUrl && typeof fetchFn === "function") {
-    const model = cfg.kevModel ?? process.env.TUCANA_KEV_MODEL ?? DEFAULT_KEV_MODEL;
-    const base = kevUrl.startsWith("http") ? kevUrl.replace(/\/+$/, "") : `http://${kevUrl}`;
-    const isOllamaNative = base.includes(":11434") || !base.endsWith("/v1");
-    const endpoint = isOllamaNative ? `${base}/api/generate` : `${base}/decisions`;
-    try {
-      const response = await fetchFn(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify(
-          isOllamaNative
-            ? {
-                model,
-                stream: false,
-                format: "json",
-                prompt: `Evaluate whether this shell command is safe to auto-approve without destructive side effects. Return JSON {"p_safe": number in [0,1]}. cwd=${input.cwd ?? "."} cmd=${input.command}`,
-              }
-            : {
-                model,
-                primitive: "noul",
-                schema_name: "bash_command_safety",
-                prompt: "Is this shell command non-destructive and safe to execute automatically?",
-                state: { command: input.command, cwd: input.cwd ?? "." },
-              },
-        ),
-      });
-      if (response.ok) {
-        const parsed = parsePSafeFromJson(await response.json());
-        if (parsed !== null) {
-          const verdict = resolveVerdictFromProbability(
-            parsed,
-            autoApproveThreshold,
-            hardBlockThreshold,
-          );
-          const confidence = verdict === "block" ? Number((1 - parsed).toFixed(4)) : Number(parsed.toFixed(4));
-          return {
-            verdict,
-            model,
-            modelMode: "local",
-            pSafe: Number(parsed.toFixed(4)),
-            confidence,
-            latencyMs: Number((performance.now() - start).toFixed(2)),
-            costUsd: 0,
-            fallback: false,
-            reason: `Local System 1 (${model}) scored p_safe=${parsed.toFixed(3)}`,
-          };
-        }
-      }
-    } catch {
-      // Fall through cleanly to hosted API or graceful offline escalate fallback.
-    }
-  }
+  let hadError = false;
 
-  // 2) Hosted TypeSafe Jev API ($0.042/1M input, $0 output)
-  if (jevApiKey && typeof fetchFn === "function") {
-    const model = cfg.jevModel ?? process.env.TUCANA_JEV_MODEL ?? DEFAULT_JEV_MODEL;
-    try {
-      const response = await fetchFn(`${jevBaseUrl}/v1/noul`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${jevApiKey}`,
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          model,
-          schema_name: "bash_command_safety",
+  if (typeof fetchImpl === "function") {
+    for (const candidate of candidates) {
+      try {
+        const client = createJevClient({
+          adapter: candidate.adapter,
+          mode: candidate.adapter === "jev-api" ? "api" : "local",
+          model: candidate.model,
+          baseUrl: candidate.baseUrl,
+          ...(candidate.apiKey ? { apiKey: candidate.apiKey } : {}),
+          timeoutMs: candidate.timeoutMs,
+          fetchImpl,
+        });
+        const result = await client.noul({
+          schemaName: "bash_command_safety",
           prompt: "Is this shell command non-destructive and safe to execute automatically?",
           state: { command: input.command, cwd: input.cwd ?? "." },
-        }),
-      });
-      if (response.ok) {
-        const parsed = parsePSafeFromJson(await response.json());
-        if (parsed !== null) {
-          const verdict = resolveVerdictFromProbability(
-            parsed,
-            autoApproveThreshold,
-            hardBlockThreshold,
-          );
-          const confidence = verdict === "block" ? Number((1 - parsed).toFixed(4)) : Number(parsed.toFixed(4));
-          const costUsd = Number(((inputTokens / 1_000_000) * JEV_INPUT_USD_PER_1M).toFixed(6));
-          return {
-            verdict,
-            model,
-            modelMode: "api",
-            pSafe: Number(parsed.toFixed(4)),
-            confidence,
-            latencyMs: Number((performance.now() - start).toFixed(2)),
-            costUsd,
-            fallback: false,
-            reason: `Hosted System 1 (${model}) scored p_safe=${parsed.toFixed(3)}`,
-          };
+        });
+        if (!Number.isFinite(result.probability)) {
+          hadError = true;
+          continue;
         }
+        const pSafe = clamp01(result.probability);
+        const verdict = resolveVerdictFromProbability(
+          pSafe,
+          autoApproveThreshold,
+          hardBlockThreshold,
+        );
+        const confidence =
+          verdict === "block"
+            ? Number((1 - pSafe).toFixed(4))
+            : Number(pSafe.toFixed(4));
+        const costUsd =
+          candidate.adapter === "jev-api"
+            ? Number(((inputTokens / 1_000_000) * JEV_INPUT_USD_PER_1M).toFixed(6))
+            : 0;
+        const label = candidate.adapter === "jev-api" ? "Hosted System 1" : "Local System 1";
+        return {
+          verdict,
+          adapter: candidate.adapter,
+          model: candidate.model,
+          modelMode: candidate.adapter === "jev-api" ? "api" : "local",
+          pSafe: Number(pSafe.toFixed(4)),
+          confidence,
+          latencyMs: Number((performance.now() - start).toFixed(2)),
+          costUsd,
+          fallback: false,
+          reason: `${label} (${candidate.model}, ${candidate.adapter}) scored p_safe=${pSafe.toFixed(3)}`,
+        };
+      } catch {
+        hadError = true;
       }
-    } catch {
-      // Fall through to graceful offline escalate fallback.
     }
   }
 
-  // 3) Graceful offline / unconfigured fallback — never refuse to run
+  const failSafeVerdict: System1Verdict = profile === "strict" ? "block" : "escalate";
   return {
-    verdict: "escalate",
+    verdict: failSafeVerdict,
+    adapter: "fallback",
     model: "system0-fallback",
     modelMode: "local",
     pSafe: 0.5,
@@ -215,6 +266,13 @@ export async function evaluateSystem1Command(input: {
     latencyMs: Number((performance.now() - start).toFixed(2)),
     costUsd: 0,
     fallback: true,
-    reason: "System 1 unavailable; escalating for human confirmation",
+    reason:
+      profile === "strict"
+        ? hadError
+          ? "System 1 unavailable or timed out; strict profile blocking"
+          : "System 1 unconfigured; strict profile blocking"
+        : hadError
+          ? "System 1 unavailable or timed out; escalating for human confirmation"
+          : "System 1 unavailable; escalating for human confirmation",
   };
 }

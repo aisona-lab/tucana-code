@@ -4,7 +4,14 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 // Guardian CLI and ACP bridge subcommands dispatch before the heavy Effect CLI module graph loads.
 export async function runCliCommand() {
   const command = process.argv[2];
-  if (command === "guard" || command === "hook" || command === "budget" || command === "trace") {
+  if (
+    command === "init" ||
+    command === "doctor" ||
+    command === "guard" ||
+    command === "hook" ||
+    command === "budget" ||
+    command === "trace"
+  ) {
     const { runGuardianCli } = await import("@tucana/guardian/cli");
     await runGuardianCli(process.argv.slice(2));
     return;

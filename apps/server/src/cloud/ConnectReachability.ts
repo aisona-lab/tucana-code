@@ -1,7 +1,6 @@
 import * as NodeNet from "node:net";
 
 import {
-  connectReachabilityHelpUrl,
   type EnvironmentConnectReachability,
   formatConnectReachable,
 } from "@tucana/contracts";
@@ -206,7 +205,6 @@ export function formatReachabilityFailure(result: Unreachable): string {
     `  ${result.reason}`,
     ...(result.hint ? [`  ${result.hint}`] : []),
     `  Fix: ${result.fix}`,
-    `  More info: ${connectReachabilityHelpUrl(result.cause)}`,
   ].join("\n");
 }
 

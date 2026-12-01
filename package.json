@@ -25,6 +25,7 @@
     "test:cached": "node scripts/test-cached.ts",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
+    "verify:parity": "node scripts/verify-contract-parity.mjs",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus"
   },
   "devDependencies": {

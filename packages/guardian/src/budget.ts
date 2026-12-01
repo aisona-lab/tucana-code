@@ -1,9 +1,25 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN";
+
+export type UsageSource = "actual" | "estimated";
+export type TrackedUsageSource = UsageSource | "mixed";
+export type KillSwitchUsageSource = TrackedUsageSource | "none";
+
+export interface UsageEntry {
+  readonly timestamp: string;
+  readonly threadId?: string;
+  readonly model: string;
+  readonly costUsd: number;
+  readonly source: UsageSource;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly provider?: string;
+}
 
 export const SUPPORTED_CURRENCIES: ReadonlyArray<LocalCurrency> = [
   "USD",
@@ -60,6 +76,62 @@ export const BUILTIN_MODEL_RATES: Readonly<Record<string, ModelRateCard>> = {
   "kev-qwen-0.8b": { inputPer1M: 0.0, cachedInputPer1M: 0.0, outputPer1M: 0.0 },
 };
 
+const ALIAS_MODEL_RATE_PREFIXES: ReadonlyArray<readonly [string, ModelRateCard]> = [
+  ["claude-opus-4", { inputPer1M: 15.0, cachedInputPer1M: 1.5, outputPer1M: 75.0 }],
+  ["claude-sonnet-4", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["claude-3-7-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["claude-3.7-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["claude-3-5-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["claude-3.5-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["claude-haiku-4", { inputPer1M: 1.0, cachedInputPer1M: 0.1, outputPer1M: 5.0 }],
+  ["claude-3-5-haiku", { inputPer1M: 0.8, cachedInputPer1M: 0.08, outputPer1M: 4.0 }],
+  ["claude-3.5-haiku", { inputPer1M: 0.8, cachedInputPer1M: 0.08, outputPer1M: 4.0 }],
+  ["deepseek-reasoner", { inputPer1M: 0.55, cachedInputPer1M: 0.14, outputPer1M: 2.19 }],
+  ["deepseek-r1", { inputPer1M: 0.55, cachedInputPer1M: 0.14, outputPer1M: 2.19 }],
+  ["deepseek-chat", { inputPer1M: 0.27, cachedInputPer1M: 0.07, outputPer1M: 1.1 }],
+  ["deepseek-v3", { inputPer1M: 0.27, cachedInputPer1M: 0.07, outputPer1M: 1.1 }],
+  ["gpt-4o-mini", { inputPer1M: 0.15, cachedInputPer1M: 0.075, outputPer1M: 0.6 }],
+  ["gpt-4o", { inputPer1M: 2.5, cachedInputPer1M: 1.25, outputPer1M: 10.0 }],
+  ["gpt-4.1-mini", { inputPer1M: 0.4, cachedInputPer1M: 0.1, outputPer1M: 1.6 }],
+  ["gpt-4.1", { inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 8.0 }],
+  ["o4-mini", { inputPer1M: 1.1, cachedInputPer1M: 0.275, outputPer1M: 4.4 }],
+  ["o3", { inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 8.0 }],
+];
+
+export const DEFAULT_FALLBACK_MODEL_RATE: ModelRateCard = {
+  inputPer1M: 3.0,
+  cachedInputPer1M: 0.3,
+  outputPer1M: 15.0,
+};
+
+export function resolveModelRateCard(model: string): {
+  readonly rate: ModelRateCard;
+  readonly matched: boolean;
+} {
+  const normalized = model.trim().toLowerCase();
+  const direct = BUILTIN_MODEL_RATES[normalized];
+  if (direct) return { rate: direct, matched: true };
+
+  const slashIdx = normalized.lastIndexOf("/");
+  const stripped = slashIdx >= 0 ? normalized.slice(slashIdx + 1) : normalized;
+  const colonIdx = stripped.indexOf(":");
+  const baseName = colonIdx >= 0 ? stripped.slice(0, colonIdx) : stripped;
+
+  const strippedBuiltin = BUILTIN_MODEL_RATES[baseName];
+  if (strippedBuiltin) return { rate: strippedBuiltin, matched: true };
+
+  for (const [prefix, rate] of ALIAS_MODEL_RATE_PREFIXES) {
+    if (baseName === prefix || baseName.startsWith(prefix)) {
+      return { rate, matched: true };
+    }
+  }
+
+  return {
+    rate: { inputPer1M: 0, cachedInputPer1M: 0, outputPer1M: 0 },
+    matched: false,
+  };
+}
+
 export interface BudgetState {
   readonly schemaVersion: "0.1.0";
   readonly currency: LocalCurrency;
@@ -68,12 +140,16 @@ export interface BudgetState {
   readonly dailyLimitUsd: number | null;
   readonly dailySpendUsd: Record<string, number>;
   readonly threadSpendUsd: Record<string, number>;
+  readonly dailySpendSource?: Record<string, TrackedUsageSource>;
+  readonly spendSourceByThread?: Record<string, TrackedUsageSource>;
+  readonly usageEntries?: ReadonlyArray<UsageEntry>;
 }
 
 export interface KillSwitchCheck {
   readonly halted: boolean;
   readonly scope: "thread" | "daily" | null;
   readonly reason: string;
+  readonly usageSource: KillSwitchUsageSource;
   readonly currency: LocalCurrency;
   readonly threadUsd: number;
   readonly dailyUsd: number;
@@ -133,12 +209,7 @@ export function computeModelSpendUsd(input: {
   readonly outputTokens: number;
   readonly customRate?: ModelRateCard;
 }): number {
-  const key = input.model.trim().toLowerCase();
-  const rate = input.customRate ?? BUILTIN_MODEL_RATES[key] ?? {
-    inputPer1M: 0,
-    cachedInputPer1M: 0,
-    outputPer1M: 0,
-  };
+  const rate = input.customRate ?? resolveModelRateCard(input.model).rate;
   const cost =
     (Math.max(0, input.uncachedInputTokens) / 1_000_000) * rate.inputPer1M +
     (Math.max(0, input.cachedInputTokens ?? 0) / 1_000_000) * rate.cachedInputPer1M +
@@ -155,10 +226,78 @@ export function defaultBudgetState(): BudgetState {
     dailyLimitUsd: null,
     dailySpendUsd: {},
     threadSpendUsd: {},
+    dailySpendSource: {},
+    spendSourceByThread: {},
+    usageEntries: [],
   };
 }
 
-export async function readBudgetState(budgetFilePath = resolveDefaultBudgetPath()): Promise<BudgetState> {
+function isTrackedUsageSource(value: unknown): value is TrackedUsageSource {
+  return value === "actual" || value === "estimated" || value === "mixed";
+}
+
+function normalizeSourceMap(raw: unknown): Record<string, TrackedUsageSource> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, TrackedUsageSource> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (isTrackedUsageSource(value)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function normalizeNumberMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function normalizeUsageEntries(raw: unknown): UsageEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: UsageEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.timestamp !== "string" ||
+      typeof obj.model !== "string" ||
+      typeof obj.costUsd !== "number" ||
+      !Number.isFinite(obj.costUsd) ||
+      (obj.source !== "actual" && obj.source !== "estimated")
+    ) {
+      continue;
+    }
+    entries.push({
+      timestamp: obj.timestamp,
+      model: obj.model,
+      costUsd: obj.costUsd,
+      source: obj.source,
+      ...(typeof obj.threadId === "string" && obj.threadId.length > 0
+        ? { threadId: obj.threadId }
+        : {}),
+      ...(typeof obj.inputTokens === "number" && Number.isFinite(obj.inputTokens)
+        ? { inputTokens: obj.inputTokens }
+        : {}),
+      ...(typeof obj.outputTokens === "number" && Number.isFinite(obj.outputTokens)
+        ? { outputTokens: obj.outputTokens }
+        : {}),
+      ...(typeof obj.provider === "string" && obj.provider.length > 0
+        ? { provider: obj.provider }
+        : {}),
+    });
+  }
+  return entries;
+}
+
+export async function readBudgetState(
+  budgetFilePath = resolveDefaultBudgetPath(),
+): Promise<BudgetState> {
   try {
     const raw = await NodeFS.readFile(budgetFilePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<BudgetState>;
@@ -169,8 +308,11 @@ export async function readBudgetState(budgetFilePath = resolveDefaultBudgetPath(
       fxRates: { ...DEFAULT_FX_RATES, ...(parsed.fxRates ?? {}) },
       threadLimitUsd: typeof parsed.threadLimitUsd === "number" ? parsed.threadLimitUsd : null,
       dailyLimitUsd: typeof parsed.dailyLimitUsd === "number" ? parsed.dailyLimitUsd : null,
-      dailySpendUsd: parsed.dailySpendUsd ?? {},
-      threadSpendUsd: parsed.threadSpendUsd ?? {},
+      dailySpendUsd: normalizeNumberMap(parsed.dailySpendUsd),
+      threadSpendUsd: normalizeNumberMap(parsed.threadSpendUsd),
+      dailySpendSource: normalizeSourceMap(parsed.dailySpendSource),
+      spendSourceByThread: normalizeSourceMap(parsed.spendSourceByThread),
+      usageEntries: normalizeUsageEntries(parsed.usageEntries),
     };
   } catch {
     return defaultBudgetState();
@@ -182,7 +324,8 @@ export async function writeBudgetState(
   budgetFilePath = resolveDefaultBudgetPath(),
 ): Promise<void> {
   await NodeFS.mkdir(NodePath.dirname(budgetFilePath), { recursive: true });
-  const tmpPath = `${budgetFilePath}.tmp-${process.pid}-${Date.now()}`;
+  const rand = NodeCrypto.randomUUID().slice(0, 8);
+  const tmpPath = `${budgetFilePath}.tmp-${process.pid}-${Date.now()}-${rand}`;
   await NodeFS.writeFile(tmpPath, JSON.stringify(state, null, 2) + "\n", "utf8");
   await NodeFS.rename(tmpPath, budgetFilePath);
 }
@@ -206,34 +349,127 @@ export async function setBudgetPolicy(input: {
   return next;
 }
 
+function mergeSpendSource(
+  existingSource: TrackedUsageSource | undefined,
+  existingSpendUsd: number,
+  incomingSource: UsageSource,
+): TrackedUsageSource {
+  if (existingSource) {
+    return existingSource === incomingSource ? existingSource : "mixed";
+  }
+  if (existingSpendUsd > 0) {
+    // Legacy spend recorded without source tracking is treated as estimated.
+    return incomingSource === "estimated" ? "estimated" : "mixed";
+  }
+  return incomingSource;
+}
+
+function applyUsageEntriesToState(
+  current: BudgetState,
+  entries: ReadonlyArray<UsageEntry>,
+): BudgetState {
+  const nextDaily = { ...current.dailySpendUsd };
+  const nextThreads = { ...current.threadSpendUsd };
+  const nextDailySources = { ...(current.dailySpendSource ?? {}) };
+  const nextThreadSources = { ...(current.spendSourceByThread ?? {}) };
+  const nextEntries = [...(current.usageEntries ?? [])];
+
+  for (const entry of entries) {
+    const day = entry.timestamp.slice(0, 10);
+    const delta = Math.max(0, entry.costUsd);
+    const prevDaily = nextDaily[day] ?? 0;
+    nextDailySources[day] = mergeSpendSource(nextDailySources[day], prevDaily, entry.source);
+    nextDaily[day] = Number((prevDaily + delta).toFixed(8));
+
+    if (entry.threadId) {
+      const prevThread = nextThreads[entry.threadId] ?? 0;
+      nextThreadSources[entry.threadId] = mergeSpendSource(
+        nextThreadSources[entry.threadId],
+        prevThread,
+        entry.source,
+      );
+      nextThreads[entry.threadId] = Number((prevThread + delta).toFixed(8));
+    }
+
+    nextEntries.push(entry);
+  }
+
+  return {
+    ...current,
+    dailySpendUsd: nextDaily,
+    threadSpendUsd: nextThreads,
+    dailySpendSource: nextDailySources,
+    spendSourceByThread: nextThreadSources,
+    usageEntries: nextEntries.slice(-1000),
+  };
+}
+
 export async function recordUsageSpend(input: {
   readonly costUsd: number;
   readonly threadId?: string;
   readonly budgetFilePath?: string;
   readonly now?: Date;
+  readonly source?: UsageSource;
+  readonly model?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly cachedInputTokens?: number;
+  readonly provider?: string;
+  readonly exactCostProvided?: boolean;
 }): Promise<BudgetState> {
   const path = input.budgetFilePath ?? resolveDefaultBudgetPath();
   const current = await readBudgetState(path);
-  const day = todayUtcDay(input.now);
-  const delta = Math.max(0, input.costUsd);
-  const nextDaily = {
-    ...current.dailySpendUsd,
-    [day]: Number(((current.dailySpendUsd[day] ?? 0) + delta).toFixed(8)),
-  };
-  const nextThreads = input.threadId
-    ? {
-        ...current.threadSpendUsd,
-        [input.threadId]: Number(((current.threadSpendUsd[input.threadId] ?? 0) + delta).toFixed(8)),
-      }
-    : current.threadSpendUsd;
+  const now = input.now ?? new Date();
+  const hasExactTokens =
+    typeof input.inputTokens === "number" &&
+    Number.isFinite(input.inputTokens) &&
+    typeof input.outputTokens === "number" &&
+    Number.isFinite(input.outputTokens);
+  const source: UsageSource =
+    input.source ?? (input.exactCostProvided === true || hasExactTokens ? "actual" : "estimated");
 
-  const next: BudgetState = {
-    ...current,
-    dailySpendUsd: nextDaily,
-    threadSpendUsd: nextThreads,
+  const totalInputTokens = hasExactTokens
+    ? Math.max(0, input.inputTokens ?? 0) + Math.max(0, input.cachedInputTokens ?? 0)
+    : undefined;
+
+  const entry: UsageEntry = {
+    timestamp: now.toISOString(),
+    model: input.model ?? "unknown",
+    costUsd: Math.max(0, Number(input.costUsd.toFixed(8))),
+    source,
+    ...(input.threadId ? { threadId: input.threadId } : {}),
+    ...(totalInputTokens !== undefined ? { inputTokens: totalInputTokens } : {}),
+    ...(typeof input.outputTokens === "number" && Number.isFinite(input.outputTokens)
+      ? { outputTokens: Math.max(0, input.outputTokens) }
+      : {}),
+    ...(input.provider ? { provider: input.provider } : {}),
   };
+
+  const next = applyUsageEntriesToState(current, [entry]);
   await writeBudgetState(next, path);
   return next;
+}
+
+export async function recordUsageEntries(input: {
+  readonly entries: ReadonlyArray<UsageEntry>;
+  readonly budgetFilePath?: string;
+}): Promise<BudgetState> {
+  const path = input.budgetFilePath ?? resolveDefaultBudgetPath();
+  const current = await readBudgetState(path);
+  if (input.entries.length === 0) {
+    return current;
+  }
+  const next = applyUsageEntriesToState(current, input.entries);
+  await writeBudgetState(next, path);
+  return next;
+}
+
+function resolveScopeUsageSource(
+  tracked: TrackedUsageSource | undefined,
+  spendUsd: number,
+): KillSwitchUsageSource {
+  if (tracked) return tracked;
+  return spendUsd > 0 ? "estimated" : "none";
 }
 
 export function evaluateKillSwitchFromState(
@@ -249,15 +485,23 @@ export function evaluateKillSwitchFromState(
   const threadUsd = options?.threadId ? (state.threadSpendUsd[options.threadId] ?? 0) : 0;
   const dailyUsd = state.dailySpendUsd[day] ?? 0;
 
+  const threadSource = options?.threadId
+    ? resolveScopeUsageSource(state.spendSourceByThread?.[options.threadId], threadUsd)
+    : "none";
+  const dailySource = resolveScopeUsageSource(state.dailySpendSource?.[day], dailyUsd);
+
   const formattedThread = formatLocalCurrency(threadUsd, currency, state.fxRates);
   const formattedDaily = formatLocalCurrency(dailyUsd, currency, state.fxRates);
 
   if (state.threadLimitUsd !== null && options?.threadId && threadUsd >= state.threadLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.threadLimitUsd, currency, state.fxRates);
+    const haltSource: KillSwitchUsageSource =
+      threadSource === "none" ? "estimated" : threadSource;
     return {
       halted: true,
       scope: "thread",
-      reason: `Kill-switch: thread spend ${formattedThread} reached limit ${formattedLimit}`,
+      reason: `Kill-switch [${haltSource}]: thread spend ${formattedThread} reached limit ${formattedLimit}`,
+      usageSource: haltSource,
       currency,
       threadUsd,
       dailyUsd,
@@ -271,10 +515,13 @@ export function evaluateKillSwitchFromState(
 
   if (state.dailyLimitUsd !== null && dailyUsd >= state.dailyLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.dailyLimitUsd, currency, state.fxRates);
+    const haltSource: KillSwitchUsageSource =
+      dailySource === "none" ? "estimated" : dailySource;
     return {
       halted: true,
       scope: "daily",
-      reason: `Kill-switch: daily spend ${formattedDaily} reached limit ${formattedLimit}`,
+      reason: `Kill-switch [${haltSource}]: daily spend ${formattedDaily} reached limit ${formattedLimit}`,
+      usageSource: haltSource,
       currency,
       threadUsd,
       dailyUsd,
@@ -291,10 +538,21 @@ export function evaluateKillSwitchFromState(
       ? state.threadLimitUsd
       : state.dailyLimitUsd;
 
+  let activeUsageSource: KillSwitchUsageSource = "none";
+  if (options?.threadId && threadSource !== "none") {
+    activeUsageSource =
+      state.threadLimitUsd === null && state.dailyLimitUsd !== null && dailySource !== "none"
+        ? dailySource
+        : threadSource;
+  } else if (dailySource !== "none") {
+    activeUsageSource = dailySource;
+  }
+
   return {
     halted: false,
     scope: null,
     reason: "Within configured budget",
+    usageSource: activeUsageSource,
     currency,
     threadUsd,
     dailyUsd,

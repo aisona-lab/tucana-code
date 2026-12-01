@@ -2,7 +2,7 @@
 
 > **The local-first safety & cost layer for Claude Code and Codex. Same agents. Less money. Fewer risks.**
 >
-> **Contrato de alcance para `/Users/carlos/Tucana/tucana-code`**. Ninguna funcionalidad fuera de la sección **IN** puede agregarse antes de completar y verificar `v0.1`.
+> **Contrato de alcance para `tucana-code`**. Ninguna funcionalidad fuera de la sección **IN** puede agregarse antes de completar y verificar `v0.1`.
 
 ---
 

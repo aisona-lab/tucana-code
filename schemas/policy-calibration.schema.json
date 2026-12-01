@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tucana.local/schemas/policy-calibration.schema.json",
+  "title": "Tucana Policy Calibration Artifact",
+  "description": "Shared policy-calibration.json contract produced by tucana-lab and consumed by tucana-code for System 1 threshold tuning and System 0 rule candidates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "metrics",
+    "recommended_noul_thresholds",
+    "system0_rule_candidates"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0",
+      "description": "Contract version for the policy calibration artifact."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC timestamp when calibration was generated."
+    },
+    "source_trace_file": {
+      "type": "string",
+      "description": "Optional path or identifier of the trace file used to compute calibration."
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reviewed_count", "ece", "brier_score", "accuracy"],
+      "properties": {
+        "reviewed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ece": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "brier_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "recommended_noul_thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["auto_allow_min", "auto_block_max"],
+      "properties": {
+        "auto_allow_min": {
+          "type": "number",
+          "minimum": 0.85,
+          "maximum": 0.99
+        },
+        "auto_block_max": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.4
+        }
+      }
+    },
+    "system0_rule_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "match_type",
+          "command",
+          "approved",
+          "support_count",
+          "source_trace_ids",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["allow", "block"]
+          },
+          "match_type": {
+            "type": "string",
+            "const": "exact"
+          },
+          "command": {
+            "type": "string"
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "support_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source_trace_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

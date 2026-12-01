@@ -1,8 +1,12 @@
 export type JevMode = "api" | "local";
 
+export type JevAdapterKind = "local-ollama" | "local-openai-compat" | "jev-api";
+
 export type JevPrimitive = "noul" | "choice" | "score" | "box";
 
 export type TraceSource = "tucana-code" | "tucana-lab";
+
+export type FeedbackStatus = "approved" | "overridden" | "corrected_label";
 
 export interface NoulResult {
   readonly primitive: "noul";
@@ -43,10 +47,60 @@ export interface BoxResult {
 export type JevPrimitiveResult = NoulResult | ChoiceResult | ScoreResult | BoxResult;
 
 export interface HumanFeedback {
-  readonly status: "approved" | "overridden" | "corrected_label";
+  readonly status: FeedbackStatus;
   readonly corrected_label?: unknown;
   readonly notes?: string;
   readonly reviewed_at?: string;
+}
+
+/**
+ * Shared contract matching `schemas/feedback.schema.json` (version 0.1.0).
+ */
+export interface FeedbackRecord {
+  readonly schema_version: "0.1.0";
+  readonly trace_id: string;
+  readonly status: FeedbackStatus;
+  readonly corrected_label?: unknown;
+  readonly notes?: string;
+  readonly reviewed_at: string;
+}
+
+/**
+ * Deterministic System 0 rule candidate exported from policy calibration.
+ */
+export interface System0RuleCandidate {
+  readonly id: string;
+  readonly action: "allow" | "block";
+  readonly match_type: "exact";
+  readonly command: string;
+  readonly approved: boolean;
+  readonly support_count: number;
+  readonly source_trace_ids: ReadonlyArray<string>;
+  readonly reason: string;
+}
+
+export interface PolicyCalibrationMetrics {
+  readonly reviewed_count: number;
+  readonly ece: number;
+  readonly brier_score: number;
+  readonly accuracy: number;
+}
+
+export interface RecommendedNoulThresholds {
+  readonly auto_allow_min: number;
+  readonly auto_block_max: number;
+}
+
+/**
+ * Shared contract matching `schemas/policy-calibration.schema.json` (version 0.1.0).
+ */
+export interface PolicyCalibration {
+  readonly schema_version: "0.1.0";
+  readonly generated_at: string;
+  readonly source_trace_file?: string;
+  readonly metrics: PolicyCalibrationMetrics;
+  readonly recommended_noul_thresholds: RecommendedNoulThresholds;
+  readonly system0_rule_candidates: ReadonlyArray<System0RuleCandidate>;
 }
 
 export interface DecisionTracePrediction {
@@ -84,14 +138,24 @@ export interface DecisionTraceRecord {
 }
 
 export interface JevClientConfig {
-  readonly mode: JevMode;
+  readonly mode?: JevMode;
+  readonly adapter?: JevAdapterKind;
   readonly model: string;
   readonly apiKey?: string;
   readonly baseUrl?: string;
+  readonly timeoutMs?: number;
+  readonly fetchImpl?: typeof fetch;
+}
+
+export interface ResolvedJevClientConfig extends JevClientConfig {
+  readonly mode: JevMode;
+  readonly adapter: JevAdapterKind;
+  readonly baseUrl: string;
+  readonly timeoutMs: number;
 }
 
 export interface JevClient {
-  readonly config: JevClientConfig;
+  readonly config: ResolvedJevClientConfig;
   noul(input: {
     readonly schemaName: string;
     readonly prompt: string;

@@ -55,4 +55,7 @@ node_modules/
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
 
+# Local verification evidence artifacts
+evidence/
+
 /packages/ssh/.ssh-launcher-test-*/
