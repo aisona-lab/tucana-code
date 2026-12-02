@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/tucana-hero.svg" alt="Tucana Code — Star constellation rotating into a modern geometric toucan" width="100%" />
+  <img src="./assets/tucana-demo.gif" alt="Tucana Code — Project kickoff, multi-agent orchestration, live System 0/1 decisions, and local budget guardrails" width="100%" />
 </p>
 
 <h1 align="center">Tucana Code</h1>
