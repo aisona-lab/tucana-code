@@ -35,7 +35,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
-import { IssueTrackerSettings } from "./IssueTrackerSettings";
+import { isTucanaSupportedSourceControlHost } from "./providerDriverMeta";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
@@ -616,7 +616,9 @@ export function SourceControlSettingsPanel() {
             </SettingsSection>
           ) : null}
 
-          {result.sourceControlProviders.length > 0 ? (
+          {result.sourceControlProviders.filter((item) =>
+            isTucanaSupportedSourceControlHost(item.kind),
+          ).length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
@@ -626,25 +628,27 @@ export function SourceControlSettingsPanel() {
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
-              {result.sourceControlProviders.map((item) => (
-                <DiscoveryItemRow
-                  key={`provider:${item.kind}`}
-                  item={item}
-                  offered={{
-                    checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-                    disabled: !canUpdateSettings,
-                    onChange: (checked) =>
-                      void updateSettings({
-                        environmentId,
-                        input: {
-                          patch: { offeredSourceControlProviders: { [item.kind]: checked } },
-                        },
-                      }),
-                  }}
-                >
-                  {hostSettingsPanel(item)}
-                </DiscoveryItemRow>
-              ))}
+              {result.sourceControlProviders
+                .filter((item) => isTucanaSupportedSourceControlHost(item.kind))
+                .map((item) => (
+                  <DiscoveryItemRow
+                    key={`provider:${item.kind}`}
+                    item={item}
+                    offered={{
+                      checked: isSourceControlProviderOffered(offeredProviders, item.kind),
+                      disabled: !canUpdateSettings,
+                      onChange: (checked) =>
+                        void updateSettings({
+                          environmentId,
+                          input: {
+                            patch: { offeredSourceControlProviders: { [item.kind]: checked } },
+                          },
+                        }),
+                    }}
+                  >
+                    {hostSettingsPanel(item)}
+                  </DiscoveryItemRow>
+                ))}
             </SettingsSection>
           ) : null}
         </>
@@ -654,9 +658,6 @@ export function SourceControlSettingsPanel() {
           isPending={discovery.isPending}
           onScan={handleScan}
         />
-      )}
-      {environmentId === null ? null : (
-        <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
 
       <SourceControlWritingSettingsSection />

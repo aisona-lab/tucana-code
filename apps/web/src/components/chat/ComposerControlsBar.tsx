@@ -3,14 +3,15 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
-  ComposerFooterModeControls,
   ComposerModelPicker,
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
+import { TucanaSecurityProfileSelector } from "./TucanaSecurityProfileSelector";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -134,8 +135,6 @@ export function ComposerControlsBar(props: {
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
-    accessDisplay,
-    showModeBlock,
     hiddenBlockCount: restingHiddenBlockCount,
     hiddenBlockIds: hiddenRestingBlockIds,
     overflowShowsPermissions,
@@ -148,6 +147,7 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -165,21 +165,11 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
-  const restingBlockDefs = showModeBlock
+  const restingBlockDefs = !props.permissionsShownInStrip
     ? [
         {
           id: "mode",
-          content: (
-            <ComposerFooterModeControls
-              runtimeMode={compatibleRuntimeMode}
-              runtimeModeOptions={compatibleRuntimeModeOptions}
-              size={controlSize}
-              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
-              accessDisplay={accessDisplay}
-              emphasized={!accessMatchesDefault}
-              onRuntimeModeChange={handleRuntimeModeChange}
-            />
-          ),
+          content: <TucanaSecurityProfileSelector size={controlSize} />,
         },
       ]
     : [];
@@ -251,17 +241,18 @@ export function ComposerControlsBar(props: {
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
-      disabled={!providerSetupInstanceId}
       onClick={() => {
         if (providerSetupInstanceId) {
           onOpenProviderSetup(providerSetupInstanceId);
+          return;
         }
+        void navigate({ to: "/settings/providers" });
       }}
       data-chat-provider-unavailable="true"
       className="shrink-0"
     >
       <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
+      {gt("Settings → Providers")}
     </ComposerControl>
   ) : (
     <>

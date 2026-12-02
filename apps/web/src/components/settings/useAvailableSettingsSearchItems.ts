@@ -1,5 +1,4 @@
 import { useMessages } from "gt-react";
-import { hasFeatureFlag } from "@tucana/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@tucana/contracts";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
@@ -18,12 +17,10 @@ import {
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
 
-/** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
+/** Secret providers (1Password) are pruned in Tucana Code v0.1; keep Secrets nav hidden. */
 export function useHasSecretProvidersEnvironment() {
-  const { environments } = useEnvironments();
-  return environments.some((environment) =>
-    hasFeatureFlag(environment.serverConfig, "secretProviders"),
-  );
+  useEnvironments();
+  return false;
 }
 
 export function useAvailableSettingsSearchItems() {

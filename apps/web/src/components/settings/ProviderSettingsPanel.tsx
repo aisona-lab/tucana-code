@@ -107,7 +107,11 @@ import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetup
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
-import { providerClients } from "./providerDriverMeta";
+import {
+  isTucanaSupportedProviderDriver,
+  providerClients,
+  tucanaSupportedProviderDefinitions,
+} from "./providerDriverMeta";
 import { useSearchableSetting } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
 import {
@@ -169,7 +173,7 @@ function providerConfigString(config: unknown, key: string): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-const PROVIDER_SETTINGS = providerClients.definitions.map((definition) => ({
+const PROVIDER_SETTINGS = tucanaSupportedProviderDefinitions.map((definition) => ({
   provider: definition.driverKind,
   hasDefaultInstance: definition.hasDefaultInstance !== false,
 }));
@@ -222,7 +226,7 @@ function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }
   );
 }
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T3_CONNECT_NAME = "Tucana Connect";
 
 function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
@@ -648,13 +652,8 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const visibleProviderSettings = PROVIDER_SETTINGS.filter(
-    (providerSettings) =>
-      providerSettings.provider !== "cursor" ||
-      serverProviders.some(
-        (provider) =>
-          provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
-      ),
+  const visibleProviderSettings = PROVIDER_SETTINGS.filter((providerSettings) =>
+    isTucanaSupportedProviderDriver(providerSettings.provider),
   );
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const providerHealthPreset = getBackgroundActivityPresetSettings(
@@ -750,6 +749,7 @@ export function EnvironmentProviderSettings({
   >();
   for (const [rawId, instance] of Object.entries(settings.providerInstances ?? {})) {
     const driver = instance.driver;
+    if (!isTucanaSupportedProviderDriver(driver)) continue;
     const list = instancesByDriver.get(driver) ?? [];
     list.push([rawId as ProviderInstanceId, instance]);
     instancesByDriver.set(driver, list);
@@ -776,6 +776,7 @@ export function EnvironmentProviderSettings({
       hasDefaultSlot &&
       (driver === "codex" ||
         driver === "claudeAgent" ||
+        driver === "opencode" ||
         isDirty ||
         resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
         defaultInstanceId === targetInstanceId)
@@ -799,7 +800,7 @@ export function EnvironmentProviderSettings({
     }
   }
   for (const [driver, list] of instancesByDriver) {
-    if (visibleDriverKinds.has(driver)) continue;
+    if (visibleDriverKinds.has(driver) || !isTucanaSupportedProviderDriver(driver)) continue;
     for (const [id, instance] of list) {
       rows.push({
         instanceId: id,
@@ -1443,16 +1444,6 @@ function ProviderInstanceRow({
             instanceId={instanceId}
             provider={liveProvider}
             readOnly={readOnly}
-          />
-        ) : mode === "editor" &&
-          !readOnly &&
-          driver === "cursor" &&
-          liveProvider?.setup?.canAuthenticate === false ? (
-          <SettingsRow
-            title={gt("Cursor account")}
-            description={gt(
-              "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
-            )}
           />
         ) : null
       }

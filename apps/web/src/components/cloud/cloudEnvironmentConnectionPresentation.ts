@@ -35,7 +35,10 @@ export function presentSavedCloudEnvironmentConnection(
         buttonLabel: connection.awaitingApproval
           ? resolve(msg("Waiting for approval…"))
           : resolve(msg("Reconnecting…")),
-        statusText: connectionStatusText(connection, resolve),
+        statusText: connection.awaitingApproval
+          ? connectionStatusText(connection, resolve)
+          : // oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message
+            resolve(msg("Tucana local engine disconnected — reconnecting...")),
         tone: "connecting",
       };
     case "unsupported":
@@ -53,7 +56,8 @@ export function presentSavedCloudEnvironmentConnection(
     case "offline":
       return {
         buttonLabel: resolve(msg("Offline")),
-        statusText: connectionStatusText(connection, resolve),
+        // oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message
+        statusText: resolve(msg("Tucana local engine disconnected — reconnecting...")),
         tone: "idle",
       };
     case "available":

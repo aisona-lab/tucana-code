@@ -41,7 +41,7 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   const nextKey = missing || mountedKey === key ? key : null;
   if (nextKey !== mountedKey) setMountedKey(nextKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the open thread's family in the thread family registry until the route leaves it
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- holds the open thread's family in the thread family registry until the route leaves it
   useEffect(() => {
     const ref = mountedKey === null ? null : parseScopedThreadKey(mountedKey);
     if (ref === null) return;
@@ -148,7 +148,7 @@ export function ThreadRouteView({
   });
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
     if (target.kind !== "server" || !bootstrapComplete) {
       return;
@@ -252,10 +252,11 @@ function UnreachableEnvironmentState() {
     <Empty className="flex-1">
       <EmptyHeader>
         <EmptyTitle>
-          <T>Thread unavailable</T>
+          {/* oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message */}
+          <T>Tucana local engine disconnected — reconnecting...</T>
         </EmptyTitle>
         <EmptyDescription>
-          <T>This thread is on an environment this app is not connected to.</T>
+          <T>This session belongs to an environment that is currently unreachable.</T>
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>

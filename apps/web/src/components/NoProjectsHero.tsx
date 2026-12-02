@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
+import { FolderPlusIcon, MessageSquareDashedIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -24,23 +24,26 @@ export function NoProjectsHero() {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+      <div className="tucana-dot-grid flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <Empty size="hero" className="flex-1">
-          <div className="w-full max-w-lg px-8 py-12">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card px-8 py-10">
             <EmptyHeader className="max-w-none">
+              <div className="mb-1 font-mono text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                <T>New Session</T>
+              </div>
               <EmptyTitle>
-                <T>What should we work on?</T>
+                <T>Select a local repository</T>
               </EmptyTitle>
               <EmptyDescription>
                 {scratchTargetEnvironmentId === null
-                  ? gt("Add a project to start your first thread.")
-                  : gt("Add a project, or start without one.")}
+                  ? gt("Add a repository to start an instrumented Tucana Code session.")
+                  : gt("Add a local repository, or open a scratch session.")}
               </EmptyDescription>
               <div className="mt-6 flex justify-center gap-2">
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
-                  <PlusIcon className="size-4" />
+                  <FolderPlusIcon className="size-4" />
                   <T>Add project</T>
                 </Button>
                 {scratchTargetEnvironmentId === null ? null : (
@@ -50,7 +53,7 @@ export function NoProjectsHero() {
                     onClick={() => void startScratchThread(scratchTargetEnvironmentId)}
                   >
                     <MessageSquareDashedIcon className="size-4" />
-                    <T>Start without a project</T>
+                    <T>Scratch session</T>
                   </Button>
                 )}
               </div>

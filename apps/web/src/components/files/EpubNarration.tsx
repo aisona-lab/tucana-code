@@ -86,7 +86,7 @@ export function EpubNarration(props: {
 
   const synchronizeWhilePlaying = useEffectEvent(synchronize);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel narration callbacks when the chapter is replaced.
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- Cancel narration callbacks when the chapter is replaced.
   useEffect(() => {
     const player = audio.current;
     if (!player) return;

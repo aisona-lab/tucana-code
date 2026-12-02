@@ -17,25 +17,28 @@ export function HostedEmptyState() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background text-foreground">
+        <WorkspacePageHeader electron={isElectron} className="border-b border-border bg-card">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-              {APP_DISPLAY_NAME}
-            </span>
+            <span className="text-sm font-medium text-foreground">{APP_DISPLAY_NAME}</span>
           </div>
         </WorkspacePageHeader>
 
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyTitle>
-              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
+              {localEnvironmentOff ? (
+                // oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message
+                <T>Tucana local engine disconnected — reconnecting...</T>
+              ) : (
+                <T>No Tucana local engine connected</T>
+              )}
             </EmptyTitle>
             <EmptyDescription>
               {localEnvironmentOff ? (
-                <T>Turn it back on, or connect a different computer.</T>
+                <T>Re-enable the local engine or pair another machine in Environments.</T>
               ) : (
-                <T>Your agents run on your computer. Start Tucana there first.</T>
+                <T>Start the Tucana Code local engine on your computer to continue.</T>
               )}
             </EmptyDescription>
           </EmptyHeader>

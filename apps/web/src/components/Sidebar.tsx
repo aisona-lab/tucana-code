@@ -74,6 +74,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
+  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import {
@@ -95,7 +96,6 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@tucana/client-runtime/state/runtime";
-import { isElectron } from "../env";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -259,8 +259,9 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
-import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -960,7 +961,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, open, setOpen, setOpenMobile } = useSidebar();
+  const isCollapsedIconRail = !isMobile && !open;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -1192,7 +1194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
   // navigation handler can make the write.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
     if (!revealWidensScope) return;
     clearSelection();
@@ -1726,7 +1728,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
   useEffect(() => registerSettleAndAdvance(attemptSettle), [attemptSettle]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
@@ -1879,7 +1881,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
@@ -2069,7 +2071,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
     sidebarListItems = sidebarListItemsFresh;
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
       dragState !== null &&
@@ -2098,7 +2100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ":",
   );
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
     shiftGuardRef.current?.update();
     // Shelf rows would travel over stationary headers below the bottom-anchored shelf.
@@ -3020,7 +3022,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
@@ -3121,9 +3123,115 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const collapsedThreads = [
+    ...pinnedThreads,
+    ...activeThreads,
+    ...workingThreads,
+    ...snoozedThreads,
+    ...renderedSettledThreads,
+  ];
+  if (isCollapsedIconRail) {
+    return (
+      <div
+        data-slot="editorial-rail-collapsed"
+        className="flex h-full w-full flex-col items-center bg-sidebar text-sidebar-foreground"
+      >
+        <div className="flex w-full shrink-0 flex-col items-center border-b border-sidebar-border/70 py-2">
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt("Search sessions")}
+                onClick={() => {
+                  setOpen(true);
+                  window.requestAnimationFrame(() => {
+                    threadSearchInputRef.current?.focus();
+                  });
+                }}
+                className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              />
+            }
+            label={gt("Search sessions")}
+            side="right"
+          >
+            <SearchIcon className="size-4" />
+          </SharedTooltipTrigger>
+        </div>
+
+        <div
+          aria-label={gt("Session index")}
+          className="scrollbar-gutter-both flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-1.5 py-2"
+        >
+          {collapsedThreads.map((thread, idx) => {
+            const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+            const threadKey = scopedThreadKey(threadRef);
+            const isActive = routeRowThreadKey === threadKey;
+            const isWorking = isThreadWorking(thread);
+            const indexLabel = String(idx + 1).padStart(2, "0");
+            return (
+              <SharedTooltipTrigger
+                key={threadKey}
+                render={
+                  <button
+                    type="button"
+                    data-slot="editorial-rail-collapsed-item"
+                    data-session-index={indexLabel}
+                    aria-label={`${indexLabel} ${thread.title}`}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => navigateToThread(threadRef)}
+                    className={cn(
+                      "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md font-mono text-2xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      isActive
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
+                    )}
+                  />
+                }
+                label={
+                  <span className="flex max-w-56 flex-col gap-0.5">
+                    <span className="truncate font-medium">{thread.title}</span>
+                    {projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ? (
+                      <span className="truncate text-2xs text-muted-foreground">
+                        {projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`)}
+                      </span>
+                    ) : null}
+                  </span>
+                }
+                side="right"
+              >
+                <span>{indexLabel}</span>
+                {isWorking ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
+                  />
+                ) : null}
+              </SharedTooltipTrigger>
+            );
+          })}
+        </div>
+
+        <SidebarChromeFooter
+          collapsed
+          onNewSession={handleNewThreadClick}
+          newSessionDisabled={projects.length === 0}
+        />
+      </div>
+    );
+  }
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <div
+        data-slot="editorial-rail-header"
+        className="flex shrink-0 items-center justify-between border-b border-sidebar-border/60 px-3 py-2 text-2xs font-medium tracking-wider text-muted-foreground uppercase"
+      >
+        <span>
+          <T>Sessions</T>
+        </span>
+        <span className="font-mono tabular-nums text-muted-foreground/80">
+          {String(collapsedThreads.length).padStart(2, "0")}
+        </span>
+      </div>
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -3537,12 +3645,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   )}
                 >
                   {(() => {
+                    let nextSessionIndex = 1;
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
                     ) => {
+                      const sessionIndex = nextSessionIndex;
+                      nextSessionIndex += 1;
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
@@ -3559,6 +3670,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
+                          sessionIndex={sessionIndex}
                           contextDrag={isContextDrag}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
@@ -3864,7 +3976,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter
+        onNewSession={handleNewThreadClick}
+        newSessionDisabled={projects.length === 0}
+      />
     </SidebarFolderDrop>
   );
 }

@@ -134,7 +134,11 @@ it.effect.each([
         getSettings: Effect.succeed({
           ...DEFAULT_SERVER_SETTINGS,
           defaultModelSelection:
-            scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
+            scenario === "disabled-default" ||
+            scenario === "disabled-codex" ||
+            scenario === "launch-failure"
+              ? { instanceId, model: "custom-model" }
+              : null,
           providerInstances: {
             [instanceId]: {
               driver: ProviderDriverKind.make("codex"),

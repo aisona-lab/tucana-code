@@ -47,7 +47,7 @@ export function SecretsSettingsPanel() {
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
-              Update T3 Code on <Var>{environment.label}</Var> to manage its secret providers.
+              Update Tucana Code on <Var>{environment.label}</Var> to manage its secret providers.
             </T>
           </p>
         </SettingsSection>
@@ -126,7 +126,7 @@ function EnvironmentSecretProviders({
           <SettingsRow
             title={gt("No secret providers configured.")}
             description={gt(
-              "Add a 1Password account, then pick it as the source of a provider variable.",
+              "Configure credentials directly via environment variables in provider settings.",
             )}
           />
         ) : (

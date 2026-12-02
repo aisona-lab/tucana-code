@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 
-import { TucanaWordmark } from "../TucanaWordmark";
+import { TucanaLogo } from "../TucanaLogo";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
     // The page owns scrolling because root cannot scroll; safe centering keeps oversized cards top-aligned.
     <div className="flex h-full items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background px-4 py-10 text-foreground sm:px-6">
-      <section className="dialog-glass w-full max-w-xl rounded-2xl border p-6">{children}</section>
+      <section className="w-full max-w-xl rounded-2xl border border-border bg-card p-6 shadow-lg">
+        {children}
+      </section>
     </div>
   );
 }
@@ -23,14 +25,17 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        <span className="flex items-center gap-1.5" role="img" aria-label="Tucana">
-          <TucanaWordmark className="h-4 w-4 shrink-0 text-foreground" aria-hidden />
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          <span className="text-lg font-medium tracking-tight text-foreground">Tucana</span>
+        {/* oxlint-disable-next-line tucana/no-untranslated-copy -- product wordmark */}
+        <span className="flex items-center gap-2" role="img" aria-label="Tucana Code">
+          <TucanaLogo width={26} height={18} className="h-[18px] w-[26px] shrink-0" />
+          <span className="text-base font-semibold tracking-tight text-foreground">
+            {/* oxlint-disable-next-line tucana/no-untranslated-copy -- product wordmark */}
+            {"Tucana Code"}
+          </span>
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
-      <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>
+      <h1 className="mt-6 text-xl leading-tight font-semibold text-foreground">{title}</h1>
       <p className="mt-2 text-sm text-muted-foreground">{description}</p>
     </>
   );

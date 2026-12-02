@@ -1,6 +1,6 @@
 # AGENTS.md — Reglas para Agentes de Desarrollo (`tucana-code`)
 
-Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first safety & cost layer for Claude Code and Codex.*
+Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first safety & cost layer for Claude Code, Codex, and OpenCode.*
 
 ---
 
@@ -23,8 +23,8 @@ Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first sa
 3. **CLI Fast-Paths sin Effect pesado:**
    * `@tucana/guardian` y `@tucana/jev-core` son **TypeScript/Node puro (cero dependencias de `effect`)** para que `apps/server/src/binMain.ts` despache `guard`, `hook`, `budget` y `trace` sin cargar el grafo de `binCli.ts`.
 4. **Higiene de Marca y Licencia (MIT):**
-   * Conserva intactos [`LICENSE`](./LICENSE) y [`NOTICE`](./NOTICE).
-   * Prohibido usar marcas o scopes de `T3 Code` / `T3 Connect` / `@t3tools/*`. Usa `@tucana/*` y `Tucana Code`.
+   * Conserva intacto [`LICENSE`](./LICENSE).
+   * Todo el código, documentación y scopes de paquetes usan exclusivamente `@tucana/*` y `Tucana Code`.
 
 ---
 

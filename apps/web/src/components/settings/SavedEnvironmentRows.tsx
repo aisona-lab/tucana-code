@@ -489,7 +489,7 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
         <EmptyDescription>
           {cloudEnabled
             ? gt(
-                "Click “Add environment” to pair another environment, or connect one from T3 Connect.",
+                "Click “Add environment” to pair another environment, or connect one from Tucana Connect.",
               )
             : gt("Click “Add environment” to pair another environment.")}
         </EmptyDescription>

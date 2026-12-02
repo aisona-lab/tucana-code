@@ -36,7 +36,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Skeleton } from "../ui/skeleton";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
 
 type TrackerIcon = ElementType<{ className?: string }>;
 
@@ -53,7 +52,6 @@ const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
  */
 export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const searchableSetting = useSearchableSetting();
   const title = gt("Issue trackers");
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
@@ -64,7 +62,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   const accounts = query.data?.accounts ?? [];
   if (query.data === null && query.isPending) {
     return (
-      <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
+      <SettingsSection id="issue-trackers" title={title}>
         <div className="grid gap-3 px-4 py-3">
           <Skeleton className="h-4 w-40" />
           <Skeleton className="h-8 w-full" />
@@ -74,7 +72,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   }
   if (query.data === null && query.error !== null) {
     return (
-      <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
+      <SettingsSection id="issue-trackers" title={title}>
         <SettingsRow
           title={gt("Could not load issue trackers")}
           description={query.error}
@@ -89,7 +87,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   }
   if (trackers.length === 0) return null;
   return (
-    <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
+    <SettingsSection id="issue-trackers" title={title}>
       {trackers.flatMap((tracker) => {
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.

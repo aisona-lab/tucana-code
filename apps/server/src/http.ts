@@ -70,6 +70,16 @@ import {
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
 import { requestUrl } from "./requestUrl.ts";
+import {
+  decodeTucanaBudgetUpdateRequest,
+  decodeTucanaModeUpdateRequest,
+  readTucanaStatus,
+  TUCANA_BUDGET_PATH,
+  TUCANA_MODE_PATH,
+  TUCANA_STATUS_PATH,
+  updateTucanaBudget,
+  updateTucanaMode,
+} from "./tucanaStatus.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -487,6 +497,129 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
     }),
     Effect.withTracerEnabled(false),
+  ),
+);
+
+const TUCANA_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
+
+export const layerTucanaStatusRoute = HttpRouter.add(
+  "GET",
+  TUCANA_STATUS_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const config = yield* ServerConfig.ServerConfig;
+    const status = yield* readTucanaStatus({ cwd: config.cwd });
+    return HttpServerResponse.jsonUnsafe(status, {
+      headers: TUCANA_NO_STORE_HEADERS,
+    });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerTucanaBudgetRoute = HttpRouter.add(
+  "POST",
+  TUCANA_BUDGET_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const config = yield* ServerConfig.ServerConfig;
+    const rawBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!rawBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Request body must be valid JSON." },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const decoded = yield* decodeTucanaBudgetUpdateRequest(rawBody.body).pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, message: error.message || "Invalid budget payload." }),
+      ),
+    );
+    if (!decoded.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: `Invalid budget payload: ${decoded.message}` },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const status = yield* updateTucanaBudget(decoded.value, { cwd: config.cwd });
+    return HttpServerResponse.jsonUnsafe(status, {
+      status: 200,
+      headers: TUCANA_NO_STORE_HEADERS,
+    });
+  }).pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      PlatformError: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "Failed to persist Tucana budget configuration." },
+            { status: 500, headers: TUCANA_NO_STORE_HEADERS },
+          ),
+        ),
+    }),
+  ),
+);
+
+export const layerTucanaModeRoute = HttpRouter.add(
+  "POST",
+  TUCANA_MODE_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const config = yield* ServerConfig.ServerConfig;
+    const rawBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!rawBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Request body must be valid JSON." },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const decoded = yield* decodeTucanaModeUpdateRequest(rawBody.body).pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false as const, message: error.message || "Invalid mode payload." }),
+      ),
+    );
+    if (!decoded.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: `Invalid mode payload: ${decoded.message}` },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const status = yield* updateTucanaMode(decoded.value, { cwd: config.cwd });
+    return HttpServerResponse.jsonUnsafe(status, {
+      status: 200,
+      headers: TUCANA_NO_STORE_HEADERS,
+    });
+  }).pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      PlatformError: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "Failed to persist Tucana mode configuration." },
+            { status: 500, headers: TUCANA_NO_STORE_HEADERS },
+          ),
+        ),
+    }),
   ),
 );
 

@@ -4,6 +4,7 @@ import {
   type ServerProvider,
 } from "@tucana/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
@@ -149,6 +150,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     label: "Refresh provider status",
@@ -173,30 +175,40 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const isUninstalled = !status.installed && status.status === "error";
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
-  const title = isUnauthenticated
-    ? gt("{provider} is unauthenticated", { provider: providerName })
-    : incompatible
-      ? incompatible.status === "broken"
-        ? gt("{provider} {version} is known to be broken", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-        : gt("{provider} {version} is unsupported", {
-            provider: providerName,
-            version: status.version ?? "",
-          })
-      : gt("{provider} provider status", { provider: providerName });
-  const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
+  const title = isUninstalled
+    ? gt("{provider} CLI not found", { provider: providerName })
+    : isUnauthenticated
+      ? gt("{provider} is unauthenticated", { provider: providerName })
+      : incompatible
+        ? incompatible.status === "broken"
+          ? gt("{provider} {version} is known to be broken", {
+              provider: providerName,
+              version: status.version ?? "",
+            })
+          : gt("{provider} {version} is unsupported", {
+              provider: providerName,
+              version: status.version ?? "",
+            })
+        : gt("{provider} provider status", { provider: providerName });
+  const message = isUninstalled
+    ? gt("Configure {provider} or select another coding agent in Settings -> Providers.", {
+        provider: providerName,
+      })
+    : (incompatible?.message ?? getProviderStatusMessage(status, messages));
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
+  const alertVariant = isUninstalled ? "default" : isWarning ? "warning" : "error";
+  const alertRole =
+    isUninstalled || (incompatible && incompatible.status !== "broken") ? "status" : "alert";
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
       <Alert
-        variant={isWarning ? "warning" : "error"}
-        role={incompatible && incompatible.status !== "broken" ? "status" : "alert"}
+        variant={alertVariant}
+        role={alertRole}
         surface="glass"
         controlAlignment="first-line"
       >
@@ -212,7 +224,15 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               {message}
             </SharedTooltipTrigger>
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {onOpenProviderSetup && hasProviderSetup(status) ? (
+              {isUninstalled ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void navigate({ to: "/settings/providers" })}
+                >
+                  <T>Open Settings → Providers</T>
+                </Button>
+              ) : onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
                 </InlineButton>
@@ -248,6 +268,41 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <XIcon />
           </Button>
         </AlertAction>
+      </Alert>
+    </div>
+  );
+});
+
+export const NoProviderConfiguredBanner = memo(function NoProviderConfiguredBanner() {
+  const navigate = useNavigate();
+  return (
+    <div
+      data-slot="no-provider-configured-banner"
+      className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3"
+    >
+      <Alert variant="default" role="status" surface="glass" controlAlignment="first-line">
+        <InfoIcon />
+        <AlertTitle>
+          <T>No coding agent configured yet</T>
+        </AlertTitle>
+        <AlertDescription>
+          <div className="flex flex-col gap-2">
+            <div>
+              <T>
+                Install or configure Claude Code, Codex, or OpenCode to start a conversation.
+              </T>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void navigate({ to: "/settings/providers" })}
+              >
+                <T>Settings → Providers</T>
+              </Button>
+            </div>
+          </div>
+        </AlertDescription>
       </Alert>
     </div>
   );

@@ -101,7 +101,7 @@ export function ConnectionDiagnosisSummary({
   return (
     <div className="text-xs">
       <p className="text-destructive">{diagnosis.headline}</p>
-      <p className="flex flex-wrap items-center gap-1 text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-1 text-muted-foreground tabular-nums">
         {retryAt !== null ? <RetryCountdown retryAt={retryAt} /> : null}
         {retryAt !== null && attempt > 0 ? <span aria-hidden>·</span> : null}
         {attempt > 0 ? (
@@ -162,7 +162,7 @@ export function ConnectionDiagnosisPanel({
       ),
   });
   return (
-    <div className="mt-2 grid gap-3 border-t border-border/50 pt-2 text-xs">
+    <div className="mt-2 grid gap-3 border-t border-border pt-2 text-xs">
       <ol className="grid gap-0.5">
         {diagnosis.hops.map((hop) => (
           <li

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
-import { msg, useGT, useMessages } from "gt-react";
+import { CheckIcon } from "lucide-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -20,13 +20,14 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { cn } from "../../lib/utils";
+import type { ThemeAppearance } from "../../themePalette";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { ThemeLibrary } from "./ThemeSettings";
+import { ThemeSegmentedControl } from "../ThemeSegmentedControl";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -92,24 +93,69 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
   bars: msg("Bars", { $context: "show effort as bars" }),
 };
 
+const TUCANA_THEME_CARDS: ReadonlyArray<{
+  readonly mode: ThemeAppearance;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly isDefault: boolean;
+  readonly tokens: {
+    readonly canvas: string;
+    readonly surface: string;
+    readonly border: string;
+    readonly textPrimary: string;
+    readonly textSecondary: string;
+    readonly accent: string;
+    readonly star: string;
+    readonly safe: string;
+  };
+}> = [
+  {
+    mode: "light",
+    title: msg("Tucana Light"),
+    // oxlint-disable-next-line tucana/no-em-dash-copy -- required theme card subtitle
+    subtitle: msg("Paper — Default"),
+    isDefault: true,
+    tokens: {
+      canvas: "#F4EEE3",
+      surface: "#FAF6EE",
+      border: "#E1D9CA",
+      textPrimary: "#16191F",
+      textSecondary: "#635E55",
+      accent: "#131C2E",
+      star: "#E5C56B",
+      safe: "#1D8A5B",
+    },
+  },
+  {
+    mode: "dark",
+    title: msg("Tucana Space"),
+    subtitle: msg("Dark"),
+    isDefault: false,
+    tokens: {
+      canvas: "#0B101B",
+      surface: "#131B2B",
+      border: "#25324A",
+      textPrimary: "#F3EDE2",
+      textSecondary: "#94A0B5",
+      accent: "#E8C55A",
+      star: "#E8C55A",
+      safe: "#34C785",
+    },
+  },
+] as const;
+
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
-  const {
-    appearanceMode,
-    refreshTheme,
-    resolvedTheme,
-    setAppearanceMode,
-    setTheme,
-    setThemeHalf,
-    theme,
-    themeHalves,
-  } = useTheme();
+  const { resolvedTheme, setAppearanceMode, setTheme } = useTheme();
   const gt = useGT();
   const m = useMessages();
-  const customThemes = useCustomThemes();
-  const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
+  const selectTucanaTheme = (nextMode: ThemeAppearance) => {
+    setAppearanceMode(nextMode);
+    setTheme(nextMode);
+  };
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
   const environmentIdentificationOptionList =
@@ -157,20 +203,136 @@ export function AppearanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="appearance" title={gt("Colors & themes")} variant="plain" hideTitle>
-        <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground">{gt("Tucana theme")}</div>
+            <div className="text-xs text-muted-foreground">
+              {/* oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana theme copy */}
+              {gt("Choose between Tucana Light (Paper — Default) and Tucana Space (Dark).")}
+            </div>
+          </div>
+          <ThemeSegmentedControl size="default" />
+        </div>
+
+        <div
+          id={searchableSetting("theme").id}
+          data-slot="tucana-theme-cards"
+          role="radiogroup"
+          aria-label={gt("Tucana themes")}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
+          {TUCANA_THEME_CARDS.map((card) => {
+            const isSelected = resolvedTheme === card.mode;
+            return (
+              <button
+                key={card.mode}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                data-tucana-theme-card={card.mode}
+                onClick={() => selectTucanaTheme(card.mode)}
+                className={cn(
+                  "group flex cursor-pointer flex-col gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  isSelected
+                    ? "border-primary bg-card ring-1 ring-inset ring-primary"
+                    : "border-border bg-card/70 hover:border-ring",
+                )}
+              >
+                {/* Miniature visual preview of the theme tokens */}
+                <div
+                  aria-hidden="true"
+                  className="flex h-24 w-full flex-col overflow-hidden rounded-lg border"
+                  style={{
+                    backgroundColor: card.tokens.canvas,
+                    borderColor: card.tokens.border,
+                  }}
+                >
+                  <div
+                    className="flex h-5 items-center justify-between border-b px-2"
+                    style={{
+                      backgroundColor: card.tokens.surface,
+                      borderColor: card.tokens.border,
+                    }}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span
+                        className="size-1.5 rounded-full"
+                        style={{ backgroundColor: card.tokens.accent }}
+                      />
+                      <span
+                        className="size-1 rounded-full"
+                        style={{ backgroundColor: card.tokens.star }}
+                      />
+                    </div>
+                    <span
+                      className="h-1.5 w-8 rounded-full"
+                      style={{ backgroundColor: card.tokens.safe, opacity: 0.7 }}
+                    />
+                  </div>
+                  <div className="flex min-h-0 flex-1">
+                    <div
+                      className="flex w-10 flex-col gap-1.5 border-r p-1.5"
+                      style={{
+                        backgroundColor: card.tokens.surface,
+                        borderColor: card.tokens.border,
+                      }}
+                    >
+                      <span
+                        className="h-1.5 w-full rounded-full"
+                        style={{ backgroundColor: card.tokens.textPrimary, opacity: 0.7 }}
+                      />
+                      <span
+                        className="h-1.5 w-3/4 rounded-full"
+                        style={{ backgroundColor: card.tokens.textSecondary, opacity: 0.45 }}
+                      />
+                      <span
+                        className="h-1.5 w-4/5 rounded-full"
+                        style={{ backgroundColor: card.tokens.textSecondary, opacity: 0.35 }}
+                      />
+                    </div>
+                    <div className="flex flex-1 flex-col justify-center gap-1.5 p-2.5">
+                      <span
+                        className="h-2 w-2/3 rounded-full"
+                        style={{ backgroundColor: card.tokens.textPrimary, opacity: 0.8 }}
+                      />
+                      <div
+                        className="h-7 w-full rounded-md border"
+                        style={{
+                          backgroundColor: card.tokens.surface,
+                          borderColor: card.tokens.border,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-semibold text-foreground">{m(card.title)}</span>
+                      {card.isDefault ? (
+                        <span className="rounded-full border border-border bg-background px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+                          <T>Default</T>
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs text-muted-foreground">{m(card.subtitle)}</div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "inline-flex size-5 shrink-0 items-center justify-center rounded-full border",
+                      isSelected
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-transparent text-transparent",
+                    )}
+                  >
+                    <CheckIcon className="size-3" />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </SettingsSection>
 

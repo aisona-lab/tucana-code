@@ -16,6 +16,7 @@ import {
   providerInstanceEntriesFor,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+import { isTucanaSupportedProviderDriver } from "../settings/providerDriverMeta";
 import { type UnifiedSettings } from "@tucana/contracts/settings";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import { resolveComposerProviderSelection } from "../ChatView.logic";
@@ -52,9 +53,12 @@ export function useComposerProviderModel(
     lockedInstanceId,
     threadStarted,
   } = input;
+  const supportedProviderStatuses = providerStatuses.filter((provider) =>
+    isTucanaSupportedProviderDriver(provider.driver),
+  );
   const draftModelState = useComposerDraftModelState(threadRef);
   const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
-    providerStatuses,
+    supportedProviderStatuses,
     settings,
     activeProjectId,
   );
@@ -76,7 +80,7 @@ export function useComposerProviderModel(
   const modelState = deriveEffectiveComposerModelState({
     draft: draftModelState,
     threadStarted,
-    providers: providerStatuses,
+    providers: supportedProviderStatuses,
     selectedProvider,
     selectedInstanceId,
     requestedInstanceId: selection.requestedInstanceId,

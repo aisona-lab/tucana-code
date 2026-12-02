@@ -661,6 +661,8 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  /** 1-based editorial index displayed in tabular-nums (01, 02, 03...). */
+  sessionIndex?: number | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1381,7 +1383,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2" : "contents"}>
+            {props.sessionIndex !== undefined ? (
+              <span
+                data-slot="session-index"
+                className="w-5 shrink-0 font-mono text-2xs font-medium tabular-nums text-muted-foreground/80"
+              >
+                {String(props.sessionIndex).padStart(2, "0")}
+              </span>
+            ) : null}
             {inFolder ? null : (
               <span
                 className={cn(
@@ -1391,7 +1401,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 )}
               >
                 {props.project ? (
-                  <ProjectFavicon project={props.project} className="size-4" />
+                  <ProjectFavicon project={props.project} className="size-3.5" />
                 ) : null}
               </span>
             )}
@@ -1594,9 +1604,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           )}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
+            {props.sessionIndex !== undefined ? (
+              <span
+                data-slot="session-index"
+                className="w-5 shrink-0 font-mono text-2xs font-medium tabular-nums text-muted-foreground/80"
+              >
+                {String(props.sessionIndex).padStart(2, "0")}
+              </span>
+            ) : null}
             {draftIndicator}
             {props.project ? (
-              <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+              <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
             ) : null}
             {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}

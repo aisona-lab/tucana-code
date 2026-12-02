@@ -3,7 +3,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@tucana/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@tucana/client-runtime/environment";
 import { isScratchProject } from "@tucana/client-runtime/state/projects";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
@@ -23,6 +23,8 @@ import {
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -56,12 +58,16 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly branchName?: string | null;
+  readonly diffStats?: { readonly insertions: number; readonly deletions: number } | null;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  branchName = null,
+  diffStats = null,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -72,7 +78,7 @@ export function DraftHeroHeadline({
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -152,40 +158,13 @@ export function DraftHeroHeadline({
         );
   const selectedPickerItem = pickerItems.find((item) => item.value === activeProjectKey) ?? null;
 
-  // The picker can change the draft's target while the no-project home is
-  // still being opened; a stale continuation must not retarget it again. Picking
-  // a project clears the pending request, and the draft session is compared
-  // against the store when the scratch project arrives.
-  const pendingScratchRef = useRef<symbol | null>(null);
-  const draftTargetKey = () => {
-    const session = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
-    return session
-      ? `${session.environmentId}:${session.projectId}:${session.logicalProjectKey}`
-      : null;
-  };
   const selectProject = (project: (typeof projects)[number]) => {
     if (!draftId) {
       return;
     }
-    pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
       void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
-  };
-  const startScratch = async (): Promise<boolean> => {
-    if (scratchTargetEnvironmentId === null || isScratchDraft) {
-      return false;
-    }
-    const request = Symbol("scratch");
-    pendingScratchRef.current = request;
-    const requestedTarget = draftTargetKey();
-    const project = await openScratchProject(scratchTargetEnvironmentId);
-    if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
-      return false;
-    }
-    pendingScratchRef.current = null;
-    selectProject(project);
-    return true;
   };
 
   const projectSelector = shouldShowProjectMenu ? (
@@ -310,30 +289,26 @@ export function DraftHeroHeadline({
     </button>
   );
 
-  const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
-  const orStartWithoutProject =
-    scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              tone="muted"
-              className="pointer-events-auto"
-              onClick={() =>
-                void startScratch().then((started) => {
-                  if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
-                  }
-                })
-              }
-            />
-          }
-        >
-          <T>or start without a project</T>
-        </TooltipTrigger>
-        {noProjectShortcut ? <TooltipPopup side="bottom">{noProjectShortcut}</TooltipPopup> : null}
-      </Tooltip>
-    ) : null;
+  const gitStatusQuery = useEnvironmentQuery(
+    activeProject && !isScratchDraft && activeProject.workspaceRoot
+      ? vcsEnvironment.status({
+          environmentId: activeProject.environmentId,
+          input: { cwd: activeProject.workspaceRoot },
+        })
+      : null,
+  );
+  const resolvedBranchName = branchName ?? gitStatusQuery.data?.refName ?? null;
+  const resolvedDiffStats =
+    diffStats ??
+    (gitStatusQuery.data?.isRepo
+      ? {
+          insertions: gitStatusQuery.data.workingTree.insertions,
+          deletions: gitStatusQuery.data.workingTree.deletions,
+        }
+      : null);
+  const hasDiff =
+    resolvedDiffStats !== null &&
+    (resolvedDiffStats.insertions > 0 || resolvedDiffStats.deletions > 0);
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
@@ -348,29 +323,68 @@ export function DraftHeroHeadline({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+    <div
+      data-slot="tucana-session-briefing-header"
+      className="mx-auto flex w-full max-w-5xl flex-col items-center gap-1.5"
+    >
       {hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={activeProjectTitle ?? gt("Choose a project")}>
           {projectSelector}
         </DraftHeroProjectHeading>
       ) : (
-        <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
-          {isScratchDraft ? (
-            <T>What should we work on?</T>
-          ) : canChooseProject ? (
-            <T>
-              <Var>{projectSelector}</Var> to start
-            </T>
+        <h1 className="flex w-full flex-wrap items-baseline justify-center gap-x-2 text-center text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+          <span className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase">
+            <T>New Session</T>
+          </span>
+          {canChooseProject ? (
+            <>
+              <span aria-hidden="true" className="text-muted-foreground/60">
+                ·
+              </span>
+              <span>{projectSelector}</span>
+            </>
           ) : (
-            <T>Add a project to start</T>
+            <>
+              <span aria-hidden="true" className="text-muted-foreground/60">
+                ·
+              </span>
+              <span>
+                <T>Add a project</T>
+              </span>
+            </>
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
-        </p>
-      )}
+      <div className="flex min-h-5 w-full flex-wrap items-center justify-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
+        {resolvedBranchName ? (
+          <span data-slot="briefing-branch-pill" className="inline-flex items-center gap-1">
+            <span>{resolvedBranchName}</span>
+          </span>
+        ) : null}
+        {resolvedBranchName && resolvedDiffStats !== null ? (
+          <span aria-hidden="true" className="opacity-50">
+            ·
+          </span>
+        ) : null}
+        {resolvedDiffStats !== null ? (
+          <span data-slot="briefing-diff-pill">
+            {hasDiff ? (
+              <>
+                <span className="text-success">+{resolvedDiffStats.insertions}</span>{" "}
+                <span className="text-destructive">-{resolvedDiffStats.deletions}</span>
+              </>
+            ) : (
+              <span>{gt("Clean working tree")}</span>
+            )}
+          </span>
+        ) : null}
+        {!resolvedBranchName &&
+        resolvedDiffStats === null &&
+        scratchWorkspaceRoot !== null &&
+        isScratchDraft ? (
+          <span>{gt("Scratch session")}</span>
+        ) : null}
+      </div>
     </div>
   );
 }

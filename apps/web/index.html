@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#F4EEE3" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
-        const LIGHT_BACKGROUND = "#ffffff";
-        const DARK_BACKGROUND = "#000000";
+        const LIGHT_BACKGROUND = "#F4EEE3";
+        const DARK_BACKGROUND = "#0B101B";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
@@ -21,14 +21,14 @@
         const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
-            background: "#ffffff",
-            foreground: "#262626",
-            accent: "#4f46e5",
+            background: "#F4EEE3",
+            foreground: "#16191F",
+            accent: "#131C2E",
           },
           dark: {
-            background: "#000000",
-            foreground: "#f5f5f5",
-            accent: "#818cf8",
+            background: "#0B101B",
+            foreground: "#F3EDE2",
+            accent: "#E8C55A",
           },
         };
         // These are the runtime defaults used to complete a custom palette
@@ -246,7 +246,7 @@
             storedTheme === "dark" ||
             storedTheme === "system" ||
             themeModes !== null;
-          const theme = isKnownTheme && storedTheme ? storedTheme : "system";
+          const theme = isKnownTheme && storedTheme ? storedTheme : "light";
           const isThemed = isKnownTheme && themeModes !== null;
           const baseAppearance = customTheme ? customTheme.appearance : "light";
           const systemMode = prefersDark ? "dark" : "light";
@@ -361,6 +361,7 @@
             delete document.documentElement.dataset.themeSelected;
           }
           document.documentElement.classList.toggle("dark", isDark);
+          document.documentElement.dataset.theme = isDark ? "dark" : "light";
           const chromeColor = customColors
             ? isThemeColor(customColors.chrome)
               ? customColors.chrome
@@ -379,16 +380,12 @@
           }
           setThemeColor(chromeColor);
         } catch {
-          let prefersDark = true;
-          try {
-            prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          } catch {}
           delete document.documentElement.dataset.themeId;
           delete document.documentElement.dataset.themeSelected;
-          document.documentElement.classList.toggle("dark", prefersDark);
-          const fallbackColor = prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND;
-          document.documentElement.style.backgroundColor = fallbackColor;
-          setThemeColor(fallbackColor);
+          document.documentElement.dataset.theme = "light";
+          document.documentElement.classList.toggle("dark", false);
+          document.documentElement.style.backgroundColor = LIGHT_BACKGROUND;
+          setThemeColor(LIGHT_BACKGROUND);
         }
       })();
     </script>
@@ -402,15 +399,16 @@
       }
 
       body {
-        background: #ffffff;
-        color: #262626;
+        background: #f4eee3;
+        color: #16191f;
         font-family:
           -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
       }
 
-      html.dark body {
-        background: #000000;
-        color: #f5f5f5;
+      html.dark body,
+      html[data-theme="dark"] body {
+        background: #0b101b;
+        color: #f3ede2;
       }
 
       #boot-shell {
@@ -462,22 +460,31 @@
       }
 
       #boot-error {
-        --boot-error-fg: #262626;
-        --boot-error-bg: #ffffff;
-        --boot-error-line: color-mix(in srgb, currentColor 12%, transparent);
+        --boot-error-fg: #16191f;
+        --boot-error-bg: #f4eee3;
+        --boot-error-surface: #faf6ee;
+        --boot-error-line: #e1d9ca;
         display: flex;
         flex-direction: column;
         align-items: flex-start;
         align-self: flex-start;
-        width: min(400px, calc(100% - 48px));
-        padding: clamp(24px, 22vh, 220px) 0 24px;
+        width: min(440px, calc(100% - 48px));
+        margin: clamp(24px, 18vh, 180px) auto 24px;
+        padding: 24px;
+        border: 1px solid var(--boot-error-line);
+        border-radius: 16px;
+        background: var(--boot-error-surface);
+        color: var(--boot-error-fg);
         font-size: 13px;
         line-height: 20px;
       }
 
-      html.dark #boot-error {
-        --boot-error-fg: #f5f5f5;
-        --boot-error-bg: #000000;
+      html.dark #boot-error,
+      html[data-theme="dark"] #boot-error {
+        --boot-error-fg: #f3ede2;
+        --boot-error-bg: #0b101b;
+        --boot-error-surface: #131b2b;
+        --boot-error-line: #25324a;
       }
 
       html[data-theme-selected="true"] #boot-error {

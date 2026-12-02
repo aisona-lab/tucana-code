@@ -33,7 +33,7 @@ export function trimNonEmpty(value: string | undefined): string | null {
   return value?.trim() || null;
 }
 
-/** Zero-telemetry & local-first: hosted T3 Connect / Clerk cloud relay is disabled. */
+/** Zero-telemetry & local-first: hosted Tucana Connect / Clerk cloud relay is disabled. */
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {
     clerkPublishableKey: null,

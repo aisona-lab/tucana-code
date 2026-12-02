@@ -1,14 +1,11 @@
 import {
   CommandId,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
-  DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   isListedThreadLineage,
-  type ModelSelection,
   type Project,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
 } from "@tucana/contracts";
 import { resolveProjectSettings } from "@tucana/shared/projectSettings";
@@ -42,6 +39,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { selectAutoBootstrapModelSelection } from "./provider/providerAutoDetect.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -178,11 +176,6 @@ const recordStartupHeartbeat = Effect.gen(function* () {
   yield* analytics.recordOwners(yield* getServerOwners, "server");
 });
 
-const getAutoBootstrapThreadModelSelection = (): ModelSelection => ({
-  instanceId: ProviderInstanceId.make("codex"),
-  model: DEFAULT_MODEL,
-});
-
 interface AutoBootstrapWelcomeTargets {
   readonly bootstrapProjectId?: ProjectId;
   readonly bootstrapThreadId?: ThreadId;
@@ -275,7 +268,6 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   let bootstrapThreadId: ThreadId | undefined;
 
   if (serverConfig.autoBootstrapProjectFromCwd) {
-    const threadModelSelection = getAutoBootstrapThreadModelSelection();
     const bootstrapped = yield* projects
       .bootstrap({
         commandId: CommandId.make(yield* randomUUID),
@@ -300,38 +292,49 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
-      const launched = yield* threadLaunch
-        .launch({
-          commandId: CommandId.make(yield* randomUUID),
+      const resolvedProjectSettings = resolveProjectSettings(settings, project.id, project).settings;
+      const bootstrapModelSelection =
+        resolvedProjectSettings.defaultModelSelection ??
+        (yield* selectAutoBootstrapModelSelection({ settings }));
+      if (bootstrapModelSelection === null) {
+        yield* Effect.logInfo("Skipped bootstrap thread because no provider CLI is installed", {
           projectId: project.id,
-          title: "New thread",
-          modelSelection:
-            resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection ??
-            threadModelSelection,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          runtimeMode: resolveProjectSettings(settings, project.id, project).settings
-            .defaultRuntimeMode,
-          workspaceStrategy: { type: "root" },
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(
-          // The bootstrap thread is optional; its launch must not prevent opening the app.
-          Effect.catchTags({
-            ThreadManagementProviderInstanceDisabledError: (error) =>
-              Effect.logInfo("Skipped bootstrap thread because its provider instance is disabled", {
-                projectId: project.id,
-                instanceId: error.instanceId,
-              }).pipe(Effect.as(undefined)),
-            ThreadLaunchError: (error) =>
-              Effect.logWarning("Failed to launch bootstrap thread", {
-                projectId: project.id,
-                operation: error.operation,
-              }).pipe(Effect.as(undefined)),
-          }),
-        );
-      bootstrapProjectId = project.id;
-      bootstrapThreadId = launched?.threadId;
+        });
+        bootstrapProjectId = project.id;
+      } else {
+        const launched = yield* threadLaunch
+          .launch({
+            commandId: CommandId.make(yield* randomUUID),
+            projectId: project.id,
+            title: "New thread",
+            modelSelection: bootstrapModelSelection,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: resolvedProjectSettings.defaultRuntimeMode,
+            workspaceStrategy: { type: "root" },
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(
+            // The bootstrap thread is optional; its launch must not prevent opening the app.
+            Effect.catchTags({
+              ThreadManagementProviderInstanceDisabledError: (error) =>
+                Effect.logInfo(
+                  "Skipped bootstrap thread because its provider instance is disabled",
+                  {
+                    projectId: project.id,
+                    instanceId: error.instanceId,
+                  },
+                ).pipe(Effect.as(undefined)),
+              ThreadLaunchError: (error) =>
+                Effect.logWarning("Failed to launch bootstrap thread", {
+                  projectId: project.id,
+                  operation: error.operation,
+                }).pipe(Effect.as(undefined)),
+            }),
+          );
+        bootstrapProjectId = project.id;
+        bootstrapThreadId = launched?.threadId;
+      }
     } else {
       bootstrapProjectId = project.id;
       bootstrapThreadId = existingThread.id;
@@ -356,7 +359,7 @@ const resolveStartupBrowserTarget = Effect.gen(function* () {
 
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
-  Effect.logInfo("Authentication required. Open T3 Code using the pairing URL.").pipe(
+  Effect.logInfo("Authentication required. Open Tucana Code using the pairing URL.").pipe(
     Effect.andThen(Console.log(`  pairingUrl: ${pairingUrl}`)),
   );
 

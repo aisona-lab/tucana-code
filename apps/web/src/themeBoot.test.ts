@@ -31,6 +31,7 @@ const bootScript = (() => {
 
 type BootResult = {
   isDark: boolean;
+  dataTheme: string | undefined;
   themeId: string | undefined;
   themeSelected: string | undefined;
   backgroundColor: string;
@@ -93,6 +94,7 @@ function runBootScript(options: {
 
   return {
     isDark: classes.has("dark"),
+    dataTheme: documentElement.dataset.theme,
     themeId: documentElement.dataset.themeId,
     themeSelected: documentElement.dataset.themeSelected,
     backgroundColor: documentElement.style.backgroundColor,
@@ -112,7 +114,7 @@ function runtimeResolvedAppearance(
   invalidateCustomThemes();
   try {
     const raw = storage[THEME_STORAGE_KEY] ?? null;
-    const theme = raw !== null && isKnownThemePreference(raw) ? raw : "system";
+    const theme = raw !== null && isKnownThemePreference(raw) ? raw : "light";
     const followRaw = storage[THEME_FOLLOW_SYSTEM_STORAGE_KEY] ?? null;
     const appearanceRaw = storage[THEME_APPEARANCE_MODE_STORAGE_KEY] ?? null;
     const appearanceMode =
@@ -397,12 +399,35 @@ describe("index.html boot script", () => {
     expect(boot.metaContent).toBe(DEFAULT_DARK_CHROME);
   });
 
-  it("follows the OS appearance when storage is unavailable", () => {
+  it("defaults strictly to Tucana Light (Paper) when storage is empty even on a dark OS", () => {
+    const boot = runBootScript({ storage: {}, prefersDark: true });
+    expect(boot.isDark).toBe(false);
+    expect(boot.dataTheme).toBe("light");
+    expect(boot.backgroundColor).toBe("#F4EEE3");
+    expect(boot.metaContent).toBe("#F4EEE3");
+  });
+
+  it("applies Tucana Space (Dark) tokens when dark theme is stored", () => {
+    const boot = runBootScript({
+      storage: { [THEME_STORAGE_KEY]: "dark" },
+      prefersDark: false,
+    });
+    expect(boot.isDark).toBe(true);
+    expect(boot.dataTheme).toBe("dark");
+    expect(boot.backgroundColor).toBe("#0B101B");
+    expect(boot.metaContent).toBe("#0B101B");
+  });
+
+  it("defaults to Tucana Light when storage is unavailable", () => {
     const light = runBootScript({ storageThrows: true, prefersDark: false });
     expect(light.isDark).toBe(false);
+    expect(light.dataTheme).toBe("light");
     expect(light.themeId).toBeUndefined();
+    expect(light.backgroundColor).toBe("#F4EEE3");
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
-    expect(dark.isDark).toBe(true);
+    expect(dark.isDark).toBe(false);
+    expect(dark.dataTheme).toBe("light");
+    expect(dark.backgroundColor).toBe("#F4EEE3");
   });
 });

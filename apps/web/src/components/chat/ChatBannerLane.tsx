@@ -8,6 +8,7 @@ import type {
 import type { Dispatch, SetStateAction } from "react";
 import {
   dismissProviderStatusBannerForSession,
+  NoProviderConfiguredBanner,
   ProviderStatusBanner,
 } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
@@ -20,6 +21,7 @@ export function ChatBannerLane(props: {
   environmentId: EnvironmentId;
   providerStatus: ServerProvider | null;
   providerStatusDismissalKey: string | null;
+  showNoProviderSetupGuide?: boolean;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   threadId: ThreadId;
   threadError: string | null;
@@ -32,6 +34,7 @@ export function ChatBannerLane(props: {
   const {
     providerStatus,
     providerStatusDismissalKey,
+    showNoProviderSetupGuide,
     onOpenProviderSetup,
     threadId,
     threadError,
@@ -43,12 +46,16 @@ export function ChatBannerLane(props: {
   } = props;
   return (
     <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
-      <ProviderStatusBanner
-        environmentId={props.environmentId}
-        status={providerStatus}
-        onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
-        onOpenProviderSetup={onOpenProviderSetup}
-      />
+      {showNoProviderSetupGuide && providerStatus === null ? (
+        <NoProviderConfiguredBanner />
+      ) : (
+        <ProviderStatusBanner
+          environmentId={props.environmentId}
+          status={providerStatus}
+          onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
+          onOpenProviderSetup={onOpenProviderSetup}
+        />
+      )}
       <ThreadErrorBanner
         error={threadError}
         errorClass={threadErrorClass}

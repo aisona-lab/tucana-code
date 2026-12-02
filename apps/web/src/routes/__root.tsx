@@ -119,15 +119,15 @@ export const Route = createRootRoute({
 
 function RootRouteNotFoundView() {
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
-      <div className="flex max-w-sm flex-col items-center gap-4 text-center">
-        <h1 className="text-lg font-medium text-foreground">
+    <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-background p-6 text-foreground">
+      <div className="flex max-w-sm flex-col items-center gap-4 rounded-2xl border border-border bg-card p-6 text-center">
+        <h1 className="text-lg font-semibold text-foreground">
           <T>Page not found</T>
         </h1>
         <p className="text-sm text-muted-foreground">
           <T>
             This link doesn't point to a page in <Var>{APP_DISPLAY_NAME}</Var>. Go home to choose a
-            project or start a thread.
+            project or start a session.
           </T>
         </p>
         <Button render={<Link to="/" replace />}>
@@ -277,11 +277,11 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         <CopyErrorButton report={report} />
       </div>
 
-      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+      <div className="mt-5 overflow-hidden rounded-lg border border-border bg-background">
         <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
           <T>Error report</T>
         </p>
-        <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
+        <pre className="max-h-64 overflow-auto border-t border-border bg-card px-3 py-2 font-mono text-xs whitespace-pre-wrap text-foreground">
           {report}
         </pre>
       </div>
@@ -331,7 +331,7 @@ function errorDetails(error: unknown): string {
   try {
     return JSON.stringify(error, null, 2);
   } catch {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- error report pasted into bug reports
+    // oxlint-disable-next-line tucana/no-untranslated-copy -- error report pasted into bug reports
     return "No additional error details are available.";
   }
 }
@@ -414,7 +414,7 @@ function EventRouter({
     })().catch(() => undefined);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the bootstrap project in the UI store and navigates the router on a server welcome
+  // oxlint-disable-next-line tucana/no-unreasoned-state-sync -- expands the bootstrap project in the UI store and navigates the router on a server welcome
   useEffect(() => {
     handleWelcome(serverWelcome);
   }, [serverWelcome]);

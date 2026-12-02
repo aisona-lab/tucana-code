@@ -17,6 +17,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@tucana/client-runtime/state/provider-instance-display";
+import { isTucanaSupportedProviderDriver } from "./components/settings/providerDriverMeta";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -186,6 +187,16 @@ function applyProviderInstanceBranding(
   };
 }
 
+function filterComposerProviders(
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ServerProvider> {
+  const withoutReplay = providers.filter((provider) => provider.driver !== "replay");
+  const supported = withoutReplay.filter((provider) =>
+    isTucanaSupportedProviderDriver(provider.driver),
+  );
+  return supported.length > 0 ? supported : withoutReplay;
+}
+
 /** Picker order: each driver's default instance first, then its custom instances. */
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
@@ -193,7 +204,7 @@ export function providerInstanceEntriesFor(
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
-    deriveProviderInstanceEntries(providers),
+    deriveProviderInstanceEntries(filterComposerProviders(providers)),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,
   );
@@ -256,6 +267,10 @@ export function resolveSelectableProviderInstanceEntry(
   }
   return (
     entries.find(isProviderInstanceHealthy) ??
+    entries.find(
+      (entry) =>
+        isSelectableProviderInstanceEntry(entry) && entry.installed && entry.status !== "error",
+    ) ??
     entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
   );
 }

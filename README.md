@@ -5,8 +5,8 @@
 <h1 align="center">Tucana Code</h1>
 
 <p align="center">
-  <strong>The local-first safety &amp; spend guardrail for Claude Code, Codex, and OpenCode.</strong><br/>
-  Same agents. Less money. Fewer risks. Zero telemetry.
+  <strong>The local-first safety &amp; cost layer for Claude Code, Codex, and OpenCode.</strong><br/>
+  Same agents. Hard spend caps. Sub-millisecond guardrails. Zero telemetry.
 </p>
 
 <p align="center">
@@ -20,6 +20,7 @@
 <p align="center">
   <a href="#30-second-quickstart">Quickstart</a> •
   <a href="#why-tucana-code">Why Tucana</a> •
+  <a href="#local-safety-cockpit-web-ui">Safety Cockpit</a> •
   <a href="#system-0--system-1-architecture">Architecture</a> •
   <a href="#local-currency-kill-switch">Kill-Switch</a> •
   <a href="#closed-loop-calibration-with-tucana-lab">Closed-Loop Calibration</a>
@@ -87,6 +88,17 @@ Using **Codex**, **OpenCode**, **Gemini CLI**, or local scripts? Wrap any comman
 ```bash
 tucana-code guard check -- <command>
 ```
+
+---
+
+## Local Safety Cockpit (Web UI)
+
+Run `tucana-code` locally for an **Editorial Instrument** workspace built specifically for agent governance and cost control:
+
+* **Tucana Light (Paper) & Tucana Space (Dark):** Warm paper canvas (`#F4EEE3`) as the strict default, paired with dark space mode (`#0B101B`) via a `Light | Space` segmented toggle.
+* **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
+* **Collapsible Editorial Rail & Session Briefing:** Numbered session index (`01`, `02`, ...) with `Workspace & Git`, `System 0 Gate`, and `Budget Guard` cards under the composer.
+* **Clean Offline Resilience:** Local WebSocket/network loss renders a clean Tucana reconnecting state with zero cloud dependencies.
 
 ---
 
@@ -167,7 +179,7 @@ Open those traces in [**Tucana Lab (`aisona-lab/tucana-lab`)**](https://github.c
 
 * **Zero telemetry:** 100% free of PostHog, Axiom, Clerk, analytics beacons, or cloud relay dependencies. Everything lives under `~/.tucana-code/`.
 * **Fast hot path:** `tucana-code init` writes `tucana-code hook claude-pretool` (or `node <resolved-bin.mjs> hook claude-pretool`) — never `npx` inside `PreToolUse`.
-* **MIT Open Source & Attribution:** Independent open-source distribution not affiliated with *T3 Tools, Inc.* See [NOTICE](./NOTICE) and [LICENSE](./LICENSE).
+* **MIT Open Source:** Licensed under the [MIT License](./LICENSE).
 
 ---
 

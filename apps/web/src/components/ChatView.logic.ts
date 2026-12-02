@@ -524,11 +524,17 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  // On unlocked fresh threads, do not pin to an uninstalled provider in error state;
+  // fall through to a genuinely installed provider (or empty state when none are installed).
+  const isCandidateSelectable = (entry: ProviderInstanceEntry): boolean =>
+    entry.enabled &&
+    entry.isAvailable &&
+    (input.lockedProvider !== null || entry.installed || entry.status !== "error");
   const selectedProviderEntry =
     input.candidateInstanceIds
       .map((candidate) =>
         compatibleEntries.find(
-          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
+          (entry) => entry.instanceId === candidate && isCandidateSelectable(entry),
         ),
       )
       .find((entry) => entry !== undefined) ??

@@ -148,7 +148,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const versionMismatchServerLabel =
     versionMismatchServerName !== null
       ? gt("{environment} server", { environment: versionMismatchServerName })
-      : gt("server", { $context: "noun, the T3 Code server" });
+      : gt("server", { $context: "noun, the Tucana Code local engine" });
   const serverUpdateEnvironmentId = activeThreadEnvironmentId;
   const versionMismatchSelfUpdate = resolveServerSelfUpdateCapability(serverConfig);
   const versionMismatchInstallation = serverConfig?.environment.capabilities.serverInstallation;
@@ -206,12 +206,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               environment: activeEnvironmentUnavailableState.label,
             })
           : environmentReconnecting
-            ? gt("{environment} is reconnecting", {
-                environment: activeEnvironmentUnavailableState.label,
-              })
-            : gt("{environment} is offline", {
-                environment: activeEnvironmentUnavailableState.label,
-              }),
+            ? // oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message
+              gt("Tucana local engine disconnected — reconnecting...")
+            : // oxlint-disable-next-line tucana/no-em-dash-copy -- required Tucana disconnect message
+              gt("Tucana local engine disconnected — reconnecting..."),
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : activeEnvironment ? (

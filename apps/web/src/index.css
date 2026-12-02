@@ -1,6 +1,7 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+@import "./tucana-tokens.css";
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
@@ -94,8 +95,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
   --appearance-contrast-target: black;
-  --app-scrollbar-thumb: rgb(217 217 217);
-  --app-scrollbar-thumb-hover: rgb(191 191 191);
+  --app-scrollbar-thumb: #d5cec0;
+  --app-scrollbar-thumb-hover: #b8b0a0;
   /*
    * Compact UI geometry. Keep these values semantic so sidebar, palette,
    * tooltip, and toolbar controls cannot quietly drift apart.
@@ -145,9 +146,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant dark {
     --appearance-contrast-target: white;
-    /* Keeps the idle thumb above 3:1 (WCAG 1.4.11) on #000; 35% renders as gray 89, just under. */
-    --app-scrollbar-thumb: rgb(255 255 255 / 36%);
-    --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
+    --app-scrollbar-thumb: #25324a;
+    --app-scrollbar-thumb-hover: #364766;
     --glass-blur: 16px;
     --glass-saturation: 1.08;
   }
@@ -704,7 +704,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
-    /* Keep the original T3 Code artwork palettes as the defaults. Built-in
+    /* Keep the original Tucana Code artwork palettes as the defaults. Built-in
        themes override them with their own pigments in the components layer. */
     --stage-art-top: oklch(0.782169 0.123386 240.226);
     --stage-art-mid: oklch(0.616111 0.195824 259.735);
@@ -1146,167 +1146,197 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 :root {
   color-scheme: light;
   --radius: 0.5rem;
-  --background: var(--color-zinc-25);
+  --background: var(--bg-canvas);
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
   --toolbar-foreground: var(--foreground);
   --toolbar-border: var(--border);
-  --toolbar-control: var(--popover);
+  --toolbar-control: var(--card);
   --toolbar-control-foreground: var(--foreground);
-  --toolbar-control-hover: var(--accent);
-  --surface-raised: color-mix(in srgb, var(--card) 20%, transparent);
-  --foreground: var(--color-zinc-900);
-  --card: var(--color-white);
-  --card-foreground: var(--color-zinc-900);
-  --popover: var(--color-white);
-  --popover-foreground: var(--color-zinc-900);
-  --primary: oklch(0.488 0.217 264);
-  --primary-foreground: var(--color-white);
-  --secondary: var(--color-zinc-50);
-  --secondary-foreground: var(--color-zinc-800);
-  --muted: var(--color-zinc-50);
-  --muted-foreground: var(--color-zinc-500);
+  --toolbar-control-hover: #ebe4d7;
+  --surface-raised: var(--bg-surface);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent-constellation);
+  --primary-foreground: var(--text-on-accent);
+  --secondary: #ece5d8;
+  --secondary-foreground: var(--text-primary);
+  --muted: #ece5d8;
+  --muted-foreground: var(--text-secondary);
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
+  --message-surface: #eae2d3;
   --message-foreground: var(--foreground);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
-  --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
-  --accent: var(--color-zinc-100);
-  --accent-foreground: var(--color-zinc-900);
-  --error: var(--color-red-500);
-  --error-foreground: var(--color-red-700);
+  --message-action-hover: #1e2b45;
+  --accent: #e9e1d3;
+  --accent-foreground: var(--text-primary);
+  --error: var(--status-block);
+  --error-foreground: #a8322a;
   --tool-error-icon: var(--error);
-  --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
+  --error-surface: #f7e4e1;
   --destructive: var(--error);
-  --border: var(--color-zinc-200);
-  --input: var(--color-zinc-300);
-  --ring: var(--primary);
+  --border: var(--border-subtle);
+  --input: var(--bg-track);
+  --ring: var(--accent-focus);
   --destructive-foreground: var(--error-foreground);
-  --info: var(--color-blue-500);
-  --info-foreground: var(--color-blue-700);
+  --info: var(--accent-focus);
+  --info-foreground: #2e567a;
   /* Messages from a guest link, and the sidebar Request status. */
-  --guest: var(--color-fuchsia-500);
-  --guest-foreground: var(--color-fuchsia-600);
-  --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
-  --success: var(--color-emerald-500);
-  --success-foreground: var(--color-emerald-700);
-  --warning: var(--color-amber-500);
-  --warning-foreground: var(--color-amber-700);
-  --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
-  --update: var(--primary);
-  --update-foreground: var(--primary);
-  /* Keep every sidebar primitive on the same light surface hierarchy, including
-     portaled mobile sheets and settings navigation outside the app sidebar. */
-  --sidebar: var(--color-zinc-50);
+  --guest: var(--accent-star);
+  --guest-foreground: #8a5c0c;
+  --guest-surface: color-mix(in srgb, var(--guest) 16%, var(--message-surface));
+  --success: var(--status-safe);
+  --success-foreground: #146944;
+  --warning: var(--status-uncertain);
+  --warning-foreground: #8a5c0c;
+  --warning-surface: #f6ecd7;
+  --update: var(--accent-focus);
+  --update-foreground: #2e567a;
+  /* Keep every sidebar primitive on the same Tucana Paper/Space surface hierarchy,
+     including portaled mobile sheets and settings navigation outside the app sidebar. */
+  --sidebar: var(--bg-surface);
   --sidebar-foreground: var(--foreground);
   --sidebar-muted-foreground: var(--muted-foreground);
-  --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
-  --sidebar-border: var(--border);
+  --sidebar-control-surface: var(--bg-canvas);
+  --sidebar-row-hover: var(--bg-canvas);
+  --sidebar-row-active: #eae2d3;
+  --sidebar-row-selected: #eae2d3;
+  --sidebar-border: var(--border-subtle);
   --sidebar-stage-fade: var(--sidebar);
-  --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
+  --code-background: var(--bg-surface);
   --code-foreground: var(--foreground);
-  --terminal-background: var(--background);
+  --terminal-background: var(--bg-surface);
   --terminal-foreground: var(--foreground);
-  --terminal-cursor: rgb(38 56 78);
-  --terminal-selection-background: rgb(37 63 99 / 20%);
+  --terminal-cursor: var(--accent-constellation);
+  --terminal-selection-background: rgb(213 206 192 / 55%);
 
   @variant dark {
     color-scheme: dark;
-    /* The canvas is true black, matching the sidebar. Raised surfaces keep the tone they had
-       over neutral-950, so cards, popovers, and the composer still lift. Borders and hover
-       states provide separation without milky gray fills. */
-    --background: #000;
-    --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --foreground: var(--color-neutral-100);
-    --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --card-foreground: var(--color-neutral-100);
-    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --popover-foreground: var(--color-neutral-100);
-    --primary: oklch(0.571 0.21 264);
-    --secondary: --alpha(var(--color-white) / 3%);
-    --secondary-foreground: var(--color-neutral-100);
-    --muted: --alpha(var(--color-white) / 3%);
-    --muted-foreground: var(--color-neutral-400);
-    --accent: --alpha(var(--color-white) / 4%);
-    --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
-    --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
-    --error-foreground: var(--color-red-400);
-    --tool-error-icon: #fca5a5;
-    --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
-    --border: --alpha(var(--color-white) / 8%);
-    --input: --alpha(var(--color-white) / 11%);
-    --info-foreground: var(--color-blue-400);
-    --guest-foreground: var(--color-fuchsia-300);
-    --success-foreground: var(--color-emerald-400);
-    --warning-foreground: var(--color-amber-400);
-    --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
-    --update-foreground: var(--color-blue-400);
-    --sidebar: var(--card);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: var(--accent);
-    --sidebar-row-active: var(--accent);
-    --sidebar-row-selected: var(--muted);
-    --sidebar-stage-fade: var(--card);
-    --terminal-cursor: rgb(180 203 255);
-    --terminal-selection-background: rgb(180 203 255 / 25%);
+    /* Mirror Tucana Space tokens on .dark alongside [data-theme="dark"]. */
+    --bg-canvas: #0b101b;
+    --bg-surface: #131b2b;
+    --bg-track: #1e293e;
+    --border-subtle: #25324a;
+    --text-primary: #f3ede2;
+    --text-secondary: #94a0b5;
+    --accent-constellation: #e8c55a;
+    --accent-star: #e8c55a;
+    --accent-focus: #73a2cc;
+    --accent-focus-bg: rgba(115, 162, 204, 0.12);
+    --status-safe: #34c785;
+    --status-uncertain: #e8b84b;
+    --status-block: #e05a4f;
+    --text-on-accent: #0b101b;
+    --status-safe-bg: rgba(52, 199, 133, 0.14);
+    --status-safe-border: rgba(52, 199, 133, 0.38);
+    --status-uncertain-bg: rgba(232, 184, 75, 0.14);
+    --status-uncertain-border: rgba(232, 184, 75, 0.38);
+    --status-block-bg: rgba(224, 90, 79, 0.16);
+    --status-block-border: rgba(224, 90, 79, 0.42);
+    --halo-star: rgba(232, 197, 90, 0.14);
+    --modal-backdrop: rgba(5, 9, 16, 0.72);
+    --shadow-elevated: 0 20px 54px rgba(0, 0, 0, 0.55);
+
+    --background: var(--bg-canvas);
+    --toolbar-control-hover: var(--bg-track);
+    --surface-raised: var(--bg-surface);
+    --foreground: var(--text-primary);
+    --card: var(--bg-surface);
+    --card-foreground: var(--text-primary);
+    --popover: var(--bg-surface);
+    --popover-foreground: var(--text-primary);
+    --primary: var(--accent-constellation);
+    --primary-foreground: var(--text-on-accent);
+    --secondary: var(--bg-track);
+    --secondary-foreground: var(--text-primary);
+    --muted: var(--bg-track);
+    --muted-foreground: var(--text-secondary);
+    --accent: var(--bg-track);
+    --accent-foreground: var(--text-primary);
+    --message-surface: #192336;
+    --message-action-hover: #f0d378;
+    --error: var(--status-block);
+    --error-foreground: #f08076;
+    --tool-error-icon: #f08076;
+    --error-surface: #2c1922;
+    --border: var(--border-subtle);
+    --input: #2d3c58;
+    --ring: var(--accent-focus);
+    --info: var(--accent-focus);
+    --info-foreground: #9bc0e2;
+    --guest: var(--accent-star);
+    --guest-foreground: #f2ca6b;
+    --success: var(--status-safe);
+    --success-foreground: #34c785;
+    --warning: var(--status-uncertain);
+    --warning-foreground: #f2ca6b;
+    --warning-surface: #2a261e;
+    --update: var(--accent-focus);
+    --update-foreground: #9bc0e2;
+    --sidebar: var(--bg-surface);
+    --sidebar-control-surface: var(--bg-track);
+    --sidebar-row-hover: #192336;
+    --sidebar-row-active: var(--bg-track);
+    --sidebar-row-selected: var(--bg-track);
+    --sidebar-border: var(--border-subtle);
+    --sidebar-stage-fade: var(--bg-surface);
+    --code-background: var(--bg-surface);
+    --terminal-background: var(--bg-canvas);
+    --terminal-cursor: var(--accent-star);
+    --terminal-selection-background: rgb(115 162 204 / 28%);
   }
 }
 
-/* Keep both sidebar implementations (default and legacy) on the same quiet
-   zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
-   surfaces. */
+/* Keep both sidebar implementations on the same Tucana Paper / Space surface
+   hierarchy. */
 [data-app-sidebar] {
-  --background: var(--color-zinc-25);
-  --foreground: var(--color-zinc-900);
-  --card: var(--color-white);
-  --card-foreground: var(--color-zinc-900);
-  --accent: var(--color-zinc-100);
-  --accent-foreground: var(--color-zinc-900);
-  --muted: var(--color-zinc-50);
-  --muted-foreground: var(--color-zinc-500);
-  --border: var(--color-zinc-200);
-  --input: var(--color-zinc-300);
-  --sidebar: var(--color-zinc-50);
-  --sidebar-foreground: var(--color-zinc-900);
-  --sidebar-muted-foreground: var(--color-zinc-500);
-  --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
-  --sidebar-border: var(--color-zinc-200);
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --accent: #e9e1d3;
+  --accent-foreground: var(--text-primary);
+  --muted: #ece5d8;
+  --muted-foreground: var(--text-secondary);
+  --border: var(--border-subtle);
+  --input: var(--bg-track);
+  --sidebar: var(--bg-surface);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-muted-foreground: var(--text-secondary);
+  --sidebar-control-surface: var(--bg-canvas);
+  --sidebar-row-hover: var(--bg-canvas);
+  --sidebar-row-active: #eae2d3;
+  --sidebar-row-selected: #eae2d3;
+  --sidebar-border: var(--border-subtle);
   --sidebar-stage-fade: var(--sidebar);
 
   @variant dark {
-    --background: #000;
-    --foreground: #f1f3f7;
-    --card: #000;
-    --card-foreground: var(--foreground);
-    --accent: #191a1d;
-    --accent-foreground: #f7f9ff;
-    --muted: #0a0a0a;
-    --muted-foreground: #a3a3a3;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 18%);
-    --sidebar: var(--card);
-    --sidebar-foreground: var(--foreground);
-    --sidebar-muted-foreground: var(--muted-foreground);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
-    --sidebar-row-active: color-mix(in srgb, var(--contrast-foreground) 11%, transparent);
-    --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
-    --sidebar-border: var(--border);
-    --sidebar-stage-fade: var(--card);
-    /* Row metadata sits a step below read titles (75% white). */
-    --secondary-label: #8f8f8f;
+    --background: var(--bg-canvas);
+    --foreground: var(--text-primary);
+    --card: var(--bg-surface);
+    --card-foreground: var(--text-primary);
+    --accent: var(--bg-track);
+    --accent-foreground: var(--text-primary);
+    --muted: var(--bg-track);
+    --muted-foreground: var(--text-secondary);
+    --border: var(--border-subtle);
+    --input: #2d3c58;
+    --sidebar: var(--bg-surface);
+    --sidebar-foreground: var(--text-primary);
+    --sidebar-muted-foreground: var(--text-secondary);
+    --sidebar-control-surface: var(--bg-track);
+    --sidebar-row-hover: #192336;
+    --sidebar-row-active: var(--bg-track);
+    --sidebar-row-selected: var(--bg-track);
+    --sidebar-border: var(--border-subtle);
+    --sidebar-stage-fade: var(--bg-surface);
+    --secondary-label: var(--text-secondary);
   }
 }
 
@@ -1571,7 +1601,7 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
 }
 
-/* T3 Chat renders inline code with its translucent
+/* Tucana renders inline code with its translucent
    secondary surface flattened over the light chat canvas. The raw muted and
    secondary tokens are substantially darker than those visible pixels. */
 html[data-theme-id="t3-chat"] {
@@ -1612,7 +1642,7 @@ html[data-theme-id] [data-app-sidebar] {
   }
 }
 
-/* T3 Chat's panel divider is deliberately pink, and its resize affordance
+/* Tucana's panel divider is deliberately pink, and its resize affordance
    keeps that color while hovered. Do not neutralize this branded edge. */
 html[data-theme-id="t3-chat"] [data-app-sidebar] {
   @variant dark {
@@ -1800,7 +1830,7 @@ body {
   --surface-grain-size: 256px 256px;
 }
 
-/* The live T3 Chat texture is a 128px grayscale tile with a constant 7/255
+/* The live Tucana texture is a 128px grayscale tile with a constant 7/255
    alpha. Keep our procedural texture cheap while matching that scale and
    strength for the branded preset. */
 html[data-theme-id="t3-chat"] {
@@ -2389,10 +2419,25 @@ code {
 }
 
 :root {
-  --diff-addition: var(--success);
-  --diff-deletion: var(--destructive);
-  --diff-addition-foreground: light-dark(var(--color-emerald-700), var(--color-emerald-400));
-  --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
+  --diff-addition: var(--status-safe);
+  --diff-deletion: var(--status-block);
+  --diff-addition-foreground: var(--status-safe);
+  --diff-deletion-foreground: var(--status-block);
+}
+
+/* Tabular figures for costs, counters, badges, and timestamps across the workspace. */
+@layer base {
+  time,
+  output,
+  code,
+  kbd,
+  [data-slot="badge"],
+  [data-slot="tucana-budget-summary"],
+  [data-tabular-nums],
+  .tabular,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 /* Chat width setting. Comfortable keeps the default --chat-content-max-width,
@@ -2732,4 +2777,15 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Subtle astronomical dot-grid used strictly on the empty/new-session start canvas. */
+.tucana-dot-grid {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--text-secondary) 18%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+  background-position: -1px -1px;
 }

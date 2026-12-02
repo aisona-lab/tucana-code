@@ -128,7 +128,7 @@ describe("searchSettings", () => {
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
-        "1password",
+        "vault",
         filterAvailableSettingsSearchItems({
           ...availability,
           hasSecretProvidersEnvironment: enabled,
@@ -434,11 +434,14 @@ describe("source control host search items", () => {
     expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
   });
 
-  it("finds the built-in hosts by their own words", () => {
-    expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
+  it("finds supported built-in hosts by their own words and excludes pruned hosts", () => {
+    expect(searchSettings("github").map((item) => item.id)).toContain("source-control");
     expect(searchSettings("ghes").map((item) => item.id)).toContain(
       sourceControlHostSettingsSearchId("github"),
     );
+    expect(searchSettings("codeberg")).toEqual([]);
+    expect(searchSettings("gitlab")).toEqual([]);
+    expect(searchSettings("bitbucket")).toEqual([]);
   });
 });
 
