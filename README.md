@@ -26,6 +26,14 @@
   <a href="#closed-loop-calibration-with-tucana-lab">Closed-Loop Calibration</a>
 </p>
 
+```bash
+npm install -g tucana-code
+# or try instantly without global install:
+npx tucana-code --help
+# or one-line installer:
+curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
+```
+
 ---
 
 **Coding agents run real shell commands on your machine and burn real API dollars while you look away.**  
@@ -41,7 +49,7 @@ One hallucinated `rm -rf`, one leaked `.env` piped to `curl`, or one runaway rea
 | --- | --- | --- | --- |
 | **Safe read-only checks (`git status`, tests)** | Manual click or YOLO | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline** |
 | **Destructive / exfil protection** | Hope the LLM behaves | Cloud policy / SaaS lock-in | **Instant deterministic block + fail-safe** |
-| **API spend ceiling & Kill-Switch** | Surprise invoice tomorrow | USD-only / proxy account | **Real-time USD + 6 LATAM currencies** |
+| **API spend ceiling & Kill-Switch** | Surprise invoice tomorrow | USD-only / proxy account | **Real-time USD + EUR + 6 LATAM currencies** |
 | **Telemetry & cloud accounts** | Vendor telemetry | Cloud dashboard + auth | **Zero accounts · Zero network · MIT** |
 | **Learn from your overrides** | Re-prompt forever | Vendor fine-tuning | **Human review in [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) → `<1 ms` rules** |
 
@@ -96,7 +104,7 @@ tucana-code guard check -- <command>
 Run `tucana-code` locally for an **Editorial Instrument** workspace built specifically for agent governance and cost control:
 
 * **Tucana Light (Paper) & Tucana Space (Dark):** Warm paper canvas (`#F4EEE3`) as the strict default, paired with dark space mode (`#0B101B`) via a `Light | Space` segmented toggle.
-* **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
+* **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `EUR`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
 * **Collapsible Editorial Rail & Session Briefing:** Numbered session index (`01`, `02`, ...) with `Workspace & Git`, `System 0 Gate`, and `Budget Guard` cards under the composer.
 * **Clean Offline Resilience:** Local WebSocket/network loss renders a clean Tucana reconnecting state with zero cloud dependencies.
 
@@ -139,7 +147,7 @@ Every raw agent trace starts as scattered telemetry points in the dark (**01 Ori
 
 ## Local-Currency Kill-Switch
 
-Built for real pay-as-you-go developers across the Americas and beyond. Configure limits in USD and track spend in **USD (`$`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), or PEN (`S/`)**:
+Built for real pay-as-you-go developers across the Americas, Europe, and beyond. Configure limits in USD and track spend in **USD (`$`), EUR (`€`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), or PEN (`S/`)**:
 
 ```bash
 # Set per-thread and daily spending caps

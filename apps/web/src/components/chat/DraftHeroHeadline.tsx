@@ -43,6 +43,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
+import { AutopilotPhraseLine } from "./AutopilotPhraseLine";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -385,6 +386,7 @@ export function DraftHeroHeadline({
           <span>{gt("Scratch session")}</span>
         ) : null}
       </div>
+      <AutopilotPhraseLine sessionSeed={draftId ?? activeProjectTitle ?? "default"} />
     </div>
   );
 }

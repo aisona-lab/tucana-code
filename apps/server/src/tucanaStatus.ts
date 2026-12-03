@@ -24,6 +24,7 @@ export const SUPPORTED_LOCAL_CURRENCIES = [
   "BRL",
   "CLP",
   "PEN",
+  "EUR",
 ] as const;
 
 export const LocalCurrencySchema = Schema.Literals(SUPPORTED_LOCAL_CURRENCIES);
@@ -67,6 +68,7 @@ const DEFAULT_FX_RATES: Readonly<Record<LocalCurrency, number>> = {
   BRL: 5.8,
   CLP: 975.0,
   PEN: 3.77,
+  EUR: 0.92,
 };
 
 const CURRENCY_PREFIX: Readonly<Record<LocalCurrency, string>> = {
@@ -77,6 +79,7 @@ const CURRENCY_PREFIX: Readonly<Record<LocalCurrency, string>> = {
   BRL: "R$",
   CLP: "CLP$",
   PEN: "S/",
+  EUR: "€",
 };
 
 const SUPPORTED_CURRENCIES: ReadonlySet<string> = new Set<LocalCurrency>(

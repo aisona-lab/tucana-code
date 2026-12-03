@@ -209,7 +209,7 @@ it.effect("tolerates malformed budget.json and falls back to dry-run hook flag",
 );
 
 it.effect(
-  "atomically updates budget.json for all 7 currencies preserving guardian spend/fxRates/metadata",
+  "atomically updates budget.json for all 8 currencies preserving guardian spend/fxRates/metadata",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -280,7 +280,7 @@ it.effect(
       const persistedRaw = yield* fs.readFileString(budgetPath);
       const persisted = JSON.parse(persistedRaw) as Record<string, unknown>;
       assert.strictEqual(persisted.schemaVersion, "0.1.0");
-      assert.strictEqual(persisted.currency, "PEN");
+      assert.strictEqual(persisted.currency, "EUR");
       assert.strictEqual(persisted.threadLimitUsd, 4.5);
       assert.strictEqual(persisted.dailyLimitUsd, 25);
       assert.strictEqual(persisted.updatedAt, "2026-12-01T10:00:00.000Z");
@@ -295,7 +295,7 @@ it.effect(
       // Verify @tucana/guardian reads the written file identically.
       const guardianState = yield* Effect.promise(() => readBudgetState(budgetPath));
       assert.strictEqual(guardianState.schemaVersion, "0.1.0");
-      assert.strictEqual(guardianState.currency, "PEN");
+      assert.strictEqual(guardianState.currency, "EUR");
       assert.strictEqual(guardianState.fxRates.MXN, 19.5);
       assert.strictEqual(guardianState.dailySpendUsd["2026-12-01"], 1.5);
       assert.strictEqual(guardianState.threadSpendUsd["thread-alpha"], 0.75);
@@ -426,7 +426,7 @@ it.effect(
 it.effect("validates budget and mode payloads strictly via Effect Schema", () =>
   Effect.gen(function* () {
     const badBudgetInputs: ReadonlyArray<unknown> = [
-      { currency: "EUR", threadLimitUsd: 5, dailyLimitUsd: 10 },
+      { currency: "JPY", threadLimitUsd: 5, dailyLimitUsd: 10 },
       { currency: "USD", threadLimitUsd: -1, dailyLimitUsd: 10 },
       { currency: "USD", threadLimitUsd: 5, dailyLimitUsd: -0.01 },
       { currency: "USD", threadLimitUsd: Number.NaN, dailyLimitUsd: 10 },
@@ -586,7 +586,7 @@ it.live(
 
       // 2. POST /api/tucana/budget rejects invalid currency, negative limits, NaN/malformed JSON with 400
       const badPayloads = [
-        JSON.stringify({ currency: "EUR", threadLimitUsd: 2, dailyLimitUsd: 10 }),
+        JSON.stringify({ currency: "JPY", threadLimitUsd: 2, dailyLimitUsd: 10 }),
         JSON.stringify({ currency: "USD", threadLimitUsd: -1, dailyLimitUsd: 10 }),
         JSON.stringify({ currency: "MXN", threadLimitUsd: 2, dailyLimitUsd: -0.5 }),
         JSON.stringify({ currency: "USD", threadLimitUsd: "NaN", dailyLimitUsd: 10 }),
@@ -608,7 +608,7 @@ it.live(
         assert.strictEqual(typeof errJson.error, "string");
       }
 
-      // 3. POST /api/tucana/budget succeeds for all 7 allowed currencies
+      // 3. POST /api/tucana/budget succeeds for all 8 allowed currencies
       for (const currency of SUPPORTED_LOCAL_CURRENCIES) {
         const res = yield* Effect.promise(() =>
           handler(
@@ -748,6 +748,7 @@ it("parses System 0 states, profiles, trace counts, hook sync, and local currenc
   );
 
   assert.strictEqual(formatTucanaLocalCurrency(1.5, "USD"), "$1.50");
+  assert.strictEqual(formatTucanaLocalCurrency(1.5, "EUR"), "€1.38");
   assert.strictEqual(formatTucanaLocalCurrency(0.0123, "USD"), "$0.0123");
   assert.strictEqual(
     formatTucanaLocalCurrency(2, "COP", {
@@ -758,6 +759,7 @@ it("parses System 0 states, profiles, trace counts, hook sync, and local currenc
       BRL: 5,
       CLP: 950,
       PEN: 3.7,
+      EUR: 0.92,
     }),
     "COL$8000",
   );

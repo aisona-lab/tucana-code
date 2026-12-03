@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN";
+export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN" | "EUR";
 
 export type UsageSource = "actual" | "estimated";
 export type TrackedUsageSource = UsageSource | "mixed";
@@ -29,6 +29,7 @@ export const SUPPORTED_CURRENCIES: ReadonlyArray<LocalCurrency> = [
   "BRL",
   "CLP",
   "PEN",
+  "EUR",
 ];
 
 // Reference FX rates per 1 USD (overridable in local budget state)
@@ -40,6 +41,7 @@ export const DEFAULT_FX_RATES: Readonly<Record<LocalCurrency, number>> = {
   BRL: 5.8,
   CLP: 975.0,
   PEN: 3.77,
+  EUR: 0.92,
 };
 
 const CURRENCY_PREFIX: Readonly<Record<LocalCurrency, string>> = {
@@ -50,6 +52,7 @@ const CURRENCY_PREFIX: Readonly<Record<LocalCurrency, string>> = {
   BRL: "R$",
   CLP: "CLP$",
   PEN: "S/",
+  EUR: "€",
 };
 
 export interface ModelRateCard {
@@ -161,11 +164,7 @@ export interface KillSwitchCheck {
 }
 
 export function resolveTucanaHome(explicitHome?: string): string {
-  return (
-    explicitHome ??
-    process.env.TUCANA_HOME ??
-    NodePath.join(NodeOS.homedir(), ".tucana-code")
-  );
+  return explicitHome ?? process.env.TUCANA_HOME ?? NodePath.join(NodeOS.homedir(), ".tucana-code");
 }
 
 export function resolveDefaultBudgetPath(explicitHome?: string): string {
@@ -301,7 +300,8 @@ export async function readBudgetState(
   try {
     const raw = await NodeFS.readFile(budgetFilePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<BudgetState>;
-    const currency = parsed.currency && isSupportedCurrency(parsed.currency) ? parsed.currency : "USD";
+    const currency =
+      parsed.currency && isSupportedCurrency(parsed.currency) ? parsed.currency : "USD";
     return {
       schemaVersion: "0.1.0",
       currency,
@@ -495,8 +495,7 @@ export function evaluateKillSwitchFromState(
 
   if (state.threadLimitUsd !== null && options?.threadId && threadUsd >= state.threadLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.threadLimitUsd, currency, state.fxRates);
-    const haltSource: KillSwitchUsageSource =
-      threadSource === "none" ? "estimated" : threadSource;
+    const haltSource: KillSwitchUsageSource = threadSource === "none" ? "estimated" : threadSource;
     return {
       halted: true,
       scope: "thread",
@@ -515,8 +514,7 @@ export function evaluateKillSwitchFromState(
 
   if (state.dailyLimitUsd !== null && dailyUsd >= state.dailyLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.dailyLimitUsd, currency, state.fxRates);
-    const haltSource: KillSwitchUsageSource =
-      dailySource === "none" ? "estimated" : dailySource;
+    const haltSource: KillSwitchUsageSource = dailySource === "none" ? "estimated" : dailySource;
     return {
       halted: true,
       scope: "daily",
@@ -534,9 +532,7 @@ export function evaluateKillSwitchFromState(
   }
 
   const minActiveLimit =
-    state.threadLimitUsd !== null && options?.threadId
-      ? state.threadLimitUsd
-      : state.dailyLimitUsd;
+    state.threadLimitUsd !== null && options?.threadId ? state.threadLimitUsd : state.dailyLimitUsd;
 
   let activeUsageSource: KillSwitchUsageSource = "none";
   if (options?.threadId && threadSource !== "none") {

@@ -71,6 +71,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
+import { useTucanaOnboardingStore } from "../../state/tucanaOnboardingStore";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
@@ -166,6 +167,8 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
   hold: msg("Hold"),
   "double-click": msg("Double press"),
 };
+
+const RESTART_ONBOARDING_ES_LABEL = "Reiniciar Onboarding";
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 function AboutVersionSection() {
@@ -851,6 +854,9 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+  const onboardingLanguage = useTucanaOnboardingStore((state) => state.language);
+  const restartOnboardingText =
+    onboardingLanguage === "es" ? RESTART_ONBOARDING_ES_LABEL : gt("Run Setup Wizard");
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -1222,6 +1228,23 @@ export function GeneralSettingsPanel() {
                 </SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          id="tucana-setup-wizard"
+          title={gt("Setup Wizard")}
+          description={gt(
+            "Re-run the Tucana onboarding wizard to reconfigure language, Budget Guard, agents, and System 0.",
+          )}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              data-slot="tucana-restart-onboarding"
+              onClick={() => useTucanaOnboardingStore.getState().reopenWizard()}
+            >
+              {restartOnboardingText}
+            </Button>
           }
         />
       </SettingsSection>

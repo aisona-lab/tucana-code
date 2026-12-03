@@ -15,7 +15,15 @@ vi.mock("gt-react", async (importOriginal) => {
 });
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, to, ...props }: { children?: ReactNode; to?: string; [key: string]: unknown }) => (
+  Link: ({
+    children,
+    to,
+    ...props
+  }: {
+    children?: ReactNode;
+    to?: string;
+    [key: string]: unknown;
+  }) => (
     <a href={to ?? "/"} {...props}>
       {children}
     </a>
@@ -80,6 +88,7 @@ const FX_RATES: Record<LocalCurrency, { symbol: string; rate: number }> = {
   BRL: { symbol: "R$", rate: 5.8 },
   CLP: { symbol: "CLP$", rate: 950 },
   PEN: { symbol: "S/", rate: 3.75 },
+  EUR: { symbol: "€", rate: 0.92 },
 };
 
 function formatLocal(usd: number, currency: LocalCurrency): string {

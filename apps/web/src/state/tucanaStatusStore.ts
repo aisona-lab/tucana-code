@@ -6,7 +6,7 @@ import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAu
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import { m } from "../i18n/messages";
 
-export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN";
+export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN" | "EUR";
 export type TucanaSystem0Mode = "active" | "dry-run";
 export type TucanaGuardianProfile = "balanced" | "strict";
 
@@ -18,6 +18,7 @@ export const TUCANA_SUPPORTED_CURRENCIES: readonly LocalCurrency[] = [
   "BRL",
   "CLP",
   "PEN",
+  "EUR",
 ] as const;
 
 export const DEFAULT_TUCANA_LAB_URL = "http://127.0.0.1:3774";
@@ -77,8 +78,7 @@ function isTucanaBudgetStatus(value: unknown): value is TucanaBudgetStatus {
     (candidate.dailyLimitUsd === null || typeof candidate.dailyLimitUsd === "number") &&
     (candidate.threadLimitUsd === null || typeof candidate.threadLimitUsd === "number") &&
     typeof candidate.formattedDailySpend === "string" &&
-    (candidate.formattedDailyLimit === null ||
-      typeof candidate.formattedDailyLimit === "string") &&
+    (candidate.formattedDailyLimit === null || typeof candidate.formattedDailyLimit === "string") &&
     (candidate.formattedThreadLimit === null ||
       typeof candidate.formattedThreadLimit === "string") &&
     typeof candidate.summary === "string"
@@ -91,8 +91,7 @@ export function parseTucanaStatus(value: unknown): TucanaStatus | null {
   if (candidate.system0 !== "active" && candidate.system0 !== "dry-run") {
     return null;
   }
-  const profile: TucanaGuardianProfile =
-    candidate.profile === "strict" ? "strict" : "balanced";
+  const profile: TucanaGuardianProfile = candidate.profile === "strict" ? "strict" : "balanced";
   const budget =
     candidate.budget === null
       ? null

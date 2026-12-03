@@ -39,6 +39,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { OnboardingWizard } from "./onboarding/OnboardingWizard";
 import ThreadSidebar from "./Sidebar";
 import { TucanaOfflineBanner } from "./TucanaOfflineBanner";
 import { TucanaTopRibbon } from "./TucanaTopRibbon";
@@ -53,12 +54,7 @@ import {
   THREAD_SIDEBAR_COLLAPSED_WIDTH,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "./threadSidebarWidth";
-import {
-  Sidebar,
-  SidebarProvider,
-  SidebarRail,
-  useSidebar,
-} from "./ui/sidebar";
+import { Sidebar, SidebarProvider, SidebarRail, useSidebar } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
@@ -463,6 +459,7 @@ export function AppSidebarLayout({
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
+        <OnboardingWizard />
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

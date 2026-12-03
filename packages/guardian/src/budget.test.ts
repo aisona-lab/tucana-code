@@ -71,9 +71,9 @@ async function captureCliOutput(fn: () => Promise<void>): Promise<{
   }
 }
 
-describe("LATAM currency formatting and policy support", () => {
-  it("supports and formats all 7 currencies (USD, MXN, COP, ARS, BRL, CLP, PEN)", async () => {
-    expect(SUPPORTED_CURRENCIES).toEqual(["USD", "MXN", "COP", "ARS", "BRL", "CLP", "PEN"]);
+describe("LATAM and EUR currency formatting and policy support", () => {
+  it("supports and formats all 8 currencies (USD, MXN, COP, ARS, BRL, CLP, PEN, EUR)", async () => {
+    expect(SUPPORTED_CURRENCIES).toEqual(["USD", "MXN", "COP", "ARS", "BRL", "CLP", "PEN", "EUR"]);
 
     const expectedFormats: Readonly<Record<LocalCurrency, string>> = {
       USD: "$1.50",
@@ -83,6 +83,7 @@ describe("LATAM currency formatting and policy support", () => {
       BRL: "R$8.70",
       CLP: "CLP$1463",
       PEN: "S/5.66",
+      EUR: "€1.38",
     };
 
     const dir = await makeTempDir();
@@ -104,7 +105,7 @@ describe("LATAM currency formatting and policy support", () => {
       expect(check.formattedLimit).toBe(expectedFormats[currency]);
     }
 
-    expect(isSupportedCurrency("EUR")).toBe(false);
+    expect(isSupportedCurrency("JPY")).toBe(false);
   });
 });
 
