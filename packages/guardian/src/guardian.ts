@@ -1,6 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
 import * as NodeCrypto from "node:crypto";
-import { DECISION_TRACE_SCHEMA_VERSION, type DecisionTraceRecord, type JevMode } from "@tucana/jev-core";
+import {
+  DECISION_TRACE_SCHEMA_VERSION,
+  type DecisionTraceRecord,
+  type JevMode,
+} from "@tucana/jev-core";
 import { appendDecisionTraceJsonl } from "@tucana/jev-core/jsonl";
 
 import {
@@ -11,11 +15,7 @@ import {
   type KillSwitchCheck,
   type LocalCurrency,
 } from "./budget.ts";
-import {
-  loadPolicyCalibration,
-  resolveGuardianProfile,
-  type GuardianProfile,
-} from "./policy.ts";
+import { loadPolicyCalibration, resolveGuardianProfile, type GuardianProfile } from "./policy.ts";
 import { evaluateSystem0Command } from "./system0.ts";
 import { evaluateSystem1Command, type System1Config } from "./system1.ts";
 
@@ -28,6 +28,7 @@ export interface GuardCommandInput {
   readonly traceFilePath?: string;
   readonly budgetFilePath?: string;
   readonly policyFilePath?: string;
+  readonly configFilePath?: string;
   readonly profile?: GuardianProfile;
   readonly currencyOverride?: LocalCurrency;
   readonly system1Config?: System1Config;
@@ -168,11 +169,10 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
   } else {
     const effectiveSystem1Config: System1Config = {
       ...input.system1Config,
+      ...(input.configFilePath ? { configFilePath: input.configFilePath } : {}),
       profile,
-      autoApproveThreshold:
-        input.system1Config?.autoApproveThreshold ?? policy.autoAllowMin,
-      hardBlockThreshold:
-        input.system1Config?.hardBlockThreshold ?? policy.autoBlockMax,
+      autoApproveThreshold: input.system1Config?.autoApproveThreshold ?? policy.autoAllowMin,
+      hardBlockThreshold: input.system1Config?.hardBlockThreshold ?? policy.autoBlockMax,
     };
     const s1 = await evaluateSystem1Command({
       command: input.command,
@@ -227,12 +227,7 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     human_feedback: null,
     metadata: {
       ...(input.threadId ? { thread_id: input.threadId } : {}),
-      tags: [
-        engine,
-        verdict,
-        `profile:${profile}`,
-        ...(dryRun ? ["dry_run"] : []),
-      ],
+      tags: [engine, verdict, `profile:${profile}`, ...(dryRun ? ["dry_run"] : [])],
     },
   };
 

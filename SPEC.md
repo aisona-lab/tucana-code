@@ -32,7 +32,7 @@ Capa local-first de seguridad y control de gasto (CLI sidecar + hooks + UI liger
 
 ## 3. ❌ OUT — Prohibido en MVP v0.1 (Diferido o Eliminado)
 
-* **Diferido a `v0.1.1`:** Auto-Router de complejidad (`Choice`: barato vs. frontera) — se activa solo cuando existan trazas reales del primer lanzamiento.
+* **Diferido a `v0.2` (antes `v0.1.1`):** Auto-Router de complejidad (`Choice`: barato vs. frontera) — se activa solo cuando existan trazas reales del primer lanzamiento (`v0.1.1` se reservó para el parche de instalación y compatibilidad con LM Studio).
 * **Diferido a `v0.2`:** Conector Telegram BYOB, instaladores Electron firmados para macOS/Windows.
 * **Eliminado en Poda Fase 2 (OUT permanente de v0.1):**
   * Apps nativas iOS / Android (`apps/mobile`), relay cloud remoto, cuentas/login/pagos.

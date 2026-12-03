@@ -1,6 +1,6 @@
 {
   "name": "tucana-code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first safety guardrail, local-currency budget kill-switch, and decision trace CLI for Claude Code, Codex, and OpenCode.",
   "private": false,
   "license": "MIT",

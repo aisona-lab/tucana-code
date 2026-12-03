@@ -13,6 +13,7 @@ import { runDoctorCli } from "./doctor.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
 import { runInitCli } from "./init.ts";
 import type { GuardianProfile } from "./policy.ts";
+import { runSystem1Cli } from "./system1Cli.ts";
 
 export interface ClaudePreToolHookPayload {
   readonly session_id?: string;
@@ -43,6 +44,7 @@ export async function handleClaudePreToolHook(
     readonly traceFilePath?: string;
     readonly budgetFilePath?: string;
     readonly policyFilePath?: string;
+    readonly configFilePath?: string;
     readonly profile?: GuardianProfile;
     readonly dryRun?: boolean;
   },
@@ -66,6 +68,7 @@ export async function handleClaudePreToolHook(
     ...(options?.traceFilePath ? { traceFilePath: options.traceFilePath } : {}),
     ...(options?.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
     ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
+    ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
     ...(options?.profile ? { profile: options.profile } : {}),
     ...(dryRun ? { dryRun: true } : {}),
   });
@@ -234,10 +237,11 @@ function printUsage(): void {
       "Tucana Guardian CLI (@tucana/guardian)",
       "",
       "Commands:",
-      "  init [--dry-run] [--currency USD|MXN|COP|ARS|BRL|CLP|PEN] [--settings-file <path>] [--budget-file <path>] [--hook-command <cmd>] [--json]",
-      "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--json]",
-      "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
-      "  hook claude-pretool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--profile balanced|strict] [--dry-run]",
+      "  init [--dry-run] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN] [--lmstudio] [--local-url <url>] [--local-model <id>] [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
+      "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--config-file <path>] [--json]",
+      "  system1 status|set|test [--lmstudio] [--ollama] [--url <url>] [--model <id>] [--off] [--json]",
+      "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
+      "  hook claude-pretool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--dry-run]",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
       "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
@@ -265,6 +269,11 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     return;
   }
 
+  if (group === "system1") {
+    await runSystem1Cli(subcommand, rest);
+    return;
+  }
+
   if (group === "guard" && subcommand === "check") {
     const dashIdx = rest.indexOf("--");
     const flagArgs = dashIdx === -1 ? rest : rest.slice(0, dashIdx);
@@ -275,6 +284,7 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
       "--trace-file",
       "--budget-file",
       "--policy-file",
+      "--config-file",
       "--profile",
       "--currency",
     ]);
@@ -297,6 +307,7 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     const traceFilePath = readFlagValue(flagArgs, "--trace-file");
     const budgetFilePath = readFlagValue(flagArgs, "--budget-file");
     const policyFilePath = readFlagValue(flagArgs, "--policy-file");
+    const configFilePath = readFlagValue(flagArgs, "--config-file");
     const dryRun = hasFlag(flagArgs, "--dry-run");
 
     const result = await guardCommand({
@@ -306,6 +317,7 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
       ...(traceFilePath ? { traceFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
       ...(policyFilePath ? { policyFilePath } : {}),
+      ...(configFilePath ? { configFilePath } : {}),
       ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
       ...(currencyOverride ? { currencyOverride } : {}),
       ...(dryRun ? { dryRun: true } : {}),
@@ -325,7 +337,13 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
         `${result.verdict.toUpperCase()} (${result.engine}, conf=${result.confidence}, ${result.latencyMs}ms): ${result.reason}\n`,
       );
     }
-    process.exitCode = dryRun ? 0 : result.verdict === "allow" ? 0 : result.verdict === "block" ? 2 : 3;
+    process.exitCode = dryRun
+      ? 0
+      : result.verdict === "allow"
+        ? 0
+        : result.verdict === "block"
+          ? 2
+          : 3;
     return;
   }
 
@@ -336,12 +354,14 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     const traceFilePath = readFlagValue(rest, "--trace-file");
     const budgetFilePath = readFlagValue(rest, "--budget-file");
     const policyFilePath = readFlagValue(rest, "--policy-file");
+    const configFilePath = readFlagValue(rest, "--config-file");
     const dryRun = hasFlag(rest, "--dry-run");
     const stdin = await readStdinAll();
     const out = await handleClaudePreToolHook(stdin, {
       ...(traceFilePath ? { traceFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
       ...(policyFilePath ? { policyFilePath } : {}),
+      ...(configFilePath ? { configFilePath } : {}),
       ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
       ...(dryRun ? { dryRun: true } : {}),
     });

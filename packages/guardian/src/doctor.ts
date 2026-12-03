@@ -16,6 +16,7 @@ import {
   resolveGuardianProfile,
 } from "./policy.ts";
 import { evaluateSystem0Command } from "./system0.ts";
+import { discoverSystem1Models, resolveSystem1Candidates } from "./system1.ts";
 
 export type DoctorStatus = "OK" | "WARN" | "FAIL";
 
@@ -46,6 +47,8 @@ export interface RunDoctorOptions {
   readonly budgetFilePath?: string;
   readonly policyFilePath?: string;
   readonly traceFilePath?: string;
+  readonly configFilePath?: string;
+  readonly fetchImpl?: typeof fetch;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -172,7 +175,11 @@ async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> 
   for (const entry of preToolUse) {
     if (!isPlainObject(entry) || !Array.isArray(entry.hooks)) continue;
     for (const item of entry.hooks) {
-      if (isPlainObject(item) && typeof item.command === "string" && isTucanaHookCommand(item.command)) {
+      if (
+        isPlainObject(item) &&
+        typeof item.command === "string" &&
+        isTucanaHookCommand(item.command)
+      ) {
         foundCommand = item.command;
         break;
       }
@@ -192,7 +199,12 @@ async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> 
   const tokens = extractCommandTokens(foundCommand);
   const binToken = tokens[0] ?? "";
   const binBase = NodePath.basename(binToken).toLowerCase();
-  if (binBase === "npx" || binBase === "pnpx" || binBase === "bunx" || /\bnpx\b/i.test(foundCommand)) {
+  if (
+    binBase === "npx" ||
+    binBase === "pnpx" ||
+    binBase === "bunx" ||
+    /\bnpx\b/i.test(foundCommand)
+  ) {
     return {
       id: "claude_hook",
       name: "Claude PreToolUse hook",
@@ -211,7 +223,11 @@ async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> 
     };
   }
 
-  if (NodePath.basename(resolvedBin).startsWith("node") && tokens[1] && !tokens[1].startsWith("-")) {
+  if (
+    NodePath.basename(resolvedBin).startsWith("node") &&
+    tokens[1] &&
+    !tokens[1].startsWith("-")
+  ) {
     const scriptPath = NodePath.resolve(tokens[1]);
     try {
       await NodeFS.access(scriptPath, FSConstants.R_OK);
@@ -279,45 +295,64 @@ function checkSystem0Latency(): DoctorCheck {
   };
 }
 
-function isOpenAiCompatUrl(rawUrl: string): boolean {
-  const normalized = rawUrl.trim().replace(/\/+$/, "").toLowerCase();
-  return normalized.endsWith("/v1") || normalized.endsWith("/v1/chat/completions");
-}
-
-function checkSystem1Status(): DoctorCheck {
+async function checkSystem1Status(options?: RunDoctorOptions): Promise<DoctorCheck> {
   const profile = resolveGuardianProfile();
-  const localOpenAiUrl = process.env.TUCANA_LOCAL_OPENAI_URL?.trim();
-  const kevUrl = (process.env.TUCANA_KEV_URL ?? process.env.OLLAMA_HOST)?.trim();
-  const jevApiKey = process.env.JEV_API_KEY?.trim();
-  const jevBaseUrl = process.env.JEV_BASE_URL?.trim() || "https://api.typesafe.ai";
+  const resolved = await resolveSystem1Candidates(
+    options?.configFilePath ? { configFilePath: options.configFilePath } : undefined,
+  );
 
-  const configured: string[] = [];
-  if (localOpenAiUrl) {
-    configured.push(`local-openai-compat (${localOpenAiUrl})`);
-  }
-  if (kevUrl) {
-    configured.push(
-      `${isOpenAiCompatUrl(kevUrl) ? "local-openai-compat" : "local-ollama"} (${kevUrl})`,
-    );
-  }
-  if (jevApiKey) {
-    configured.push(`jev-api (${jevBaseUrl})`);
+  if (resolved.candidates.length === 0) {
+    return {
+      id: "system1_status",
+      name: "System 1 backend",
+      status: "WARN",
+      detail: `offline fail-safe active (profile=${profile} -> ${profile === "strict" ? "block" : "escalate"}). Connect LM Studio with \`tucana-code system1 set --lmstudio\``,
+    };
   }
 
-  if (configured.length > 0) {
+  const primary = resolved.candidates[0]!;
+  if (primary.adapter === "jev-api") {
     return {
       id: "system1_status",
       name: "System 1 backend",
       status: "OK",
-      detail: `Configured: ${configured.join(", ")} [profile=${profile}]`,
+      detail: `Configured (${resolved.source}): jev-api (${primary.baseUrl}, model=${primary.model}) [profile=${profile}]`,
     };
   }
 
+  const probe = await discoverSystem1Models({
+    adapter: primary.adapter,
+    baseUrl: primary.baseUrl,
+    timeoutMs: 600,
+    ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  });
+
+  if (!probe.reachable) {
+    return {
+      id: "system1_status",
+      name: "System 1 backend",
+      status: "WARN",
+      detail: `Configured (${resolved.source}): ${primary.adapter} (${primary.baseUrl}) is unreachable (${probe.error ?? "offline"}); fail-safe active [profile=${profile}]`,
+    };
+  }
+
+  if (probe.models.length === 0) {
+    return {
+      id: "system1_status",
+      name: "System 1 backend",
+      status: "WARN",
+      detail: `Configured (${resolved.source}): ${primary.adapter} (${primary.baseUrl}) reachable, but no models are loaded yet [profile=${profile}]`,
+    };
+  }
+
+  const modelPreview = probe.models.slice(0, 3).join(", ");
+  const extra = probe.models.length > 3 ? ` (+${probe.models.length - 3} more)` : "";
+  const selectedNote = primary.modelExplicit ? `, active=${primary.model}` : "";
   return {
     id: "system1_status",
     name: "System 1 backend",
-    status: "WARN",
-    detail: `offline fail-safe active (profile=${profile} -> ${profile === "strict" ? "block" : "escalate"})`,
+    status: "OK",
+    detail: `Configured (${resolved.source}): ${primary.adapter} (${primary.baseUrl}${selectedNote}), loaded: ${modelPreview}${extra} [profile=${profile}]`,
   };
 }
 
@@ -547,7 +582,7 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
   const checks: DoctorCheck[] = await Promise.all([
     checkClaudeHook(options?.settingsFilePath),
     Promise.resolve(checkSystem0Latency()),
-    Promise.resolve(checkSystem1Status()),
+    checkSystem1Status(options),
     checkConfigFiles(options),
     checkTraceWritable(options?.traceFilePath),
   ]);
@@ -603,7 +638,7 @@ function printDoctorUsage(): void {
       "Tucana Doctor CLI (@tucana/guardian)",
       "",
       "Usage:",
-      "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--json]",
+      "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--config-file <path>] [--json]",
       "",
     ].join("\n"),
   );
@@ -619,12 +654,14 @@ export async function runDoctorCli(args: ReadonlyArray<string>): Promise<void> {
   const budgetFilePath = readFlagValue(args, "--budget-file");
   const policyFilePath = readFlagValue(args, "--policy-file");
   const traceFilePath = readFlagValue(args, "--trace-file");
+  const configFilePath = readFlagValue(args, "--config-file");
 
   const report = await runDoctor({
     ...(settingsFilePath ? { settingsFilePath } : {}),
     ...(budgetFilePath ? { budgetFilePath } : {}),
     ...(policyFilePath ? { policyFilePath } : {}),
     ...(traceFilePath ? { traceFilePath } : {}),
+    ...(configFilePath ? { configFilePath } : {}),
   });
 
   if (hasFlag(args, "--json")) {

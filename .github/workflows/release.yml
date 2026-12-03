@@ -53,8 +53,9 @@ jobs:
       - name: Pack release artifacts and checksums
         run: |
           mkdir -p release-artifacts
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
           pnpm --filter tucana-code pack --pack-destination "${GITHUB_WORKSPACE}/release-artifacts"
-          ls release-artifacts/tucana-code-*.tgz
+          cp "release-artifacts/tucana-code-${VERSION}.tgz" release-artifacts/tucana-code.tgz
           cp packages/cli/dist/bin.mjs release-artifacts/tucana-code.mjs
           chmod +x release-artifacts/tucana-code.mjs
           (cd release-artifacts && sha256sum * > SHA256SUMS.txt)

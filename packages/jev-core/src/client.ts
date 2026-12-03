@@ -26,6 +26,10 @@ function isUnitInterval(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
+function stripReasoningBlocks(raw: string): string {
+  return raw.replace(/<think>[\s\S]*?<\/think>/giu, "").trim();
+}
+
 function stripJsonCodeFences(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("```")) return trimmed;
@@ -39,11 +43,56 @@ function stripJsonCodeFences(raw: string): string {
   return trimmed;
 }
 
+function extractFirstJsonObject(raw: string): string | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/iu.exec(raw);
+  if (fenced?.[1]) {
+    return fenced[1].trim();
+  }
+  const start = raw.indexOf("{");
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return raw.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 function parseJsonString(raw: string, context: string): unknown {
-  const cleaned = stripJsonCodeFences(raw);
+  const withoutThinking = stripReasoningBlocks(raw);
+  const cleaned = stripJsonCodeFences(withoutThinking);
   try {
     return JSON.parse(cleaned);
   } catch (error) {
+    const extracted = extractFirstJsonObject(cleaned);
+    if (extracted !== null && extracted !== cleaned) {
+      try {
+        return JSON.parse(extracted);
+      } catch {
+        // Fall through to original parse error
+      }
+    }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Invalid JSON in ${context}: ${message}`);
   }
@@ -120,7 +169,7 @@ function unwrapAdapterPayload(adapter: JevAdapterKind, rawPayload: unknown): unk
       throw new Error("Invalid local-openai-compat response: missing choices[0].message");
     }
     const content = first.message.content;
-    if (typeof content === "string") {
+    if (typeof content === "string" && content.trim().length > 0) {
       return parseJsonString(content, "local-openai-compat message.content");
     }
     if (Array.isArray(content)) {
@@ -131,15 +180,16 @@ function unwrapAdapterPayload(adapter: JevAdapterKind, rawPayload: unknown): unk
         return parseJsonString(text, "local-openai-compat message.content[]");
       }
     }
+    const reasoning = first.message.reasoning_content;
+    if (typeof reasoning === "string" && reasoning.trim().length > 0) {
+      return parseJsonString(reasoning, "local-openai-compat message.reasoning_content");
+    }
     throw new Error("Invalid local-openai-compat response: missing message content string");
   }
   return rawPayload;
 }
 
-function validateProbabilitiesRecord(
-  raw: unknown,
-  context: string,
-): Record<string, number> {
+function validateProbabilitiesRecord(raw: unknown, context: string): Record<string, number> {
   if (!isPlainObject(raw)) {
     throw new Error(`Invalid ${context}: 'probabilities' must be an object`);
   }
@@ -246,7 +296,9 @@ function parseChoiceResult<TLabel extends string>(
     }
   }
   if (matchedOptions === 0) {
-    throw new Error("Invalid choice response: 'probabilities' contains none of the provided options");
+    throw new Error(
+      "Invalid choice response: 'probabilities' contains none of the provided options",
+    );
   }
 
   let value: TLabel;
@@ -298,9 +350,7 @@ function parseScoreResult(payload: unknown, min: number, max: number): ScoreResu
     throw new Error("Invalid score response: 'value' must be a finite number");
   }
   if (payload.value < min || payload.value > max) {
-    throw new Error(
-      `Invalid score response: 'value' (${payload.value}) outside [${min}, ${max}]`,
-    );
+    throw new Error(`Invalid score response: 'value' (${payload.value}) outside [${min}, ${max}]`);
   }
 
   let probabilities: Readonly<Record<string, number>> | number;
@@ -365,9 +415,7 @@ function parseBoxResult(payload: unknown): BoxResult {
     if (label !== undefined && typeof label !== "string") {
       throw new Error(`Invalid box response: value[${idx}].label must be a string`);
     }
-    return label !== undefined
-      ? { x, y, width, height, label }
-      : { x, y, width, height };
+    return label !== undefined ? { x, y, width, height, label } : { x, y, width, height };
   });
 
   let confidence: number | undefined;
@@ -490,7 +538,7 @@ function buildRequestBody(
   return {
     model,
     temperature: 0,
-    response_format: { type: "json_object" },
+    response_format: buildOpenAiCompatResponseFormat(primitive, input),
     messages: [
       {
         role: "system",
@@ -501,6 +549,92 @@ function buildRequestBody(
         content: instruction,
       },
     ],
+  };
+}
+
+const UNIT_INTERVAL_SCHEMA = { type: "number", minimum: 0, maximum: 1 } as const;
+
+function buildPrimitiveJsonSchema(
+  primitive: JevPrimitive,
+  input: { readonly options?: ReadonlyArray<string>; readonly min?: number; readonly max?: number },
+): Record<string, unknown> {
+  if (primitive === "noul") {
+    return {
+      type: "object",
+      properties: {
+        value: { type: "boolean" },
+        probability: UNIT_INTERVAL_SCHEMA,
+        confidence: UNIT_INTERVAL_SCHEMA,
+      },
+      required: ["value", "probability", "confidence"],
+    };
+  }
+  if (primitive === "choice") {
+    const options = [...(input.options ?? [])];
+    return {
+      type: "object",
+      properties: {
+        value: options.length > 0 ? { type: "string", enum: options } : { type: "string" },
+        probabilities: { type: "object", additionalProperties: UNIT_INTERVAL_SCHEMA },
+        confidence: UNIT_INTERVAL_SCHEMA,
+      },
+      required: ["value", "probabilities", "confidence"],
+    };
+  }
+  if (primitive === "score") {
+    const value: Record<string, unknown> = { type: "number" };
+    if (input.min !== undefined) value.minimum = input.min;
+    if (input.max !== undefined) value.maximum = input.max;
+    return {
+      type: "object",
+      properties: { value, confidence: UNIT_INTERVAL_SCHEMA },
+      required: ["value", "confidence"],
+    };
+  }
+  return {
+    type: "object",
+    properties: {
+      value: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            x: { type: "number" },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+            label: { type: "string" },
+          },
+          required: ["x", "y", "width", "height"],
+        },
+      },
+      confidence: UNIT_INTERVAL_SCHEMA,
+    },
+    required: ["value", "confidence"],
+  };
+}
+
+/**
+ * OpenAI-compatible structured output. Uses `json_schema` (not `json_object`) because
+ * LM Studio and other local servers reject `json_object` with HTTP 400.
+ */
+function buildOpenAiCompatResponseFormat(
+  primitive: JevPrimitive,
+  input: {
+    readonly schemaName: string;
+    readonly options?: ReadonlyArray<string>;
+    readonly min?: number;
+    readonly max?: number;
+  },
+): Record<string, unknown> {
+  const name = `${primitive}_${input.schemaName}`.replace(/[^a-zA-Z0-9_-]/gu, "_").slice(0, 64);
+  return {
+    type: "json_schema",
+    json_schema: {
+      name,
+      strict: false,
+      schema: buildPrimitiveJsonSchema(primitive, input),
+    },
   };
 }
 
@@ -550,17 +684,37 @@ export function createJevClient(config: JevClientConfig): JevClient {
       headers.authorization = `Bearer ${config.apiKey}`;
     }
 
-    const response = await fetchFn(url, {
-      method: "POST",
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify(buildRequestBody(adapter, config.model, primitive, input)),
-    });
+    const requestBody = buildRequestBody(adapter, config.model, primitive, input);
+    const send = (body: Record<string, unknown>) =>
+      fetchFn(url, {
+        method: "POST",
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify(body),
+      });
+
+    let response = await send(requestBody);
 
     if (!response.ok) {
-      throw new Error(
-        `Jev client ${adapter} request failed (${response.status} ${response.statusText}) at ${url}`,
-      );
+      let errorSnippet = (await response.text().catch(() => "")).trim();
+      const shouldRetryWithoutResponseFormat =
+        adapter === "local-openai-compat" &&
+        response.status === 400 &&
+        requestBody.response_format !== undefined &&
+        !/model\b.*not found|no models? loaded/iu.test(errorSnippet);
+      if (shouldRetryWithoutResponseFormat) {
+        const { response_format: _omitted, ...fallbackBody } = requestBody;
+        response = await send(fallbackBody);
+        if (!response.ok) {
+          errorSnippet = (await response.text().catch(() => "")).trim();
+        }
+      }
+      if (!response.ok) {
+        const detail = errorSnippet.length > 0 ? `: ${errorSnippet.slice(0, 240)}` : "";
+        throw new Error(
+          `Jev client ${adapter} request failed (${response.status} ${response.statusText}) at ${url}${detail}`,
+        );
+      }
     }
 
     const rawPayload: unknown = await response.json();

@@ -37,6 +37,7 @@ import { TucanaLogo } from "../TucanaLogo";
 import {
   CLI_INSTALL_COMMAND,
   DEFAULT_WIZARD_CAP_USD,
+  LMSTUDIO_CONNECT_COMMAND,
   LOCAL_RUNTIME_DEFAULT_ENDPOINTS,
   OLLAMA_PULL_COMMAND,
   ONBOARDING_COPY,
@@ -1122,7 +1123,9 @@ export function OnboardingWizard() {
 
                   <div className="space-y-1">
                     <div className="text-2xs" style={{ color: "var(--text-secondary)" }}>
-                      {copy.step2.local.pullLabel}
+                      {agentPrefs.localRuntime === "lmstudio"
+                        ? copy.step2.local.lmstudioLabel
+                        : copy.step2.local.pullLabel}
                     </div>
                     <div
                       className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
@@ -1131,11 +1134,22 @@ export function OnboardingWizard() {
                         borderColor: "var(--border-subtle)",
                       }}
                     >
-                      <code className="font-mono text-2xs">{OLLAMA_PULL_COMMAND}</code>
+                      <code className="font-mono text-2xs">
+                        {agentPrefs.localRuntime === "lmstudio"
+                          ? LMSTUDIO_CONNECT_COMMAND
+                          : OLLAMA_PULL_COMMAND}
+                      </code>
                       <button
                         type="button"
                         data-copy-command="ollama"
-                        onClick={() => handleCopyCommand("ollama", OLLAMA_PULL_COMMAND)}
+                        onClick={() =>
+                          handleCopyCommand(
+                            "ollama",
+                            agentPrefs.localRuntime === "lmstudio"
+                              ? LMSTUDIO_CONNECT_COMMAND
+                              : OLLAMA_PULL_COMMAND,
+                          )
+                        }
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-2xs font-medium transition-colors"
                         style={{
                           backgroundColor: "var(--bg-surface)",

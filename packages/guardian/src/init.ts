@@ -11,6 +11,7 @@ import {
   SUPPORTED_CURRENCIES,
   type LocalCurrency,
 } from "./budget.ts";
+import { connectLocalSystem1, type ConnectLocalSystem1Result } from "./system1Cli.ts";
 
 export const DEFAULT_CLAUDE_HOOK_COMMAND = "tucana-code hook claude-pretool";
 
@@ -19,7 +20,12 @@ export interface InitTucanaOptions {
   readonly currency?: LocalCurrency;
   readonly settingsFilePath?: string;
   readonly budgetFilePath?: string;
+  readonly configFilePath?: string;
   readonly hookCommand?: string;
+  readonly skipClaudeHook?: boolean;
+  readonly lmstudio?: boolean;
+  readonly localUrl?: string;
+  readonly localModel?: string;
   readonly pathEnv?: string;
   readonly argv1?: string;
 }
@@ -107,13 +113,14 @@ export async function resolveDefaultClaudeHookCommand(options?: {
 }
 
 export interface InitTucanaResult {
-  readonly settingsFilePath: string;
+  readonly settingsFilePath: string | null;
   readonly backupFilePath: string | null;
-  readonly hookCommand: string;
+  readonly hookCommand: string | null;
   readonly dryRun: boolean;
-  readonly action: "created" | "updated" | "added";
+  readonly action: "created" | "updated" | "added" | "skipped";
   readonly currencyConfigured: LocalCurrency | null;
   readonly budgetFilePath: string | null;
+  readonly system1?: ConnectLocalSystem1Result | null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -164,130 +171,141 @@ async function writeFileAtomic(filePath: string, content: string): Promise<void>
 }
 
 export async function initTucana(options?: InitTucanaOptions): Promise<InitTucanaResult> {
-  const settingsFilePath = resolveDefaultClaudeSettingsPath(options?.settingsFilePath);
   const dryRun = options?.dryRun === true;
-  const customCommand = options?.hookCommand?.trim();
-  const hookCommand =
-    customCommand && customCommand.length > 0
-      ? customCommand
-      : await resolveDefaultClaudeHookCommand({
-          dryRun,
-          ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
-          ...(options?.argv1 !== undefined ? { argv1: options.argv1 } : {}),
-        });
+  const skipClaudeHook = options?.skipClaudeHook === true;
 
-  let fileExisted = false;
+  let settingsFilePath: string | null = null;
   let backupFilePath: string | null = null;
-  let existingSettings: Record<string, unknown> = {};
+  let hookCommand: string | null = null;
+  let action: InitTucanaResult["action"] = "skipped";
 
-  let rawExisting: string | null = null;
-  try {
-    rawExisting = await NodeFS.readFile(settingsFilePath, "utf8");
-    fileExisted = true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") {
-      throw error;
-    }
-  }
-
-  if (rawExisting !== null) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawExisting);
-    } catch (error) {
-      throw new Error(
-        `Unable to parse existing Claude settings JSON at ${settingsFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-    if (!isPlainObject(parsed)) {
-      throw new Error(
-        `Existing Claude settings at ${settingsFilePath} must be a JSON object.`,
-      );
-    }
-    existingSettings = parsed;
-    backupFilePath = await writeBackupSibling(settingsFilePath, rawExisting);
-  }
-
-  const rawHooks = existingSettings.hooks;
-  if (rawHooks !== undefined && !isPlainObject(rawHooks)) {
-    throw new Error(`Expected "hooks" in ${settingsFilePath} to be a JSON object.`);
-  }
-  const existingHooks: Record<string, unknown> = rawHooks ? { ...rawHooks } : {};
-
-  const rawPreToolUse = existingHooks.PreToolUse;
-  if (rawPreToolUse !== undefined && !Array.isArray(rawPreToolUse)) {
-    throw new Error(`Expected "hooks.PreToolUse" in ${settingsFilePath} to be a JSON array.`);
-  }
-  const existingPreToolUse: ReadonlyArray<unknown> = rawPreToolUse ?? [];
-
-  let updatedExisting = false;
-  const nextPreToolUse: unknown[] = [];
-
-  for (const entry of existingPreToolUse) {
-    if (!isPlainObject(entry) || !Array.isArray(entry.hooks)) {
-      nextPreToolUse.push(entry);
-      continue;
-    }
-
-    const nextEntryHooks: unknown[] = [];
-    let entryContainedTucana = false;
-
-    for (const hookItem of entry.hooks) {
-      if (
-        isPlainObject(hookItem) &&
-        typeof hookItem.command === "string" &&
-        isTucanaHookCommand(hookItem.command, hookCommand)
-      ) {
-        entryContainedTucana = true;
-        if (!updatedExisting) {
-          nextEntryHooks.push({
-            ...hookItem,
-            type: "command",
-            command: hookCommand,
+  if (!skipClaudeHook) {
+    const resolvedSettingsPath = resolveDefaultClaudeSettingsPath(options?.settingsFilePath);
+    settingsFilePath = resolvedSettingsPath;
+    const customCommand = options?.hookCommand?.trim();
+    const resolvedHookCommand =
+      customCommand && customCommand.length > 0
+        ? customCommand
+        : await resolveDefaultClaudeHookCommand({
+            dryRun,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+            ...(options?.argv1 !== undefined ? { argv1: options.argv1 } : {}),
           });
-          updatedExisting = true;
-        }
-        // Any additional duplicate Tucana hook entries are dropped to guarantee idempotence.
+    hookCommand = resolvedHookCommand;
+
+    let fileExisted = false;
+    let existingSettings: Record<string, unknown> = {};
+
+    let rawExisting: string | null = null;
+    try {
+      rawExisting = await NodeFS.readFile(resolvedSettingsPath, "utf8");
+      fileExisted = true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        throw error;
+      }
+    }
+
+    if (rawExisting !== null) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawExisting);
+      } catch (error) {
+        throw new Error(
+          `Unable to parse existing Claude settings JSON at ${resolvedSettingsPath}: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+      if (!isPlainObject(parsed)) {
+        throw new Error(
+          `Existing Claude settings at ${resolvedSettingsPath} must be a JSON object.`,
+        );
+      }
+      existingSettings = parsed;
+      backupFilePath = await writeBackupSibling(resolvedSettingsPath, rawExisting);
+    }
+
+    const rawHooks = existingSettings.hooks;
+    if (rawHooks !== undefined && !isPlainObject(rawHooks)) {
+      throw new Error(`Expected "hooks" in ${resolvedSettingsPath} to be a JSON object.`);
+    }
+    const existingHooks: Record<string, unknown> = rawHooks ? { ...rawHooks } : {};
+
+    const rawPreToolUse = existingHooks.PreToolUse;
+    if (rawPreToolUse !== undefined && !Array.isArray(rawPreToolUse)) {
+      throw new Error(`Expected "hooks.PreToolUse" in ${resolvedSettingsPath} to be a JSON array.`);
+    }
+    const existingPreToolUse: ReadonlyArray<unknown> = rawPreToolUse ?? [];
+
+    let updatedExisting = false;
+    const nextPreToolUse: unknown[] = [];
+
+    for (const entry of existingPreToolUse) {
+      if (!isPlainObject(entry) || !Array.isArray(entry.hooks)) {
+        nextPreToolUse.push(entry);
         continue;
       }
-      nextEntryHooks.push(hookItem);
+
+      const nextEntryHooks: unknown[] = [];
+      let entryContainedTucana = false;
+
+      for (const hookItem of entry.hooks) {
+        if (
+          isPlainObject(hookItem) &&
+          typeof hookItem.command === "string" &&
+          isTucanaHookCommand(hookItem.command, resolvedHookCommand)
+        ) {
+          entryContainedTucana = true;
+          if (!updatedExisting) {
+            nextEntryHooks.push({
+              ...hookItem,
+              type: "command",
+              command: resolvedHookCommand,
+            });
+            updatedExisting = true;
+          }
+          // Any additional duplicate Tucana hook entries are dropped to guarantee idempotence.
+          continue;
+        }
+        nextEntryHooks.push(hookItem);
+      }
+
+      if (entryContainedTucana && nextEntryHooks.length === 0) {
+        // Drop emptied duplicate Tucana wrapper entries.
+        continue;
+      }
+
+      nextPreToolUse.push({
+        ...entry,
+        ...(entryContainedTucana && entry.matcher === undefined ? { matcher: "Bash" } : {}),
+        hooks: nextEntryHooks,
+      });
     }
 
-    if (entryContainedTucana && nextEntryHooks.length === 0) {
-      // Drop emptied duplicate Tucana wrapper entries.
-      continue;
+    if (!updatedExisting) {
+      nextPreToolUse.push({
+        matcher: "Bash",
+        hooks: [
+          {
+            type: "command",
+            command: resolvedHookCommand,
+          },
+        ],
+      });
     }
 
-    nextPreToolUse.push({
-      ...entry,
-      ...(entryContainedTucana && entry.matcher === undefined ? { matcher: "Bash" } : {}),
-      hooks: nextEntryHooks,
-    });
+    const nextSettings: Record<string, unknown> = {
+      ...existingSettings,
+      hooks: {
+        ...existingHooks,
+        PreToolUse: nextPreToolUse,
+      },
+    };
+
+    await writeFileAtomic(resolvedSettingsPath, JSON.stringify(nextSettings, null, 2) + "\n");
+    action = !fileExisted ? "created" : updatedExisting ? "updated" : "added";
   }
-
-  if (!updatedExisting) {
-    nextPreToolUse.push({
-      matcher: "Bash",
-      hooks: [
-        {
-          type: "command",
-          command: hookCommand,
-        },
-      ],
-    });
-  }
-
-  const nextSettings: Record<string, unknown> = {
-    ...existingSettings,
-    hooks: {
-      ...existingHooks,
-      PreToolUse: nextPreToolUse,
-    },
-  };
-
-  await writeFileAtomic(settingsFilePath, JSON.stringify(nextSettings, null, 2) + "\n");
 
   let currencyConfigured: LocalCurrency | null = null;
   let configuredBudgetPath: string | null = null;
@@ -300,14 +318,25 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
     configuredBudgetPath = options.budgetFilePath ?? null;
   }
 
+  let system1: ConnectLocalSystem1Result | null = null;
+  if (options?.lmstudio || options?.localUrl || options?.localModel) {
+    system1 = await connectLocalSystem1({
+      ...(options.lmstudio ? { preset: "lmstudio" } : {}),
+      ...(options.localUrl ? { url: options.localUrl } : {}),
+      ...(options.localModel ? { model: options.localModel } : {}),
+      ...(options.configFilePath ? { configFilePath: options.configFilePath } : {}),
+    });
+  }
+
   return {
     settingsFilePath,
     backupFilePath,
     hookCommand,
     dryRun,
-    action: !fileExisted ? "created" : updatedExisting ? "updated" : "added",
+    action,
     currencyConfigured,
     budgetFilePath: configuredBudgetPath,
+    ...(system1 !== null ? { system1 } : {}),
   };
 }
 
@@ -315,17 +344,30 @@ export function formatInitOutput(result: InitTucanaResult): string {
   const modeLabel = result.dryRun ? "dry-run (observation)" : "active guard";
   const lines = [
     `Tucana initialized (${result.action}) [${modeLabel}]`,
-    `  Settings: ${result.settingsFilePath}`,
+    ...(result.settingsFilePath ? [`  Settings: ${result.settingsFilePath}`] : []),
     ...(result.backupFilePath ? [`  Backup:   ${result.backupFilePath}`] : []),
-    `  Hook:     PreToolUse[Bash] -> ${result.hookCommand}`,
-    ...(result.currencyConfigured
-      ? [`  Currency: ${result.currencyConfigured}`]
+    ...(result.hookCommand ? [`  Hook:     PreToolUse[Bash] -> ${result.hookCommand}`] : []),
+    ...(result.currencyConfigured ? [`  Currency: ${result.currencyConfigured}`] : []),
+    ...(result.system1
+      ? [
+          `  System 1: ${result.system1.system1.adapter} @ ${result.system1.system1.baseUrl}${
+            result.system1.system1.model ? ` (model=${result.system1.system1.model})` : ""
+          } [${
+            result.system1.reachable
+              ? result.system1.detectedModels.length > 0
+                ? "connected"
+                : "reachable, no model loaded"
+              : "saved, server offline"
+          }]`,
+        ]
       : []),
     "",
     "1-line wrappers for Codex, OpenCode, Gemini CLI, and local models:",
     "  Codex / OpenCode / Gemini CLI / Local models: tucana-code guard check -- <cmd>",
     ...(result.dryRun
-      ? ["  Observation mode (never blocks):               tucana-code guard check --dry-run -- <cmd>"]
+      ? [
+          "  Observation mode (never blocks):               tucana-code guard check --dry-run -- <cmd>",
+        ]
       : []),
   ];
   return lines.join("\n") + "\n";
@@ -354,7 +396,7 @@ function printInitUsage(): void {
       "Tucana Init CLI (@tucana/guardian)",
       "",
       "Usage:",
-      "  init [--dry-run] [--currency USD|MXN|COP|ARS|BRL|CLP|PEN] [--settings-file <path>] [--budget-file <path>] [--hook-command <cmd>] [--json]",
+      "  init [--dry-run] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN] [--lmstudio] [--local-url <url>] [--local-model <id>] [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
       "",
     ].join("\n"),
   );
@@ -380,7 +422,10 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
   }
 
   const settingsFilePath = readFlagValue(args, "--settings-file");
-  if (hasFlag(args, "--settings-file") && (!settingsFilePath || settingsFilePath.trim().length === 0)) {
+  if (
+    hasFlag(args, "--settings-file") &&
+    (!settingsFilePath || settingsFilePath.trim().length === 0)
+  ) {
     process.stderr.write("Missing value for --settings-file.\n");
     process.exitCode = 1;
     return;
@@ -400,6 +445,23 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     return;
   }
 
+  const localUrl = readFlagValue(args, "--local-url");
+  if (hasFlag(args, "--local-url") && (!localUrl || localUrl.trim().length === 0)) {
+    process.stderr.write("Missing value for --local-url.\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  const localModel = readFlagValue(args, "--local-model");
+  if (hasFlag(args, "--local-model") && (!localModel || localModel.trim().length === 0)) {
+    process.stderr.write("Missing value for --local-model.\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  const configFilePath = readFlagValue(args, "--config-file");
+  const lmstudio = hasFlag(args, "--lmstudio");
+  const skipClaudeHook = hasFlag(args, "--skip-claude");
   const dryRun = hasFlag(args, "--dry-run");
 
   try {
@@ -408,7 +470,12 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
       ...(currency ? { currency } : {}),
       ...(settingsFilePath ? { settingsFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
+      ...(configFilePath ? { configFilePath } : {}),
       ...(hookCommand ? { hookCommand } : {}),
+      ...(skipClaudeHook ? { skipClaudeHook: true } : {}),
+      ...(lmstudio ? { lmstudio: true } : {}),
+      ...(localUrl ? { localUrl } : {}),
+      ...(localModel ? { localModel } : {}),
     });
 
     if (hasFlag(args, "--json")) {

@@ -101,10 +101,11 @@ export function formatWizardDualPreview(usdAmount: number, currency: WizardCurre
 
 export const CLI_INSTALL_COMMAND = "npm i -g @anthropic-ai/claude-code && claude login";
 export const OLLAMA_PULL_COMMAND = "ollama pull qwen2.5-coder";
+export const LMSTUDIO_CONNECT_COMMAND = "tucana-code system1 set --lmstudio";
 
 export const LOCAL_RUNTIME_DEFAULT_ENDPOINTS: Readonly<Record<LocalModelRuntime, string>> = {
   ollama: "http://localhost:11434",
-  lmstudio: "http://localhost:1234",
+  lmstudio: "http://localhost:1234/v1",
 };
 
 export interface OnboardingCopy {
@@ -182,6 +183,7 @@ export interface OnboardingCopy {
       readonly runtimes: Readonly<Record<LocalModelRuntime, string>>;
       readonly endpointLabel: string;
       readonly pullLabel: string;
+      readonly lmstudioLabel: string;
     };
   };
   readonly step3: {
@@ -312,6 +314,7 @@ export const ONBOARDING_COPY: Readonly<Record<OnboardingLanguage, OnboardingCopy
         },
         endpointLabel: "URL del endpoint local",
         pullLabel: "Descarga un modelo recomendado:",
+        lmstudioLabel: "Inicia el servidor local en LM Studio y conecta System 1:",
       },
     },
     step3: {
@@ -461,6 +464,7 @@ export const ONBOARDING_COPY: Readonly<Record<OnboardingLanguage, OnboardingCopy
         },
         endpointLabel: "Local endpoint URL",
         pullLabel: "Pull a recommended coding model:",
+        lmstudioLabel: "Start LM Studio Local Server and connect System 1:",
       },
     },
     step3: {

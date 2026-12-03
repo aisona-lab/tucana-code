@@ -27,11 +27,14 @@
 </p>
 
 ```bash
-npm install -g tucana-code
-# or try instantly without global install:
-npx tucana-code --help
-# or one-line installer:
+# One-line installer (installs globally from GitHub Releases or npm):
 curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
+
+# Or download & install the latest release tarball directly:
+curl -fsSL https://github.com/aisona-lab/tucana-code/releases/latest/download/tucana-code.tgz -o /tmp/tucana-code.tgz && npm install -g /tmp/tucana-code.tgz
+
+# Or try the standalone bundle without installing globally:
+curl -fsSL https://github.com/aisona-lab/tucana-code/releases/latest/download/tucana-code.mjs -o /tmp/tucana-code.mjs && node /tmp/tucana-code.mjs --help
 ```
 
 ---
@@ -45,7 +48,7 @@ One hallucinated `rm -rf`, one leaked `.env` piped to `curl`, or one runaway rea
 
 ## Why Tucana Code?
 
-| Capability | Unprotected Agent | Cloud AI Gateways | **Tucana Code (`v0.1.0`)** |
+| Capability | Unprotected Agent | Cloud AI Gateways | **Tucana Code (`v0.1.1`)** |
 | --- | --- | --- | --- |
 | **Safe read-only checks (`git status`, tests)** | Manual click or YOLO | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline** |
 | **Destructive / exfil protection** | Hope the LLM behaves | Cloud policy / SaaS lock-in | **Instant deterministic block + fail-safe** |
@@ -62,11 +65,11 @@ Requires **Node.js `>=22.16.0`**. Zero runtime dependencies in the published CLI
 ### 1. Install
 
 ```bash
-npm install -g tucana-code
+curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
 tucana-code --help
 ```
 
-*(Want to try a one-off command first? Run `npx tucana-code --help`.)*
+*(Once published to npmjs.org, `npm install -g tucana-code` and `npx tucana-code --help` will also work directly.)*
 
 ### 2. Hook Claude Code safely (`--dry-run` first)
 
@@ -82,7 +85,7 @@ Test all three decision paths immediately:
 ```bash
 tucana-code guard check -- git status                  # System 0 -> ALLOW (<1 ms, $0)
 tucana-code guard check -- "rm -rf /"                  # System 0 -> BLOCK (<1 ms, $0)
-tucana-code guard check -- "npm run deploy:staging"    # Gray zone -> ESCALATE (ask)
+tucana-code guard check -- "npm run deploy:staging"    # Gray zone -> ESCALATE (ask) or LM Studio
 ```
 
 Ready to enforce live blocking? Re-run without `--dry-run`:
@@ -97,11 +100,26 @@ Using **Codex**, **OpenCode**, **Gemini CLI**, or local scripts? Wrap any comman
 tucana-code guard check -- <command>
 ```
 
+### 3. Connect LM Studio (or Ollama) for Gray-Zone Decisions
+
+Want a local LLM in **LM Studio** (`http://localhost:1234/v1`) to score gray-zone commands (`$0`, 100% local)?
+
+1. Open **LM Studio**, load any chat/instruct model, and start the **Local Server** (default port `1234`).
+2. Persist the connection in `~/.tucana-code/config.json` and verify it:
+
+```bash
+tucana-code system1 set --lmstudio       # auto-detects loaded model at http://localhost:1234/v1
+tucana-code system1 test                 # sends a live test check without polluting traces
+tucana-code doctor                       # verifies hook, <1ms System 0 & LM Studio readiness
+```
+
+*(You can also connect in one step during setup with `tucana-code init --dry-run --lmstudio`, or override via env vars `TUCANA_LOCAL_OPENAI_URL=http://localhost:1234/v1` and `TUCANA_LOCAL_OPENAI_MODEL=<model-id>`.)*
+
 ---
 
 ## Local Safety Cockpit (Web UI)
 
-Run `tucana-code` locally for an **Editorial Instrument** workspace built specifically for agent governance and cost control:
+Run `pnpm dev` from a cloned monorepo for an **Editorial Instrument** workspace built specifically for agent governance and cost control:
 
 * **Tucana Light (Paper) & Tucana Space (Dark):** Warm paper canvas (`#F4EEE3`) as the strict default, paired with dark space mode (`#0B101B`) via a `Light | Space` segmented toggle.
 * **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `EUR`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
@@ -121,7 +139,7 @@ flowchart LR
   Budget -- "Within Budget" --> Sys0{"System 0<br/>Deterministic + Policy"}
   Sys0 -- "Known Safe / Approved" --> Allow["ALLOW<br/>(&lt;1 ms, $0)"]
   Sys0 -- "Known Destructive / Exfil" --> Block["BLOCK<br/>(&lt;1 ms, $0)"]
-  Sys0 -- "Gray Zone" --> Sys1["System 1 (Optional)<br/>Ollama / KEV / Jev / Offline Ask"]
+  Sys0 -- "Gray Zone" --> Sys1["System 1 (Optional)<br/>LM Studio / Ollama / Jev / Offline Ask"]
   Deny --> Trace["Append-Only<br/>decision-trace.jsonl"]
   Allow --> Trace
   Block --> Trace
@@ -131,7 +149,7 @@ flowchart LR
 ```
 
 * **System 0 (`<1 ms`, `$0`, offline):** Fast deterministic rules + exact-match human-approved rules loaded from `~/.tucana-code/policy-calibration.json`.
-* **System 1 (optional, never blocking):** Point `TUCANA_KEV_URL` or `OLLAMA_HOST` to your local model (`$0`), or optionally set `JEV_API_KEY`. When offline or unconfigured, gray-zone commands gracefully `escalate` (`ask`) — never crashing your session.
+* **System 1 (optional, never blocking):** Connect **LM Studio** (`tucana-code system1 set --lmstudio`), **Ollama** (`tucana-code system1 set --ollama` / `OLLAMA_HOST`), or optionally `JEV_API_KEY`. When offline or unconfigured, gray-zone commands gracefully `escalate` (`ask`) — never crashing your session.
 
 ---
 

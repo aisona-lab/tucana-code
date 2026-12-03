@@ -7,6 +7,7 @@ export async function runCliCommand() {
   if (
     command === "init" ||
     command === "doctor" ||
+    command === "system1" ||
     command === "guard" ||
     command === "hook" ||
     command === "budget" ||

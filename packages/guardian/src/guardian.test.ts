@@ -8,27 +8,34 @@ import {
   BUILTIN_MODEL_RATES,
   DEFAULT_CLAUDE_HOOK_COMMAND,
   computeModelSpendUsd,
+  connectLocalSystem1,
   evaluateSystem0Command,
   evaluateSystem1Command,
   formatLocalCurrency,
   guardCommand,
   handleClaudePreToolHook,
   initTucana,
+  readTucanaConfig,
   recordUsageSpend,
   runDoctor,
   runGuardianCli,
   setBudgetPolicy,
   summarizeTraceFile,
+  updateTucanaSystem1Config,
 } from "./index.ts";
 
 const ISOLATED_ENV_KEYS = [
   "HOME",
   "TUCANA_HOME",
+  "TUCANA_CONFIG_FILE",
   "TUCANA_TRACE_FILE",
   "TUCANA_POLICY_FILE",
   "TUCANA_PROFILE",
   "TUCANA_KEV_URL",
+  "TUCANA_KEV_MODEL",
   "TUCANA_LOCAL_OPENAI_URL",
+  "TUCANA_LOCAL_OPENAI_MODEL",
+  "TUCANA_SYSTEM1_TIMEOUT_MS",
   "OLLAMA_HOST",
   "JEV_API_KEY",
   "JEV_BASE_URL",
@@ -168,6 +175,7 @@ describe("System 1 adapters & fail-safe policy", () => {
     expect(explicitStrict.engine).toBe("system0_fallback");
     expect(explicitStrict.profile).toBe("strict");
 
+    await makeTempDir();
     process.env.TUCANA_PROFILE = "strict";
     const envStrict = await evaluateSystem1Command({
       command: "npm run deploy:staging",
@@ -379,7 +387,11 @@ describe("CLI `-- <cmd>` separator, flags, and PreToolUse hook", () => {
         "/tmp/should-not-parse",
       ]);
       expect(process.exitCode).toBe(2);
-      const strictOffline = JSON.parse(stdout) as { verdict: string; profile: string; engine: string };
+      const strictOffline = JSON.parse(stdout) as {
+        verdict: string;
+        profile: string;
+        engine: string;
+      };
       expect(strictOffline.verdict).toBe("block");
       expect(strictOffline.profile).toBe("strict");
       expect(strictOffline.engine).toBe("system0_fallback");
@@ -497,7 +509,9 @@ describe("init, --dry-run observation mode, and doctor", () => {
       theme: "dark",
       env: { MY_VAR: "keep-me" },
       hooks: {
-        PostToolUse: [{ matcher: "Write", hooks: [{ type: "command", command: "prettier --write" }] }],
+        PostToolUse: [
+          { matcher: "Write", hooks: [{ type: "command", command: "prettier --write" }] },
+        ],
         PreToolUse: [
           { matcher: "Edit", hooks: [{ type: "command", command: "eslint --fix" }] },
           { matcher: "Bash", hooks: [{ type: "command", command: "echo custom-pre-bash" }] },
@@ -536,9 +550,14 @@ describe("init, --dry-run observation mode, and doctor", () => {
     expect(stdout).toContain("tucana-code guard check -- <cmd>");
 
     const siblingEntries = await NodeFS.readdir(NodePath.dirname(settingsPath));
-    const backups = siblingEntries.filter((name) => name.startsWith("settings.json.tucana-backup-"));
+    const backups = siblingEntries.filter((name) =>
+      name.startsWith("settings.json.tucana-backup-"),
+    );
     expect(backups).toHaveLength(1);
-    const backupContent = await NodeFS.readFile(NodePath.join(NodePath.dirname(settingsPath), backups[0]!), "utf8");
+    const backupContent = await NodeFS.readFile(
+      NodePath.join(NodePath.dirname(settingsPath), backups[0]!),
+      "utf8",
+    );
     expect(backupContent).toBe(originalRaw);
 
     const written1 = JSON.parse(await NodeFS.readFile(settingsPath, "utf8")) as {
@@ -554,9 +573,13 @@ describe("init, --dry-run observation mode, and doctor", () => {
     expect(written1.hooks.PostToolUse).toHaveLength(1);
     expect(written1.hooks.PreToolUse).toHaveLength(3);
     expect(written1.hooks.PreToolUse[2]?.matcher).toBe("Bash");
-    expect(written1.hooks.PreToolUse[2]?.hooks[0]?.command).toBe(`${DEFAULT_CLAUDE_HOOK_COMMAND} --dry-run`);
+    expect(written1.hooks.PreToolUse[2]?.hooks[0]?.command).toBe(
+      `${DEFAULT_CLAUDE_HOOK_COMMAND} --dry-run`,
+    );
 
-    const budgetData = JSON.parse(await NodeFS.readFile(budgetPath, "utf8")) as { currency: string };
+    const budgetData = JSON.parse(await NodeFS.readFile(budgetPath, "utf8")) as {
+      currency: string;
+    };
     expect(budgetData.currency).toBe("MXN");
 
     // Second run without --dry-run must update in place without duplicating Tucana hook entry
@@ -569,7 +592,9 @@ describe("init, --dry-run observation mode, and doctor", () => {
     expect(written2.hooks.PreToolUse[2]?.hooks[0]?.command).toBe(DEFAULT_CLAUDE_HOOK_COMMAND);
 
     const siblingEntriesAfter = await NodeFS.readdir(NodePath.dirname(settingsPath));
-    expect(siblingEntriesAfter.filter((name) => name.startsWith("settings.json.tucana-backup-"))).toHaveLength(2);
+    expect(
+      siblingEntriesAfter.filter((name) => name.startsWith("settings.json.tucana-backup-")),
+    ).toHaveLength(2);
   });
 
   it("dry-run logs strictly schema-valid DecisionTraceRecord with dry_run tag, warns on stderr, allows hook, and exits 0", async () => {
@@ -810,5 +835,240 @@ describe("init, --dry-run observation mode, and doctor", () => {
     const hookCheck = npxReport.checks.find((c) => c.id === "claude_hook");
     expect(hookCheck?.status).toBe("WARN");
     expect(hookCheck?.detail.toLowerCase()).toContain("npx");
+  });
+});
+
+describe("LM Studio & persistent System 1 config", () => {
+  it("sends json_schema (not json_object) and falls back without response_format on HTTP 400 + parses reasoning output", async () => {
+    const requestBodies: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+
+    const mockFetch: typeof fetch = async (_input, init) => {
+      callCount += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      requestBodies.push(body);
+
+      if (callCount === 1) {
+        return new Response(JSON.stringify({ error: "'response_format.type' must be 'text'" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "",
+                reasoning_content:
+                  '<think>checking command</think>\n{"value": true, "probability": 0.97, "confidence": 0.97}',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const res = await evaluateSystem1Command({
+      command: "npm run build",
+      config: {
+        localOpenAiUrl: "http://127.0.0.1:1234/v1",
+        kevModel: "qwen3-4b-instruct",
+        fetchImpl: mockFetch,
+      },
+    });
+
+    expect(callCount).toBe(2);
+    expect((requestBodies[0]?.response_format as { type?: string })?.type).toBe("json_schema");
+    expect(requestBodies[1]?.response_format).toBeUndefined();
+    expect(res.fallback).toBe(false);
+    expect(res.adapter).toBe("local-openai-compat");
+    expect(res.verdict).toBe("allow");
+    expect(res.pSafe).toBe(0.97);
+  });
+
+  it("discovers loaded LM Studio model via /v1/models when default model returns 404", async () => {
+    const seenModels: string[] = [];
+    const seenUrls: string[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.endsWith("/v1/models")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "text-embedding-nomic-embed-text-v1.5" },
+              { id: "qwen2.5-coder-7b-instruct" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { model: string };
+      seenModels.push(body.model);
+      if (body.model === "kev-qwen-0.8b") {
+        return new Response(JSON.stringify({ error: "model kev-qwen-0.8b not found" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '{"value": true, "probability": 0.96, "confidence": 0.96}',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const res = await evaluateSystem1Command({
+      command: "npm run deploy:staging",
+      config: {
+        localOpenAiUrl: "http://127.0.0.1:1234/v1",
+        fetchImpl: mockFetch,
+      },
+    });
+
+    expect(seenUrls).toEqual([
+      "http://127.0.0.1:1234/v1/chat/completions",
+      "http://127.0.0.1:1234/v1/models",
+      "http://127.0.0.1:1234/v1/chat/completions",
+    ]);
+    expect(seenModels).toEqual(["kev-qwen-0.8b", "qwen2.5-coder-7b-instruct"]);
+    expect(res.fallback).toBe(false);
+    expect(res.model).toBe("qwen2.5-coder-7b-instruct");
+    expect(res.verdict).toBe("allow");
+  });
+
+  it("persists LM Studio config in config.json without clobbering system0/profile and wires doctor/init/system1 CLI", async () => {
+    const dir = await makeTempDir();
+    const configPath = NodePath.join(dir, ".tucana-code", "config.json");
+    const settingsPath = NodePath.join(dir, ".claude", "settings.json");
+    const budgetPath = NodePath.join(dir, ".tucana-code", "budget.json");
+    const tracePath = NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl");
+
+    await NodeFS.mkdir(NodePath.dirname(configPath), { recursive: true });
+    await NodeFS.writeFile(
+      configPath,
+      JSON.stringify({ system0: "active", profile: "strict" }, null, 2) + "\n",
+      "utf8",
+    );
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "http://localhost:1234/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "lmstudio-community/qwen2.5-coder-7b" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    };
+
+    const connected = await connectLocalSystem1({
+      preset: "lmstudio",
+      configFilePath: configPath,
+      fetchImpl: mockFetch,
+    });
+    expect(connected.reachable).toBe(true);
+    expect(connected.system1.adapter).toBe("local-openai-compat");
+    expect(connected.system1.baseUrl).toBe("http://localhost:1234/v1");
+    expect(connected.system1.model).toBe("lmstudio-community/qwen2.5-coder-7b");
+
+    const saved = await readTucanaConfig(configPath);
+    expect(saved.system0).toBe("active");
+    expect(saved.profile).toBe("strict");
+    expect(saved.system1?.baseUrl).toBe("http://localhost:1234/v1");
+
+    const doctorOk = await runDoctor({
+      settingsFilePath: settingsPath,
+      budgetFilePath: budgetPath,
+      traceFilePath: tracePath,
+      configFilePath: configPath,
+      fetchImpl: mockFetch,
+    });
+    const sys1Check = doctorOk.checks.find((c) => c.id === "system1_status");
+    expect(sys1Check?.status).toBe("OK");
+    expect(sys1Check?.detail).toContain("lmstudio-community/qwen2.5-coder-7b");
+
+    // Clearing system1 via updateTucanaSystem1Config keeps system0/profile intact
+    await updateTucanaSystem1Config(null, configPath);
+    const cleared = await readTucanaConfig(configPath);
+    expect(cleared.system0).toBe("active");
+    expect(cleared.profile).toBe("strict");
+    expect(cleared.system1).toBeUndefined();
+
+    // `init --lmstudio --skip-claude` saves config without creating Claude settings
+    let stdout = "";
+    const origOut = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      await runGuardianCli([
+        "init",
+        "--skip-claude",
+        "--lmstudio",
+        "--local-model",
+        "my-local-model",
+        "--config-file",
+        configPath,
+        "--budget-file",
+        budgetPath,
+        "--currency",
+        "EUR",
+        "--json",
+      ]);
+      expect(process.exitCode ?? 0).toBe(0);
+    } finally {
+      process.stdout.write = origOut;
+    }
+
+    const initOut = JSON.parse(stdout) as {
+      action: string;
+      settingsFilePath: string | null;
+      currencyConfigured: string;
+      system1: { system1: { baseUrl: string; model: string } };
+    };
+    expect(initOut.action).toBe("skipped");
+    expect(initOut.settingsFilePath).toBeNull();
+    expect(initOut.currencyConfigured).toBe("EUR");
+    expect(initOut.system1.system1.baseUrl).toBe("http://localhost:1234/v1");
+    expect(initOut.system1.system1.model).toBe("my-local-model");
+    await expect(NodeFS.stat(settingsPath)).rejects.toThrow();
+
+    // `system1 status --json` and `system1 set --off` via CLI
+    stdout = "";
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      await runGuardianCli(["system1", "status", "--config-file", configPath, "--json"]);
+      const statusOut = JSON.parse(stdout) as {
+        configured: boolean;
+        source: string;
+        active: { adapter: string; baseUrl: string; model: string };
+      };
+      expect(statusOut.configured).toBe(true);
+      expect(statusOut.source).toBe("config");
+      expect(statusOut.active.adapter).toBe("local-openai-compat");
+      expect(statusOut.active.model).toBe("my-local-model");
+
+      stdout = "";
+      await runGuardianCli(["system1", "set", "--off", "--config-file", configPath, "--json"]);
+      expect(JSON.parse(stdout)).toEqual({ cleared: true, configFilePath: configPath });
+    } finally {
+      process.stdout.write = origOut;
+    }
   });
 });
