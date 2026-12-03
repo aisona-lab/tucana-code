@@ -53,7 +53,8 @@ jobs:
       - name: Pack release artifacts and checksums
         run: |
           mkdir -p release-artifacts
-          pnpm --filter tucana-code pack --pack-destination ../../release-artifacts
+          pnpm --filter tucana-code pack --pack-destination "${GITHUB_WORKSPACE}/release-artifacts"
+          ls release-artifacts/tucana-code-*.tgz
           cp packages/cli/dist/bin.mjs release-artifacts/tucana-code.mjs
           chmod +x release-artifacts/tucana-code.mjs
           (cd release-artifacts && sha256sum * > SHA256SUMS.txt)
@@ -99,6 +100,11 @@ jobs:
             fs.writeFileSync(process.argv[1], JSON.stringify(pkg, null, 2) + "\n");
           ' "$STAGING_DIR/package.json"
           printf '//npm.pkg.github.com/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$STAGING_DIR/.npmrc"
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if npm view "@aisona-lab/tucana-code@${VERSION}" version --userconfig "$STAGING_DIR/.npmrc" --registry https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "Skipping GitHub Packages publish: @aisona-lab/tucana-code@${VERSION} already exists."
+            exit 0
+          fi
           npm publish "$STAGING_DIR" --userconfig "$STAGING_DIR/.npmrc" --registry https://npm.pkg.github.com
 
       - name: Publish tucana-code to npm
@@ -107,6 +113,11 @@ jobs:
         run: |
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
             echo "Skipping npm publish: NPM_TOKEN secret is not configured."
+            exit 0
+          fi
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if npm view "tucana-code@${VERSION}" version >/dev/null 2>&1; then
+            echo "Skipping npm publish: tucana-code@${VERSION} already exists."
             exit 0
           fi
           npm publish release-artifacts/tucana-code-*.tgz --provenance --access public
