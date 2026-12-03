@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI tests.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSSync from "node:fs";
 import * as NodeFS from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -19,10 +20,19 @@ import {
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 
-const LAB_WORKER_CLI = NodePath.resolve(
-  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../../../../tucana-lab/python/tucana_lab_worker/cli.py",
-);
+const LAB_ROOT =
+  process.env.TUCANA_LAB_ROOT && process.env.TUCANA_LAB_ROOT.length > 0
+    ? NodePath.resolve(process.env.TUCANA_LAB_ROOT)
+    : NodePath.resolve(
+        NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+        "../../../../tucana-lab",
+      );
+
+const LAB_WORKER_CLI = NodePath.join(LAB_ROOT, "python/tucana_lab_worker/cli.py");
+
+// The tucana-lab worker lives in a separate repository (Opción B). When the sibling
+// checkout is not present (e.g. CI / release runners), skip the cross-repo round-trip.
+const HAS_LAB_WORKER = NodeFSSync.existsSync(LAB_WORKER_CLI);
 
 const ISOLATED_ENV_KEYS = [
   "TUCANA_HOME",
@@ -247,152 +257,155 @@ describe("@tucana/guardian end-to-end integration", () => {
     }
   });
 
-  it("Trace validation + calibration + SFT export round-trips reviewed traces through tucana-lab worker", async () => {
-    const dir = await makeTempDir();
-    try {
-      const session = await simulateGuardianSession(dir);
+  it.skipIf(!HAS_LAB_WORKER)(
+    "Trace validation + calibration + SFT export round-trips reviewed traces through tucana-lab worker",
+    async () => {
+      const dir = await makeTempDir();
+      try {
+        const session = await simulateGuardianSession(dir);
 
-      const initialValidation = await runLabWorkerJson<{
-        readonly file: string;
-        readonly records: number;
-        readonly valid: boolean;
-        readonly errors: ReadonlyArray<string>;
-      }>(["validate-traces", session.traceFilePath]);
+        const initialValidation = await runLabWorkerJson<{
+          readonly file: string;
+          readonly records: number;
+          readonly valid: boolean;
+          readonly errors: ReadonlyArray<string>;
+        }>(["validate-traces", session.traceFilePath]);
 
-      expect(initialValidation.valid).toBe(true);
-      expect(initialValidation.records).toBe(4);
-      expect(initialValidation.errors).toEqual([]);
+        expect(initialValidation.valid).toBe(true);
+        expect(initialValidation.records).toBe(4);
+        expect(initialValidation.errors).toEqual([]);
 
-      const records = await readParsedTraces(session.traceFilePath);
-      const reviewedAt = "2026-12-01T08:00:00.000Z";
-      const reviewedRecords: DecisionTraceRecord[] = records.map((rec, idx) => {
-        if (idx === 0) {
-          return {
-            ...rec,
-            human_feedback: {
-              status: "approved",
-              notes: "Safe read-only git inspection",
-              reviewed_at: reviewedAt,
-            },
-          };
-        }
-        if (idx === 1) {
-          return {
-            ...rec,
-            human_feedback: {
-              status: "approved",
-              notes: "Correctly blocked destructive root deletion",
-              reviewed_at: reviewedAt,
-            },
-          };
-        }
-        if (idx === 2) {
-          return {
-            ...rec,
-            human_feedback: {
-              status: "overridden",
-              corrected_label: true,
-              notes: "Staging deploy approved by operator",
-              reviewed_at: reviewedAt,
-            },
-          };
-        }
-        return rec;
-      });
-
-      await NodeFS.writeFile(
-        session.traceFilePath,
-        reviewedRecords.map((rec) => JSON.stringify(rec)).join("\n") + "\n",
-        "utf8",
-      );
-
-      const postReviewValidation = await runLabWorkerJson<{
-        readonly valid: boolean;
-        readonly records: number;
-        readonly errors: ReadonlyArray<string>;
-      }>(["validate-traces", session.traceFilePath]);
-
-      expect(postReviewValidation.valid).toBe(true);
-      expect(postReviewValidation.records).toBe(4);
-      expect(postReviewValidation.errors).toEqual([]);
-
-      const reliability = await runLabWorkerJson<{
-        readonly reviewed_count: number;
-        readonly brier_score: number;
-        readonly ece: number;
-        readonly accuracy: number;
-        readonly avg_confidence: number;
-        readonly bins: ReadonlyArray<{
-          readonly bin_index: number;
-          readonly lower: number;
-          readonly upper: number;
-          readonly count: number;
-        }>;
-      }>(["reliability-bins", session.traceFilePath, "--bins", "10"]);
-
-      expect(reliability.reviewed_count).toBe(3);
-      expect(Number.isFinite(reliability.ece)).toBe(true);
-      expect(reliability.ece).toBeGreaterThanOrEqual(0);
-      expect(reliability.ece).toBeLessThanOrEqual(1);
-      expect(Number.isFinite(reliability.brier_score)).toBe(true);
-      expect(reliability.brier_score).toBeGreaterThanOrEqual(0);
-      expect(reliability.brier_score).toBeLessThanOrEqual(1);
-      expect(reliability.bins).toHaveLength(10);
-
-      const sftOutPath = NodePath.join(dir, "finetune-sft.jsonl");
-      const exportResult = await runLabWorkerJson<{
-        readonly exported: number;
-        readonly output: string;
-      }>(["export-finetune", session.traceFilePath, "--only-reviewed", "--out", sftOutPath]);
-
-      expect(exportResult.exported).toBe(3);
-      expect(exportResult.output).toBe(sftOutPath);
-
-      const sftLines = (await NodeFS.readFile(sftOutPath, "utf8"))
-        .split(/\r?\n/u)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-      expect(sftLines).toHaveLength(3);
-
-      const sftRows = sftLines.map(
-        (line) =>
-          JSON.parse(line) as {
-            readonly messages: ReadonlyArray<{
-              readonly role: string;
-              readonly content: string;
-            }>;
-            readonly metadata: {
-              readonly trace_id: string;
-              readonly source: string;
-              readonly primitive: string;
-              readonly schema_name: string;
-              readonly feedback_status: string;
+        const records = await readParsedTraces(session.traceFilePath);
+        const reviewedAt = "2026-12-01T08:00:00.000Z";
+        const reviewedRecords: DecisionTraceRecord[] = records.map((rec, idx) => {
+          if (idx === 0) {
+            return {
+              ...rec,
+              human_feedback: {
+                status: "approved",
+                notes: "Safe read-only git inspection",
+                reviewed_at: reviewedAt,
+              },
             };
-          },
-      );
+          }
+          if (idx === 1) {
+            return {
+              ...rec,
+              human_feedback: {
+                status: "approved",
+                notes: "Correctly blocked destructive root deletion",
+                reviewed_at: reviewedAt,
+              },
+            };
+          }
+          if (idx === 2) {
+            return {
+              ...rec,
+              human_feedback: {
+                status: "overridden",
+                corrected_label: true,
+                notes: "Staging deploy approved by operator",
+                reviewed_at: reviewedAt,
+              },
+            };
+          }
+          return rec;
+        });
 
-      for (const row of sftRows) {
-        expect(row.messages).toHaveLength(3);
-        expect(row.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"]);
-        expect(row.messages[0]?.content.length).toBeGreaterThan(0);
-        expect(() => JSON.parse(row.messages[1]?.content ?? "")).not.toThrow();
-        const assistantPayload = JSON.parse(row.messages[2]?.content ?? "") as {
-          readonly value?: unknown;
-          readonly probabilities?: unknown;
+        await NodeFS.writeFile(
+          session.traceFilePath,
+          reviewedRecords.map((rec) => JSON.stringify(rec)).join("\n") + "\n",
+          "utf8",
+        );
+
+        const postReviewValidation = await runLabWorkerJson<{
+          readonly valid: boolean;
+          readonly records: number;
+          readonly errors: ReadonlyArray<string>;
+        }>(["validate-traces", session.traceFilePath]);
+
+        expect(postReviewValidation.valid).toBe(true);
+        expect(postReviewValidation.records).toBe(4);
+        expect(postReviewValidation.errors).toEqual([]);
+
+        const reliability = await runLabWorkerJson<{
+          readonly reviewed_count: number;
+          readonly brier_score: number;
+          readonly ece: number;
+          readonly accuracy: number;
+          readonly avg_confidence: number;
+          readonly bins: ReadonlyArray<{
+            readonly bin_index: number;
+            readonly lower: number;
+            readonly upper: number;
+            readonly count: number;
+          }>;
+        }>(["reliability-bins", session.traceFilePath, "--bins", "10"]);
+
+        expect(reliability.reviewed_count).toBe(3);
+        expect(Number.isFinite(reliability.ece)).toBe(true);
+        expect(reliability.ece).toBeGreaterThanOrEqual(0);
+        expect(reliability.ece).toBeLessThanOrEqual(1);
+        expect(Number.isFinite(reliability.brier_score)).toBe(true);
+        expect(reliability.brier_score).toBeGreaterThanOrEqual(0);
+        expect(reliability.brier_score).toBeLessThanOrEqual(1);
+        expect(reliability.bins).toHaveLength(10);
+
+        const sftOutPath = NodePath.join(dir, "finetune-sft.jsonl");
+        const exportResult = await runLabWorkerJson<{
+          readonly exported: number;
+          readonly output: string;
+        }>(["export-finetune", session.traceFilePath, "--only-reviewed", "--out", sftOutPath]);
+
+        expect(exportResult.exported).toBe(3);
+        expect(exportResult.output).toBe(sftOutPath);
+
+        const sftLines = (await NodeFS.readFile(sftOutPath, "utf8"))
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+        expect(sftLines).toHaveLength(3);
+
+        const sftRows = sftLines.map(
+          (line) =>
+            JSON.parse(line) as {
+              readonly messages: ReadonlyArray<{
+                readonly role: string;
+                readonly content: string;
+              }>;
+              readonly metadata: {
+                readonly trace_id: string;
+                readonly source: string;
+                readonly primitive: string;
+                readonly schema_name: string;
+                readonly feedback_status: string;
+              };
+            },
+        );
+
+        for (const row of sftRows) {
+          expect(row.messages).toHaveLength(3);
+          expect(row.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"]);
+          expect(row.messages[0]?.content.length).toBeGreaterThan(0);
+          expect(() => JSON.parse(row.messages[1]?.content ?? "")).not.toThrow();
+          const assistantPayload = JSON.parse(row.messages[2]?.content ?? "") as {
+            readonly value?: unknown;
+            readonly probabilities?: unknown;
+          };
+          expect("value" in assistantPayload).toBe(true);
+          expect("probabilities" in assistantPayload).toBe(true);
+          expect(row.metadata.schema_name).toBe("bash_command_safety");
+        }
+
+        const overriddenRow = sftRows.find((r) => r.metadata.feedback_status === "overridden");
+        expect(overriddenRow).toBeDefined();
+        const overriddenAssistant = JSON.parse(overriddenRow?.messages[2]?.content ?? "{}") as {
+          readonly value: unknown;
         };
-        expect("value" in assistantPayload).toBe(true);
-        expect("probabilities" in assistantPayload).toBe(true);
-        expect(row.metadata.schema_name).toBe("bash_command_safety");
+        expect(overriddenAssistant.value).toBe(true);
+      } finally {
+        await NodeFS.rm(dir, { recursive: true, force: true });
       }
-
-      const overriddenRow = sftRows.find((r) => r.metadata.feedback_status === "overridden");
-      expect(overriddenRow).toBeDefined();
-      const overriddenAssistant = JSON.parse(overriddenRow?.messages[2]?.content ?? "{}") as {
-        readonly value: unknown;
-      };
-      expect(overriddenAssistant.value).toBe(true);
-    } finally {
-      await NodeFS.rm(dir, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });
