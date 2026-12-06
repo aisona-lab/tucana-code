@@ -48,7 +48,7 @@ One hallucinated `rm -rf`, one leaked `.env` piped to `curl`, or one runaway rea
 
 ## Why Tucana Code?
 
-| Capability                                      | Unprotected Agent         | Cloud AI Gateways             | **Tucana Code (`v0.1.1`)**                                                                   |
+| Capability                                      | Unprotected Agent         | Cloud AI Gateways             | **Tucana Code (`v0.1.2`)**                                                                   |
 | ----------------------------------------------- | ------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | **Safe read-only checks (`git status`, tests)** | Manual click or YOLO      | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline**                                                     |
 | **Destructive / exfil protection**              | Hope the LLM behaves      | Cloud policy / SaaS lock-in   | **Instant deterministic block + fail-safe**                                                  |

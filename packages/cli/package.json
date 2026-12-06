@@ -1,18 +1,28 @@
 {
   "name": "tucana-code",
-  "version": "0.1.1",
-  "description": "Local-first safety guardrail, local-currency budget kill-switch, and decision trace CLI for Claude Code, Codex, and OpenCode.",
+  "version": "0.1.2",
   "private": false,
-  "license": "MIT",
-  "type": "module",
+  "description": "Local-first safety guardrail, local-currency budget kill-switch, and decision trace CLI for Claude Code, Codex, and OpenCode.",
+  "keywords": [
+    "ai-safety",
+    "budget",
+    "claude-code",
+    "codex",
+    "decision-trace",
+    "guardrail",
+    "kill-switch",
+    "opencode",
+    "tucana"
+  ],
   "homepage": "https://github.com/aisona-lab/tucana-code#readme",
+  "bugs": {
+    "url": "https://github.com/aisona-lab/tucana-code/issues"
+  },
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aisona-lab/tucana-code.git",
     "directory": "packages/cli"
-  },
-  "bugs": {
-    "url": "https://github.com/aisona-lab/tucana-code/issues"
   },
   "bin": {
     "tucana-code": "./dist/bin.mjs"
@@ -22,6 +32,7 @@
     "README.md",
     "LICENSE"
   ],
+  "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "effect-tsgo tsrs --noEmit",
@@ -29,16 +40,5 @@
   },
   "engines": {
     "node": ">=22.16.0"
-  },
-  "keywords": [
-    "claude-code",
-    "codex",
-    "opencode",
-    "guardrail",
-    "ai-safety",
-    "budget",
-    "kill-switch",
-    "decision-trace",
-    "tucana"
-  ]
+  }
 }
