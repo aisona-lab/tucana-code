@@ -14,6 +14,7 @@ const TEST_EXCLUDE = [
 const TEST_CONFIG_PACKAGES = [
   "apps/server",
   "apps/web",
+  "packages/cli",
   "packages/client-runtime",
 ];
 

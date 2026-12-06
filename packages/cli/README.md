@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-## 1. Install
+## 1. Install & Launch
 
 Requires Node.js `>=22.16.0`.
 
@@ -16,7 +16,17 @@ curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install
 # Or download the GitHub Release tarball directly and install globally
 curl -fsSL https://github.com/aisona-lab/tucana-code/releases/latest/download/tucana-code.tgz -o /tmp/tucana-code.tgz
 npm install -g /tmp/tucana-code.tgz
+
+# Launch Tucana Code in your default browser (starts/reuses the local web server on http://localhost:5733)
+tucana-code
+
+# Explicit UI launcher aliases & options
+tucana-code open --port 5733 --no-browser
+tucana-code ui
+
+# Show launcher + Guardian commands (all Guardian commands work directly or under `tucana-code cli ...`)
 tucana-code --help
+tucana-code cli --help
 ```
 
 ## 2. Quick Setup (`init`, `system1`, `--dry-run`, `doctor`)

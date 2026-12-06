@@ -1,0 +1,639 @@
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off -- Zero-Effect pure Node/TS CLI package.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import { DEFAULT_WEB_PORT, startStandaloneWebServer } from "./standaloneServer.ts";
+
+export interface BrowserLaunchCommand {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
+export interface BrowserLaunchResult {
+  readonly launched: boolean;
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly error?: string;
+}
+
+export interface ParsedLauncherOptions {
+  readonly help: boolean;
+  readonly port?: number;
+  readonly host?: string;
+  readonly url?: string;
+  readonly baseDir?: string;
+  readonly cwd?: string;
+  readonly noBrowser: boolean;
+  readonly standalone: boolean;
+  readonly unknownCommand?: string;
+}
+
+export interface ResolvedServerEntrypoint {
+  readonly binPath: string;
+  readonly hasStaticClient: boolean;
+}
+
+export function buildBrowserLaunchCommand(
+  targetUrl: string,
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS CLI package.
+  platform: NodeJS.Platform = NodeOS.platform(),
+  env: NodeJS.ProcessEnv = process.env,
+): BrowserLaunchCommand {
+  const customBrowserCmd = env.TUCANA_BROWSER_CMD?.trim();
+  if (customBrowserCmd) {
+    return {
+      command: customBrowserCmd,
+      args: [targetUrl],
+    };
+  }
+
+  if (platform === "darwin") {
+    return {
+      command: "open",
+      args: [targetUrl],
+    };
+  }
+
+  if (platform === "win32") {
+    return {
+      command: "cmd.exe",
+      args: ["/c", "start", "", targetUrl],
+    };
+  }
+
+  const isWslWithoutDisplay =
+    platform === "linux" &&
+    Boolean(env.WSL_DISTRO_NAME?.trim()) &&
+    !env.DISPLAY?.trim() &&
+    !env.WAYLAND_DISPLAY?.trim();
+  if (isWslWithoutDisplay) {
+    return {
+      command: "cmd.exe",
+      args: ["/c", "start", "", targetUrl],
+    };
+  }
+
+  return {
+    command: "xdg-open",
+    args: [targetUrl],
+  };
+}
+
+export async function openUrlInBrowser(
+  targetUrl: string,
+  options?: {
+    readonly platform?: NodeJS.Platform;
+    readonly env?: NodeJS.ProcessEnv;
+  },
+): Promise<BrowserLaunchResult> {
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS CLI package.
+  const platform = options?.platform ?? NodeOS.platform();
+  const env = options?.env ?? process.env;
+  const launch = buildBrowserLaunchCommand(targetUrl, platform, env);
+
+  return await new Promise<BrowserLaunchResult>((resolve) => {
+    let settled = false;
+    const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env,
+    });
+
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        launched: false,
+        command: launch.command,
+        args: launch.args,
+        error: error.message,
+      });
+    });
+
+    child.once("spawn", () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve({
+        launched: true,
+        command: launch.command,
+        args: launch.args,
+      });
+    });
+  });
+}
+
+function parsePortValue(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const num = Number.parseInt(trimmed, 10);
+  return Number.isInteger(num) && num >= 1 && num <= 65_535 ? num : undefined;
+}
+
+function isTruthyEnv(value: string | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
+export function parseLauncherArgs(
+  argv: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv = process.env,
+): ParsedLauncherOptions {
+  const args = argv[0] === "open" || argv[0] === "ui" ? argv.slice(1) : [...argv];
+  let help = false;
+  let port: number | undefined;
+  let host: string | undefined;
+  let url: string | undefined;
+  let baseDir: string | undefined;
+  let cwd: string | undefined;
+  let noBrowser = isTruthyEnv(env.TUCANA_NO_BROWSER) || isTruthyEnv(env.T3CODE_NO_BROWSER);
+  let standalone = isTruthyEnv(env.TUCANA_STANDALONE_UI);
+  let unknownCommand: string | undefined;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === "--help" || token === "-h") {
+      help = true;
+      continue;
+    }
+    if (token === "--no-browser") {
+      noBrowser = true;
+      continue;
+    }
+    if (token === "--standalone") {
+      standalone = true;
+      continue;
+    }
+    if (token === "--port" || token === "-p") {
+      const value = args[i + 1];
+      port = parsePortValue(value);
+      if (port === undefined) {
+        throw new Error(`Invalid port value for ${token}: ${String(value ?? "")}`);
+      }
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--port=") || token.startsWith("-p=")) {
+      const value = token.includes("--port=") ? token.slice("--port=".length) : token.slice(3);
+      port = parsePortValue(value);
+      if (port === undefined) {
+        throw new Error(`Invalid port value: ${value}`);
+      }
+      continue;
+    }
+    if (token === "--host" && i + 1 < args.length) {
+      host = args[i + 1]!.trim();
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--host=")) {
+      host = token.slice("--host=".length).trim();
+      continue;
+    }
+    if (token === "--url" && i + 1 < args.length) {
+      url = args[i + 1]!.trim();
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--url=")) {
+      url = token.slice("--url=".length).trim();
+      continue;
+    }
+    if (token === "--base-dir" && i + 1 < args.length) {
+      baseDir = args[i + 1]!.trim();
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--base-dir=")) {
+      baseDir = token.slice("--base-dir=".length).trim();
+      continue;
+    }
+    if (token === "--cwd" && i + 1 < args.length) {
+      cwd = args[i + 1]!.trim();
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--cwd=")) {
+      cwd = token.slice("--cwd=".length).trim();
+      continue;
+    }
+    if (!token.startsWith("-") && unknownCommand === undefined) {
+      unknownCommand = token;
+    }
+  }
+
+  if (port === undefined) {
+    port =
+      parsePortValue(env.TUCANA_WEB_PORT) ??
+      parsePortValue(env.TUCANA_PORT) ??
+      parsePortValue(env.T3CODE_PORT) ??
+      parsePortValue(env.PORT);
+  }
+
+  if (!url) {
+    const envUrl = env.TUCANA_APP_URL?.trim() || env.TUCANA_WEB_URL?.trim();
+    if (envUrl) url = envUrl;
+  }
+
+  return {
+    help,
+    ...(port !== undefined ? { port } : {}),
+    ...(host ? { host } : {}),
+    ...(url ? { url } : {}),
+    ...(baseDir ? { baseDir } : {}),
+    ...(cwd ? { cwd } : {}),
+    noBrowser,
+    standalone,
+    ...(unknownCommand !== undefined ? { unknownCommand } : {}),
+  };
+}
+
+function fileExists(filePath: string): boolean {
+  try {
+    return NodeFS.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function realDirOrNull(targetPath: string | undefined): string | null {
+  if (!targetPath) return null;
+  try {
+    return NodePath.dirname(NodeFS.realpathSync(targetPath));
+  } catch {
+    return null;
+  }
+}
+
+function checkRepoRootForServer(repoRoot: string): ResolvedServerEntrypoint | null {
+  const binPath = NodePath.join(repoRoot, "apps", "server", "dist", "bin.mjs");
+  if (!fileExists(binPath)) {
+    return null;
+  }
+  const bundledClient = NodePath.join(repoRoot, "apps", "server", "dist", "client", "index.html");
+  const webClient = NodePath.join(repoRoot, "apps", "web", "dist", "index.html");
+  return {
+    binPath,
+    hasStaticClient: fileExists(bundledClient) || fileExists(webClient),
+  };
+}
+
+export function resolveServerEntrypoint(options?: {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly cwd?: string;
+  readonly argv1?: string;
+}): ResolvedServerEntrypoint | null {
+  const env = options?.env ?? process.env;
+  const envServerBin = env.TUCANA_SERVER_BIN?.trim();
+  if (envServerBin && fileExists(envServerBin)) {
+    const serverDistDir = NodePath.dirname(envServerBin);
+    const repoCandidate = NodePath.resolve(serverDistDir, "../../..");
+    const staticInClient = fileExists(NodePath.join(serverDistDir, "client", "index.html"));
+    const staticInWeb = fileExists(
+      NodePath.join(repoCandidate, "apps", "web", "dist", "index.html"),
+    );
+    return {
+      binPath: envServerBin,
+      hasStaticClient: staticInClient || staticInWeb,
+    };
+  }
+
+  const startDirs = new Set<string>();
+  const argv1Dir = realDirOrNull(options?.argv1 ?? process.argv[1]);
+  if (argv1Dir) startDirs.add(argv1Dir);
+  try {
+    startDirs.add(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
+  } catch {}
+  startDirs.add(NodePath.resolve(options?.cwd ?? process.cwd()));
+
+  for (const startDir of startDirs) {
+    let cursor = startDir;
+    for (let depth = 0; depth < 8; depth += 1) {
+      const found = checkRepoRootForServer(cursor);
+      if (found) {
+        return found;
+      }
+      const parent = NodePath.dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+  }
+
+  try {
+    const require = NodeModule.createRequire(import.meta.url);
+    const pkgPath = require.resolve("@tucana/server/package.json");
+    const serverDir = NodePath.dirname(pkgPath);
+    const binPath = NodePath.join(serverDir, "dist", "bin.mjs");
+    if (fileExists(binPath)) {
+      const hasStaticClient = fileExists(NodePath.join(serverDir, "dist", "client", "index.html"));
+      return { binPath, hasStaticClient };
+    }
+  } catch {
+    // @tucana/server is not installed alongside standalone CLI package.
+  }
+
+  return null;
+}
+
+interface LiveRuntimeRecord {
+  readonly pid: number;
+  readonly port: number;
+  readonly origin: string;
+  readonly devUrl?: string;
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "EPERM";
+  }
+}
+
+function readLiveServerRecord(
+  explicitBaseDir: string | undefined,
+  env: NodeJS.ProcessEnv,
+): LiveRuntimeRecord | null {
+  const candidates: string[] = [];
+  if (explicitBaseDir) {
+    candidates.push(explicitBaseDir);
+  } else {
+    const envHome = env.T3CODE_HOME?.trim() || env.TUCANA_HOME?.trim();
+    if (envHome) {
+      candidates.push(envHome);
+    }
+    candidates.push(NodePath.join(NodeOS.homedir(), ".t3"));
+  }
+
+  for (const base of candidates) {
+    for (const variant of ["userdata", "dev"] as const) {
+      const statePath = NodePath.join(base, variant, "server-runtime.json");
+      try {
+        const raw = NodeFS.readFileSync(statePath, "utf8");
+        const parsed = JSON.parse(raw) as Partial<LiveRuntimeRecord>;
+        if (
+          typeof parsed.pid === "number" &&
+          typeof parsed.port === "number" &&
+          typeof parsed.origin === "string" &&
+          isPidAlive(parsed.pid)
+        ) {
+          return {
+            pid: parsed.pid,
+            port: parsed.port,
+            origin: parsed.origin,
+            ...(typeof parsed.devUrl === "string" ? { devUrl: parsed.devUrl } : {}),
+          };
+        }
+      } catch {
+        // Ignore absent or unreadable state files.
+      }
+    }
+  }
+  return null;
+}
+
+async function probeTucanaWebUrl(
+  baseUrl: string,
+  options?: { readonly strictMarker?: boolean },
+): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 900);
+  try {
+    const envResponse = await fetch(new URL("/.well-known/t3/environment", baseUrl), {
+      signal: controller.signal,
+    }).catch(() => null);
+    if (envResponse && envResponse.ok) {
+      return true;
+    }
+
+    const healthResponse = await fetch(new URL("/api/tucana/health", baseUrl), {
+      signal: controller.signal,
+    }).catch(() => null);
+    if (healthResponse && healthResponse.ok) {
+      return true;
+    }
+
+    const rootResponse = await fetch(baseUrl, { signal: controller.signal });
+    if (!rootResponse.ok) {
+      return false;
+    }
+    if (!options?.strictMarker) {
+      return true;
+    }
+    const text = await rootResponse.text();
+    return text.includes("Tucana") || text.includes("t3code");
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function buildServerForwardedArgs(parsed: ParsedLauncherOptions): string[] {
+  const forwarded = ["open"];
+  if (parsed.port !== undefined) {
+    forwarded.push("--port", String(parsed.port));
+  }
+  if (parsed.host) {
+    forwarded.push("--host", parsed.host);
+  }
+  if (parsed.baseDir) {
+    forwarded.push("--base-dir", parsed.baseDir);
+  }
+  if (parsed.cwd) {
+    forwarded.push("--cwd", parsed.cwd);
+  }
+  if (parsed.noBrowser) {
+    forwarded.push("--no-browser");
+  }
+  return forwarded;
+}
+
+function runServerProcess(
+  serverBinPath: string,
+  forwardedArgs: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(process.execPath, [serverBinPath, ...forwardedArgs], {
+      stdio: "inherit",
+      env,
+    });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (signal) {
+        process.exitCode = 1;
+        resolve(1);
+        return;
+      }
+      resolve(code ?? 0);
+    });
+  });
+}
+
+export function printLauncherHelp(): void {
+  process.stdout.write(`Tucana Code Web UI Launcher
+
+Usage:
+  tucana-code                         Ensure local Tucana server is running and open UI in browser
+  tucana-code open [options]          Same as running \`tucana-code\` with no arguments
+  tucana-code ui [options]            Alias for \`tucana-code open\`
+
+Options:
+  -p, --port <port>                   Preferred port for local web UI (default: 5733 standalone / 3773 full server)
+      --host <host>                   Bind host address (default: 127.0.0.1)
+      --url <url>                     Open an explicit running Tucana URL directly
+      --base-dir <path>               Base state directory for full server mode
+      --cwd <path>                    Initial workspace directory for full server mode
+      --no-browser                    Start/verify server without launching browser
+      --standalone                    Force lightweight standalone setup cockpit UI
+  -h, --help                          Show this launcher help
+
+Guardian CLI commands remain available via:
+  tucana-code cli <command>           Run Guardian CLI command explicitly
+  tucana-code guard|init|doctor|system1|hook|budget|trace
+`);
+}
+
+export async function runTucanaLauncher(
+  argv: ReadonlyArray<string>,
+  options?: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly platform?: NodeJS.Platform;
+  },
+): Promise<void> {
+  const env = options?.env ?? process.env;
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS CLI package.
+  const platform = options?.platform ?? NodeOS.platform();
+  let parsed: ParsedLauncherOptions;
+  try {
+    parsed = parseLauncherArgs(argv, env);
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (parsed.help) {
+    printLauncherHelp();
+    return;
+  }
+
+  if (parsed.unknownCommand !== undefined) {
+    process.stderr.write(
+      `Unknown command "${parsed.unknownCommand}". Run \`tucana-code --help\` for available commands.\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const openOrPrint = async (targetUrl: string) => {
+    process.stdout.write(`Tucana Code running at ${targetUrl}\n`);
+    if (parsed.noBrowser) {
+      return;
+    }
+    const launched = await openUrlInBrowser(targetUrl, { platform, env });
+    if (!launched.launched) {
+      process.stderr.write(
+        `Could not auto-launch browser via "${launched.command}": ${launched.error ?? "unavailable"}. Open ${targetUrl} manually.\n`,
+      );
+    }
+  };
+
+  // 1. Explicit URL provided (--url / TUCANA_APP_URL / TUCANA_WEB_URL)
+  if (parsed.url) {
+    await openOrPrint(parsed.url);
+    return;
+  }
+
+  // 2. Check if @tucana/server entrypoint exists locally (monorepo checkout or linked install)
+  const serverEntry = parsed.standalone ? null : resolveServerEntrypoint({ env });
+  const liveRuntime = parsed.standalone ? null : readLiveServerRecord(parsed.baseDir, env);
+
+  // 3. If a live @tucana/server process is already running (matching baseDir & port if specified)
+  if (liveRuntime && (parsed.port === undefined || parsed.port === liveRuntime.port)) {
+    if (serverEntry) {
+      const code = await runServerProcess(
+        serverEntry.binPath,
+        buildServerForwardedArgs(parsed),
+        env,
+      );
+      process.exitCode = code;
+      return;
+    }
+    const runningUrl = liveRuntime.devUrl ?? liveRuntime.origin;
+    if (await probeTucanaWebUrl(runningUrl, { strictMarker: false })) {
+      await openOrPrint(runningUrl);
+      return;
+    }
+  }
+
+  // 4. Check if a Vite dev server or standalone web server is already running at target/default port 5733
+  const hostForProbe =
+    !parsed.host || parsed.host === "0.0.0.0" || parsed.host === "::" ? "localhost" : parsed.host;
+  const explicitProbeUrl =
+    parsed.port !== undefined ? `http://${hostForProbe}:${String(parsed.port)}` : undefined;
+  const defaultWebUrl = `http://${hostForProbe}:${String(DEFAULT_WEB_PORT)}`;
+
+  if (explicitProbeUrl && (await probeTucanaWebUrl(explicitProbeUrl, { strictMarker: true }))) {
+    await openOrPrint(explicitProbeUrl);
+    return;
+  }
+
+  if (
+    parsed.port === undefined &&
+    (await probeTucanaWebUrl(defaultWebUrl, { strictMarker: true }))
+  ) {
+    await openOrPrint(defaultWebUrl);
+    return;
+  }
+
+  // 4. Start full @tucana/server when available with built client bundle
+  if (serverEntry?.hasStaticClient) {
+    const code = await runServerProcess(serverEntry.binPath, buildServerForwardedArgs(parsed), env);
+    process.exitCode = code;
+    return;
+  }
+
+  // 5. Fallback: start standalone zero-dependency local web server (default port 5733)
+  const server = await startStandaloneWebServer({
+    ...(parsed.port !== undefined ? { port: parsed.port } : { port: DEFAULT_WEB_PORT }),
+    ...(parsed.host ? { host: parsed.host } : {}),
+    allowPortFallback: parsed.port === undefined,
+  });
+
+  process.stdout.write(`Tucana Code local web server started at ${server.url}\n`);
+  process.stdout.write(`Press Ctrl+C to stop.\n`);
+
+  if (!parsed.noBrowser) {
+    const launched = await openUrlInBrowser(server.url, { platform, env });
+    if (!launched.launched) {
+      process.stderr.write(
+        `Could not auto-launch browser via "${launched.command}": ${launched.error ?? "unavailable"}. Open ${server.url} manually.\n`,
+      );
+    }
+  }
+
+  await new Promise<void>((resolve) => {
+    let closed = false;
+    const shutdown = () => {
+      if (closed) return;
+      closed = true;
+      process.off("SIGINT", shutdown);
+      process.off("SIGTERM", shutdown);
+      void server.close().finally(resolve);
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+  });
+}

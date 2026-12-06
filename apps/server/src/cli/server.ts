@@ -1,6 +1,8 @@
 import * as HostProcess from "@tucana/shared/HostProcess";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
@@ -10,9 +12,11 @@ import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import { type CliServerFlags, resolveServerConfig, sharedServerCommandFlags } from "./config.ts";
+import { resolveRunningServerBrowserUrl } from "./pair.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -45,6 +49,40 @@ const runServerCommand = Effect.fnUntraced(function* (
   return yield* stopOnLauncherLoss(run);
 });
 
+const runOpenOrStartServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
+  const noBrowser = Option.getOrElse(flags.noBrowser, () => false);
+  const isDesktop = Option.getOrUndefined(flags.mode) === "desktop";
+  const hasBootstrap = Option.isSome(flags.bootstrapFd);
+  if (!noBrowser && !isDesktop && !hasBootstrap) {
+    const cliLogLevel = yield* GlobalFlag.LogLevel;
+    const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
+    const existing = yield* resolveRunningServerBrowserUrl({
+      baseDir: Option.getOrUndefined(flags.baseDir),
+      requestedPort: Option.getOrUndefined(flags.port),
+      logLevel,
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (Option.isSome(existing)) {
+      yield* Console.log(`Tucana Code is already running at ${existing.value.origin}`);
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchBrowser(existing.value.browserUrl);
+      }).pipe(
+        Effect.provide(ExternalLauncher.layer),
+        Effect.catch((error) =>
+          Console.log(
+            `Open this URL in your browser: ${existing.value.browserUrl} (auto-open failed: ${String(error)})`,
+          ),
+        ),
+      );
+      return;
+    }
+  }
+  return yield* runServerCommand(flags, { rejectRunningServer: true });
+});
+
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
   if (Option.isSome(flags.cwd)) {
     const cwd = flags.cwd.value.trim();
@@ -63,13 +101,25 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
       });
     }
   }
-  return yield* runServerCommand(flags, { rejectRunningServer: true });
+  return yield* runOpenOrStartServerCommand(flags);
 });
 
 export const startCommand = Command.make("start", { ...sharedServerCommandFlags }).pipe(
   Command.withDescription("Same as `t3`."),
   Command.unlisted,
   Command.withHandler((flags) => runServerCommand(flags, { rejectRunningServer: true })),
+);
+
+export const openCommand = Command.make("open", { ...sharedServerCommandFlags }).pipe(
+  Command.withDescription(
+    "Start Tucana Code web server if needed and open it in the default browser.",
+  ),
+  Command.withHandler((flags) => runOpenOrStartServerCommand(flags)),
+);
+
+export const uiCommand = Command.make("ui", { ...sharedServerCommandFlags }).pipe(
+  Command.withDescription("Alias for `open`."),
+  Command.withHandler((flags) => runOpenOrStartServerCommand(flags)),
 );
 
 // Serve never bootstraps a project, so it does not offer the flag that asks for one.

@@ -1,5 +1,5 @@
-import { runGuardianCli } from "@tucana/guardian/cli";
-import { DECISION_TRACE_SCHEMA_VERSION } from "@tucana/jev-core";
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
+import { dispatchTucanaCli } from "./dispatch.ts";
 
 declare const __TUCANA_CLI_VERSION__: string | undefined;
 
@@ -13,12 +13,4 @@ function ignoreBrokenPipe(error: NodeJS.ErrnoException): void {
 process.stdout.on("error", ignoreBrokenPipe);
 process.stderr.on("error", ignoreBrokenPipe);
 
-const argv = process.argv.slice(2);
-
-if (argv[0] === "--version" || argv[0] === "-v") {
-  process.stdout.write(
-    `tucana-code v${CLI_VERSION} (trace-schema v${DECISION_TRACE_SCHEMA_VERSION})\n`,
-  );
-} else {
-  await runGuardianCli(argv);
-}
+await dispatchTucanaCli(process.argv.slice(2), { version: CLI_VERSION });

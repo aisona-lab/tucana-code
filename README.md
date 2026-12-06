@@ -48,28 +48,29 @@ One hallucinated `rm -rf`, one leaked `.env` piped to `curl`, or one runaway rea
 
 ## Why Tucana Code?
 
-| Capability | Unprotected Agent | Cloud AI Gateways | **Tucana Code (`v0.1.1`)** |
-| --- | --- | --- | --- |
-| **Safe read-only checks (`git status`, tests)** | Manual click or YOLO | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline** |
-| **Destructive / exfil protection** | Hope the LLM behaves | Cloud policy / SaaS lock-in | **Instant deterministic block + fail-safe** |
-| **API spend ceiling & Kill-Switch** | Surprise invoice tomorrow | USD-only / proxy account | **Real-time USD + EUR + 6 LATAM currencies** |
-| **Telemetry & cloud accounts** | Vendor telemetry | Cloud dashboard + auth | **Zero accounts · Zero network · MIT** |
-| **Learn from your overrides** | Re-prompt forever | Vendor fine-tuning | **Human review in [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) → `<1 ms` rules** |
+| Capability                                      | Unprotected Agent         | Cloud AI Gateways             | **Tucana Code (`v0.1.1`)**                                                                   |
+| ----------------------------------------------- | ------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
+| **Safe read-only checks (`git status`, tests)** | Manual click or YOLO      | +150–600 ms network roundtrip | **`<1 ms` System 0, `$0`, 100% offline**                                                     |
+| **Destructive / exfil protection**              | Hope the LLM behaves      | Cloud policy / SaaS lock-in   | **Instant deterministic block + fail-safe**                                                  |
+| **API spend ceiling & Kill-Switch**             | Surprise invoice tomorrow | USD-only / proxy account      | **Real-time USD + EUR + 6 LATAM currencies**                                                 |
+| **Telemetry & cloud accounts**                  | Vendor telemetry          | Cloud dashboard + auth        | **Zero accounts · Zero network · MIT**                                                       |
+| **Learn from your overrides**                   | Re-prompt forever         | Vendor fine-tuning            | **Human review in [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) → `<1 ms` rules** |
 
 ---
 
 ## 30-Second Quickstart
 
-Requires **Node.js `>=22.16.0`**. Zero runtime dependencies in the published CLI (`27.5 kB` packed, ~56 ms cold start).
+Requires **Node.js `>=22.16.0`**. Zero runtime dependencies in the published CLI (`~47 kB` packed).
 
-### 1. Install
+### 1. Install & Launch
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
-tucana-code --help
+tucana-code           # Starts/reuses the local web server and opens Tucana in your browser
+tucana-code --help    # Inspect UI launcher (`open` / `ui`) and Guardian CLI (`cli ...`) commands
 ```
 
-*(Once published to npmjs.org, `npm install -g tucana-code` and `npx tucana-code --help` will also work directly.)*
+_(Once published to npmjs.org, `npm install -g tucana-code` and `npx tucana-code` will also work directly. Existing Guardian commands like `tucana-code guard ...`, `tucana-code init`, `tucana-code doctor`, and `tucana-code system1 ...` continue to work both directly and under `tucana-code cli <subcommand>`.)_
 
 ### 2. Hook Claude Code safely (`--dry-run` first)
 
@@ -113,18 +114,18 @@ tucana-code system1 test                 # sends a live test check without pollu
 tucana-code doctor                       # verifies hook, <1ms System 0 & LM Studio readiness
 ```
 
-*(You can also connect in one step during setup with `tucana-code init --dry-run --lmstudio`, or override via env vars `TUCANA_LOCAL_OPENAI_URL=http://localhost:1234/v1` and `TUCANA_LOCAL_OPENAI_MODEL=<model-id>`.)*
+_(You can also connect in one step during setup with `tucana-code init --dry-run --lmstudio`, or override via env vars `TUCANA_LOCAL_OPENAI_URL=http://localhost:1234/v1` and `TUCANA_LOCAL_OPENAI_MODEL=<model-id>`.)_
 
 ---
 
 ## Local Safety Cockpit (Web UI)
 
-Run `pnpm dev` from a cloned monorepo for an **Editorial Instrument** workspace built specifically for agent governance and cost control:
+Run `tucana-code` (or `tucana-code open` / `tucana-code ui`) after installation to start or reuse the local web server and open Tucana in your default browser (use `--no-browser` or `--port <port>` to customize). When installed standalone, it serves the local onboarding & safety cockpit on `http://localhost:5733`; from a cloned monorepo (or when `@tucana/server` is present, or via `pnpm dev`), it launches the full **Editorial Instrument** workspace built for agent governance and cost control:
 
-* **Tucana Light (Paper) & Tucana Space (Dark):** Warm paper canvas (`#F4EEE3`) as the strict default, paired with dark space mode (`#0B101B`) via a `Light | Space` segmented toggle.
-* **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `EUR`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
-* **Collapsible Editorial Rail & Session Briefing:** Numbered session index (`01`, `02`, ...) with `Workspace & Git`, `System 0 Gate`, and `Budget Guard` cards under the composer.
-* **Clean Offline Resilience:** Local WebSocket/network loss renders a clean Tucana reconnecting state with zero cloud dependencies.
+- **Tucana Light (Paper) & Tucana Space (Dark):** Warm paper canvas (`#F4EEE3`) as the strict default, paired with dark space mode (`#0B101B`) via a `Light | Space` segmented toggle.
+- **44px Top Telemetry Ribbon:** Live `System 0` mode selector (`Active`, `Strict`, `Dry-run`) and an interactive **Budget Guard** popover to switch currencies (`USD`, `EUR`, `MXN`, `COP`, `ARS`, `BRL`, `CLP`, `PEN`) and update thread/daily caps in `~/.tucana-code/budget.json`.
+- **Collapsible Editorial Rail & Session Briefing:** Numbered session index (`01`, `02`, ...) with `Workspace & Git`, `System 0 Gate`, and `Budget Guard` cards under the composer.
+- **Clean Offline Resilience:** Local WebSocket/network loss renders a clean Tucana reconnecting state with zero cloud dependencies.
 
 ---
 
@@ -148,8 +149,8 @@ flowchart LR
   Lab -- "policy-calibration.json" --> Sys0
 ```
 
-* **System 0 (`<1 ms`, `$0`, offline):** Fast deterministic rules + exact-match human-approved rules loaded from `~/.tucana-code/policy-calibration.json`.
-* **System 1 (optional, never blocking):** Connect **LM Studio** (`tucana-code system1 set --lmstudio`), **Ollama** (`tucana-code system1 set --ollama` / `OLLAMA_HOST`), or optionally `JEV_API_KEY`. When offline or unconfigured, gray-zone commands gracefully `escalate` (`ask`) — never crashing your session.
+- **System 0 (`<1 ms`, `$0`, offline):** Fast deterministic rules + exact-match human-approved rules loaded from `~/.tucana-code/policy-calibration.json`.
+- **System 1 (optional, never blocking):** Connect **LM Studio** (`tucana-code system1 set --lmstudio`), **Ollama** (`tucana-code system1 set --ollama` / `OLLAMA_HOST`), or optionally `JEV_API_KEY`. When offline or unconfigured, gray-zone commands gracefully `escalate` (`ask`) — never crashing your session.
 
 ---
 
@@ -203,9 +204,9 @@ Open those traces in [**Tucana Lab (`aisona-lab/tucana-lab`)**](https://github.c
 
 ## Radical Transparency & Zero Telemetry
 
-* **Zero telemetry:** 100% free of PostHog, Axiom, Clerk, analytics beacons, or cloud relay dependencies. Everything lives under `~/.tucana-code/`.
-* **Fast hot path:** `tucana-code init` writes `tucana-code hook claude-pretool` (or `node <resolved-bin.mjs> hook claude-pretool`) — never `npx` inside `PreToolUse`.
-* **MIT Open Source:** Licensed under the [MIT License](./LICENSE).
+- **Zero telemetry:** 100% free of PostHog, Axiom, Clerk, analytics beacons, or cloud relay dependencies. Everything lives under `~/.tucana-code/`.
+- **Fast hot path:** `tucana-code init` writes `tucana-code hook claude-pretool` (or `node <resolved-bin.mjs> hook claude-pretool`) — never `npx` inside `PreToolUse`.
+- **MIT Open Source:** Licensed under the [MIT License](./LICENSE).
 
 ---
 

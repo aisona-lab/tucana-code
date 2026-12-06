@@ -620,3 +620,47 @@ export const pairCommand = Command.make("pair", {
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   ),
 );
+
+export const resolveRunningServerBrowserUrl = Effect.fn("pair.resolveRunningServerBrowserUrl")(
+  function* (input: {
+    readonly baseDir?: string | undefined;
+    readonly requestedPort?: number | undefined;
+    readonly logLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
+  }) {
+    const discovered = yield* discoverPairTarget(input.baseDir).pipe(
+      Effect.asSome,
+      Effect.catchTags({ NoRunningServerError: () => Effect.succeedNone }),
+    );
+    if (Option.isNone(discovered)) {
+      return Option.none<{ readonly origin: string; readonly browserUrl: string }>();
+    }
+
+    const target = discovered.value;
+    const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
+    if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
+      return Option.none<{ readonly origin: string; readonly browserUrl: string }>();
+    }
+    if (input.requestedPort !== undefined && input.requestedPort !== target.state.port) {
+      return Option.none<{ readonly origin: string; readonly browserUrl: string }>();
+    }
+
+    const platform = yield* HostProcess.Platform;
+    const pairingBaseUrl =
+      target.state.devUrl ??
+      (isLoopbackHost(new URL(target.state.origin).hostname)
+        ? target.state.origin
+        : resolveDirectPairingBaseUrl(target.state, platform));
+    const config = yield* makePairServerConfig({ target, logLevel: input.logLevel });
+    const issued = yield* mintPairingLink({
+      config,
+      scopes: AuthStandardClientScopes,
+      ttl: Option.none(),
+      label: Option.some("Tucana Code CLI"),
+    });
+    const browserUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+    return Option.some({
+      origin: pairingBaseUrl,
+      browserUrl,
+    });
+  },
+);
