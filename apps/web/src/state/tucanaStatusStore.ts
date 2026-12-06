@@ -63,10 +63,116 @@ export type TucanaMutationResult =
   | { readonly ok: true; readonly status: TucanaStatus }
   | { readonly ok: false; readonly error: string };
 
+export type TucanaFeedbackStatus = "approved" | "overridden" | "corrected_label";
+export type TucanaPromptCacheSource = "actual" | "estimated" | "mixed" | "none";
+
+export interface TucanaControlTowerRecentTrace {
+  readonly traceId: string;
+  readonly timestamp: string;
+  readonly schemaName: string;
+  readonly primitive: string;
+  readonly engine: string;
+  readonly verdict: string;
+  readonly summary: string;
+  readonly latencyMs: number;
+  readonly costUsd: number;
+}
+
+export interface TucanaControlTowerSnapshot {
+  readonly currency: LocalCurrency;
+  readonly traceFile: string;
+  readonly traces: {
+    readonly total: number;
+    readonly autoApproved: number;
+    readonly blocked: number;
+    readonly escalated: number;
+    readonly killSwitchStops: number;
+    readonly totalCostUsd: number;
+    readonly formattedTotalCost: string;
+  };
+  readonly promptCache: {
+    readonly evaluations: number;
+    readonly hits: number;
+    readonly misses: number;
+    readonly hitRate: number;
+    readonly cachedTokensTotal: number;
+    readonly uncachedTokensTotal: number;
+    readonly source: TucanaPromptCacheSource;
+  };
+  readonly diffCompaction: {
+    readonly evaluations: number;
+    readonly compactionsTriggered: number;
+    readonly tokensSavedEstimate: number;
+  };
+  readonly loopBreaker: {
+    readonly evaluations: number;
+    readonly reorientations: number;
+    readonly halts: number;
+    readonly loopsCaught: number;
+  };
+  readonly router: {
+    readonly total: number;
+    readonly local: number;
+    readonly economy: number;
+    readonly frontier: number;
+    readonly singleAgentCount: number;
+    readonly orchestratorWorkerCount: number;
+  };
+  readonly verifiers: {
+    readonly total: number;
+    readonly passed: number;
+    readonly failed: number;
+    readonly skippedMissingTool: number;
+    readonly blockedSystem0: number;
+  };
+  readonly system1: {
+    readonly evaluations: number;
+    readonly fallbacks: number;
+    readonly failSafeOverrides: number;
+  };
+  readonly sandbox: {
+    readonly evaluations: number;
+    readonly sandboxedRuns: number;
+    readonly blockedRuns: number;
+  };
+  readonly feedback: {
+    readonly file: string;
+    readonly total: number;
+    readonly approved: number;
+    readonly overridden: number;
+    readonly correctedLabel: number;
+  };
+  readonly feedbackByTraceId: Readonly<Record<string, TucanaFeedbackStatus>>;
+  readonly recentTraces: readonly TucanaControlTowerRecentTrace[];
+}
+
+export interface TucanaFeedbackSubmitRequest {
+  readonly traceId: string;
+  readonly status: TucanaFeedbackStatus;
+  readonly correctedLabel?: unknown;
+  readonly notes?: string;
+}
+
+export type TucanaFeedbackSubmitResult =
+  | { readonly ok: true; readonly telemetry: TucanaControlTowerSnapshot }
+  | { readonly ok: false; readonly error: string };
+
 const SUPPORTED_CURRENCY_SET = new Set<string>(TUCANA_SUPPORTED_CURRENCIES);
 
 function isLocalCurrency(value: unknown): value is LocalCurrency {
   return typeof value === "string" && SUPPORTED_CURRENCY_SET.has(value);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readFiniteNonNegative(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function isFeedbackStatus(value: unknown): value is TucanaFeedbackStatus {
+  return value === "approved" || value === "overridden" || value === "corrected_label";
 }
 
 function isTucanaBudgetStatus(value: unknown): value is TucanaBudgetStatus {
@@ -117,6 +223,133 @@ export function parseTucanaStatus(value: unknown): TucanaStatus | null {
     recentTraceCount,
     labUrl,
     labReachable,
+  };
+}
+
+export function parseTucanaControlTowerSnapshot(
+  value: unknown,
+): TucanaControlTowerSnapshot | null {
+  if (!isPlainRecord(value)) return null;
+  if (!isPlainRecord(value.traces) || !isPlainRecord(value.feedback)) {
+    return null;
+  }
+
+  const currency: LocalCurrency = isLocalCurrency(value.currency) ? value.currency : "USD";
+  const traceFile = typeof value.traceFile === "string" ? value.traceFile : "";
+
+  const tracesObj = value.traces;
+  const pcObj = isPlainRecord(value.promptCache) ? value.promptCache : {};
+  const dcObj = isPlainRecord(value.diffCompaction) ? value.diffCompaction : {};
+  const lbObj = isPlainRecord(value.loopBreaker) ? value.loopBreaker : {};
+  const rtObj = isPlainRecord(value.router) ? value.router : {};
+  const vfObj = isPlainRecord(value.verifiers) ? value.verifiers : {};
+  const s1Obj = isPlainRecord(value.system1) ? value.system1 : {};
+  const sbObj = isPlainRecord(value.sandbox) ? value.sandbox : {};
+  const fbObj = value.feedback;
+
+  const rawSource = pcObj.source;
+  const source: TucanaPromptCacheSource =
+    rawSource === "actual" ||
+    rawSource === "estimated" ||
+    rawSource === "mixed" ||
+    rawSource === "none"
+      ? rawSource
+      : "none";
+
+  const feedbackByTraceId: Record<string, TucanaFeedbackStatus> = {};
+  if (isPlainRecord(value.feedbackByTraceId)) {
+    for (const [traceId, status] of Object.entries(value.feedbackByTraceId)) {
+      if (isFeedbackStatus(status)) {
+        feedbackByTraceId[traceId] = status;
+      }
+    }
+  }
+
+  const recentTraces: TucanaControlTowerRecentTrace[] = [];
+  if (Array.isArray(value.recentTraces)) {
+    for (const item of value.recentTraces) {
+      if (!isPlainRecord(item) || typeof item.traceId !== "string") continue;
+      recentTraces.push({
+        traceId: item.traceId,
+        timestamp: typeof item.timestamp === "string" ? item.timestamp : "",
+        schemaName: typeof item.schemaName === "string" ? item.schemaName : "",
+        primitive: typeof item.primitive === "string" ? item.primitive : "noul",
+        engine: typeof item.engine === "string" ? item.engine : "",
+        verdict: typeof item.verdict === "string" ? item.verdict : "",
+        summary: typeof item.summary === "string" ? item.summary : "",
+        latencyMs: readFiniteNonNegative(item.latencyMs),
+        costUsd: readFiniteNonNegative(item.costUsd),
+      });
+    }
+  }
+
+  return {
+    currency,
+    traceFile,
+    traces: {
+      total: readFiniteNonNegative(tracesObj.total),
+      autoApproved: readFiniteNonNegative(tracesObj.autoApproved),
+      blocked: readFiniteNonNegative(tracesObj.blocked),
+      escalated: readFiniteNonNegative(tracesObj.escalated),
+      killSwitchStops: readFiniteNonNegative(tracesObj.killSwitchStops),
+      totalCostUsd: readFiniteNonNegative(tracesObj.totalCostUsd),
+      formattedTotalCost:
+        typeof tracesObj.formattedTotalCost === "string" ? tracesObj.formattedTotalCost : "$0.00",
+    },
+    promptCache: {
+      evaluations: readFiniteNonNegative(pcObj.evaluations),
+      hits: readFiniteNonNegative(pcObj.hits),
+      misses: readFiniteNonNegative(pcObj.misses),
+      hitRate: readFiniteNonNegative(pcObj.hitRate),
+      cachedTokensTotal: readFiniteNonNegative(pcObj.cachedTokensTotal),
+      uncachedTokensTotal: readFiniteNonNegative(pcObj.uncachedTokensTotal),
+      source,
+    },
+    diffCompaction: {
+      evaluations: readFiniteNonNegative(dcObj.evaluations),
+      compactionsTriggered: readFiniteNonNegative(dcObj.compactionsTriggered),
+      tokensSavedEstimate: readFiniteNonNegative(dcObj.tokensSavedEstimate),
+    },
+    loopBreaker: {
+      evaluations: readFiniteNonNegative(lbObj.evaluations),
+      reorientations: readFiniteNonNegative(lbObj.reorientations),
+      halts: readFiniteNonNegative(lbObj.halts),
+      loopsCaught: readFiniteNonNegative(lbObj.loopsCaught),
+    },
+    router: {
+      total: readFiniteNonNegative(rtObj.total),
+      local: readFiniteNonNegative(rtObj.local),
+      economy: readFiniteNonNegative(rtObj.economy),
+      frontier: readFiniteNonNegative(rtObj.frontier),
+      singleAgentCount: readFiniteNonNegative(rtObj.singleAgentCount),
+      orchestratorWorkerCount: readFiniteNonNegative(rtObj.orchestratorWorkerCount),
+    },
+    verifiers: {
+      total: readFiniteNonNegative(vfObj.total),
+      passed: readFiniteNonNegative(vfObj.passed),
+      failed: readFiniteNonNegative(vfObj.failed),
+      skippedMissingTool: readFiniteNonNegative(vfObj.skippedMissingTool),
+      blockedSystem0: readFiniteNonNegative(vfObj.blockedSystem0),
+    },
+    system1: {
+      evaluations: readFiniteNonNegative(s1Obj.evaluations),
+      fallbacks: readFiniteNonNegative(s1Obj.fallbacks),
+      failSafeOverrides: readFiniteNonNegative(s1Obj.failSafeOverrides),
+    },
+    sandbox: {
+      evaluations: readFiniteNonNegative(sbObj.evaluations),
+      sandboxedRuns: readFiniteNonNegative(sbObj.sandboxedRuns),
+      blockedRuns: readFiniteNonNegative(sbObj.blockedRuns),
+    },
+    feedback: {
+      file: typeof fbObj.file === "string" ? fbObj.file : "",
+      total: readFiniteNonNegative(fbObj.total),
+      approved: readFiniteNonNegative(fbObj.approved),
+      overridden: readFiniteNonNegative(fbObj.overridden),
+      correctedLabel: readFiniteNonNegative(fbObj.correctedLabel),
+    },
+    feedbackByTraceId,
+    recentTraces,
   };
 }
 
@@ -173,42 +406,64 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
 
 export interface TucanaStatusStoreState {
   status: TucanaStatus | null;
+  telemetry: TucanaControlTowerSnapshot | null;
   loading: boolean;
+  loadingTelemetry: boolean;
   savingBudget: boolean;
   savingMode: boolean;
+  submittingFeedbackTraceId: string | null;
   error: string | null;
   budgetError: string | null;
   modeError: string | null;
+  telemetryError: string | null;
+  feedbackError: string | null;
   budgetPopoverOpen: boolean;
+  controlTowerPopoverOpen: boolean;
   setBudgetPopoverOpen: (open: boolean) => void;
+  setControlTowerPopoverOpen: (open: boolean) => void;
   setStatus: (status: TucanaStatus | null) => void;
   clearErrors: () => void;
   refreshStatus: (signal?: AbortSignal) => Promise<TucanaStatus | null>;
+  refreshTelemetry: (signal?: AbortSignal) => Promise<TucanaControlTowerSnapshot | null>;
   updateBudget: (request: TucanaBudgetUpdateRequest) => Promise<TucanaMutationResult>;
   updateMode: (request: TucanaModeUpdateRequest) => Promise<TucanaMutationResult>;
+  submitFeedback: (request: TucanaFeedbackSubmitRequest) => Promise<TucanaFeedbackSubmitResult>;
   reset: () => void;
 }
 
 const INITIAL_STATE = {
   status: null as TucanaStatus | null,
+  telemetry: null as TucanaControlTowerSnapshot | null,
   loading: false,
+  loadingTelemetry: false,
   savingBudget: false,
   savingMode: false,
+  submittingFeedbackTraceId: null as string | null,
   error: null as string | null,
   budgetError: null as string | null,
   modeError: null as string | null,
+  telemetryError: null as string | null,
+  feedbackError: null as string | null,
   budgetPopoverOpen: false,
+  controlTowerPopoverOpen: false,
 };
 
 let activeRefreshController: AbortController | null = null;
 let pollSubscriberCount = 0;
 let pollIntervalId: number | null = null;
 
-export const useTucanaStatusStore = create<TucanaStatusStoreState>((set) => ({
+export const useTucanaStatusStore = create<TucanaStatusStoreState>((set, get) => ({
   ...INITIAL_STATE,
 
   setBudgetPopoverOpen: (open) => {
     set({ budgetPopoverOpen: open, ...(open ? { budgetError: null } : {}) });
+  },
+
+  setControlTowerPopoverOpen: (open) => {
+    set({
+      controlTowerPopoverOpen: open,
+      ...(open ? { telemetryError: null, feedbackError: null } : {}),
+    });
   },
 
   setStatus: (status) => {
@@ -216,7 +471,13 @@ export const useTucanaStatusStore = create<TucanaStatusStoreState>((set) => ({
   },
 
   clearErrors: () => {
-    set({ error: null, budgetError: null, modeError: null });
+    set({
+      error: null,
+      budgetError: null,
+      modeError: null,
+      telemetryError: null,
+      feedbackError: null,
+    });
   },
 
   refreshStatus: async (signal) => {
@@ -250,8 +511,45 @@ export const useTucanaStatusStore = create<TucanaStatusStoreState>((set) => ({
       const message =
         error instanceof Error && error.message.trim().length > 0
           ? error.message
-          : "Unable to reach Tucana local engine.";
+          : m(msg("Unable to reach Tucana local engine."));
       set({ loading: false, error: message });
+      return null;
+    }
+  },
+
+  refreshTelemetry: async (signal) => {
+    set({ loadingTelemetry: true, telemetryError: null });
+    try {
+      const { url, requestInit } = await resolveTucanaRequestInit("/api/tucana/telemetry", {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      const response = await fetch(url, requestInit);
+      if (!response.ok) {
+        const message = await readErrorMessage(
+          response,
+          m(msg("Failed to load Control Tower telemetry.")),
+        );
+        set({ loadingTelemetry: false, telemetryError: message });
+        return null;
+      }
+      const parsed = parseTucanaControlTowerSnapshot(await response.json());
+      if (parsed === null) {
+        set({ loadingTelemetry: false, telemetryError: m(msg("Invalid Control Tower response.")) });
+        return null;
+      }
+      set({ telemetry: parsed, loadingTelemetry: false, telemetryError: null });
+      return parsed;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        set({ loadingTelemetry: false });
+        return null;
+      }
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : m(msg("Unable to reach Tucana Control Tower."));
+      set({ loadingTelemetry: false, telemetryError: message });
       return null;
     }
   },
@@ -320,6 +618,39 @@ export const useTucanaStatusStore = create<TucanaStatusStoreState>((set) => ({
           ? error.message
           : "Unable to update Guardian mode.";
       set({ savingMode: false, modeError: message });
+      return { ok: false, error: message };
+    }
+  },
+
+  submitFeedback: async (request) => {
+    set({ submittingFeedbackTraceId: request.traceId, feedbackError: null });
+    try {
+      const { url, requestInit } = await resolveTucanaRequestInit("/api/tucana/feedback", {
+        method: "POST",
+        body: JSON.stringify(request),
+      });
+      const response = await fetch(url, requestInit);
+      if (!response.ok) {
+        const message = await readErrorMessage(response, m(msg("Failed to record trace feedback.")));
+        set({ submittingFeedbackTraceId: null, feedbackError: message });
+        return { ok: false, error: message };
+      }
+      const payload = (await response.json()) as { readonly telemetry?: unknown };
+      const nextTelemetry =
+        parseTucanaControlTowerSnapshot(payload.telemetry) ?? (await get().refreshTelemetry());
+      if (nextTelemetry === null) {
+        const message = m(msg("Invalid feedback update response."));
+        set({ submittingFeedbackTraceId: null, feedbackError: message });
+        return { ok: false, error: message };
+      }
+      set({ telemetry: nextTelemetry, submittingFeedbackTraceId: null, feedbackError: null });
+      return { ok: true, telemetry: nextTelemetry };
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : m(msg("Unable to record trace feedback."));
+      set({ submittingFeedbackTraceId: null, feedbackError: message });
       return { ok: false, error: message };
     }
   },

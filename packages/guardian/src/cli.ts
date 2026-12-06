@@ -10,8 +10,11 @@ import {
 } from "./budget.ts";
 import { runBudgetCli, runTraceCli } from "./budgetCli.ts";
 import { runDoctorCli } from "./doctor.ts";
+import { runFeedbackCli } from "./feedbackCli.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
 import { runInitCli } from "./init.ts";
+import { runSandboxCli } from "./isolation/index.ts";
+import { runMeshCli } from "./mesh/index.ts";
 import type { GuardianProfile } from "./policy.ts";
 import { runSystem1Cli } from "./system1Cli.ts";
 
@@ -247,6 +250,11 @@ function printUsage(): void {
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  budget ingest <log-path> [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  trace summary [--trace-file <path>] [--currency <ISO>]",
+      "  trace telemetry [--trace-file <path>] [--feedback-file <path>] [--currency <ISO>]",
+      "  feedback add --trace-id <id> --status approved|overridden|corrected_label [--corrected-label <val>] [--notes <text>] [--feedback-file <path>] [--trace-file <path>] [--json]",
+      "  feedback summary [--feedback-file <path>] [--trace-file <path>] [--json]",
+      "  sandbox status|plan|run [--mode enforce|best-effort] [--workspace <dir>] [--allow-network] [--trace-file <path>] [--json] [--] <command>",
+      "  mesh status|hub|node [--host <private-ip>] [--port <n>] [--hub <private-url>] [--token <secret>] [--mesh-file <path>] [--json]",
       "",
     ].join("\n"),
   );
@@ -376,6 +384,21 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
 
   if (group === "trace") {
     await runTraceCli(subcommand, rest);
+    return;
+  }
+
+  if (group === "feedback") {
+    await runFeedbackCli(subcommand, rest);
+    return;
+  }
+
+  if (group === "sandbox") {
+    await runSandboxCli(subcommand, rest);
+    return;
+  }
+
+  if (group === "mesh") {
+    await runMeshCli(subcommand, rest);
     return;
   }
 

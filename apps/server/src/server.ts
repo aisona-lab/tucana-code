@@ -914,6 +914,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerTucanaStatusRoute,
     ServerHttp.layerTucanaBudgetRoute,
     ServerHttp.layerTucanaModeRoute,
+    ServerHttp.layerTucanaTelemetryRoute,
+    ServerHttp.layerTucanaFeedbackRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,

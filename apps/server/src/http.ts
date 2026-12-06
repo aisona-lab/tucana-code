@@ -72,11 +72,16 @@ import {
 import { requestUrl } from "./requestUrl.ts";
 import {
   decodeTucanaBudgetUpdateRequest,
+  decodeTucanaFeedbackRequest,
   decodeTucanaModeUpdateRequest,
   readTucanaStatus,
+  readTucanaTelemetry,
+  recordTucanaFeedback,
   TUCANA_BUDGET_PATH,
+  TUCANA_FEEDBACK_PATH,
   TUCANA_MODE_PATH,
   TUCANA_STATUS_PATH,
+  TUCANA_TELEMETRY_PATH,
   updateTucanaBudget,
   updateTucanaMode,
 } from "./tucanaStatus.ts";
@@ -616,6 +621,95 @@ export const layerTucanaModeRoute = HttpRouter.add(
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
             { error: "Failed to persist Tucana mode configuration." },
+            { status: 500, headers: TUCANA_NO_STORE_HEADERS },
+          ),
+        ),
+    }),
+  ),
+);
+
+export const layerTucanaTelemetryRoute = HttpRouter.add(
+  "GET",
+  TUCANA_TELEMETRY_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    const config = yield* ServerConfig.ServerConfig;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const rawLimit = Option.getOrUndefined(requestUrl(request))?.searchParams.get("limit");
+    const limit =
+      rawLimit !== null && rawLimit !== undefined && /^\d+$/.test(rawLimit)
+        ? Math.min(200, Number(rawLimit))
+        : undefined;
+    const telemetry = yield* readTucanaTelemetry({
+      cwd: config.cwd,
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    return HttpServerResponse.jsonUnsafe(telemetry, {
+      headers: TUCANA_NO_STORE_HEADERS,
+    });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      TucanaControlTowerError: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "Failed to read Tucana Control Tower telemetry." },
+            { status: 500, headers: TUCANA_NO_STORE_HEADERS },
+          ),
+        ),
+    }),
+  ),
+);
+
+export const layerTucanaFeedbackRoute = HttpRouter.add(
+  "POST",
+  TUCANA_FEEDBACK_PATH,
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const config = yield* ServerConfig.ServerConfig;
+    const rawBody = yield* request.json.pipe(
+      Effect.map((body) => ({ ok: true as const, body })),
+      Effect.orElseSucceed(() => ({ ok: false as const })),
+    );
+    if (!rawBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Request body must be valid JSON." },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const decoded = yield* decodeTucanaFeedbackRequest(rawBody.body).pipe(
+      Effect.map((value) => ({ ok: true as const, value })),
+      Effect.catch((error) =>
+        Effect.succeed({
+          ok: false as const,
+          message: error.message || "Invalid feedback payload.",
+        }),
+      ),
+    );
+    if (!decoded.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: `Invalid feedback payload: ${decoded.message}` },
+        { status: 400, headers: TUCANA_NO_STORE_HEADERS },
+      );
+    }
+    const result = yield* recordTucanaFeedback(decoded.value, { cwd: config.cwd });
+    return HttpServerResponse.jsonUnsafe(result, {
+      status: 200,
+      headers: TUCANA_NO_STORE_HEADERS,
+    });
+  }).pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      TucanaControlTowerError: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "Failed to persist Tucana trace feedback." },
             { status: 500, headers: TUCANA_NO_STORE_HEADERS },
           ),
         ),

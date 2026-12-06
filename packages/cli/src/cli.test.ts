@@ -236,5 +236,93 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(modeStatus.system0).toBe("active");
     expect(modeStatus.profile).toBe("strict");
     expect(modeStatus.onboardingCompleted).toBe(true);
+
+    expect(html).toContain("#F4EEE3");
+    expect(html).toContain("#0B101B");
+    expect(html).toContain('data-theme-switch="light"');
+    expect(html).toContain('data-theme-switch="space"');
+    expect(html).toContain("Control Tower Metrics");
+
+    const { guardCommand } = await import("@tucana/guardian");
+    const traceFilePath = NodePath.join(tucanaHome, "traces", "decision-trace.jsonl");
+    const guardOut = await guardCommand({
+      command: "git status",
+      cwd: tmpDir,
+      traceFilePath,
+      budgetFilePath: NodePath.join(tucanaHome, "budget.json"),
+      system1Config: { disableSavedConfig: true },
+    });
+    const tracesBefore = await NodeFSP.readFile(traceFilePath, "utf8");
+
+    const telemetryRes = await fetch(`${server.url}/api/tucana/telemetry`);
+    expect(telemetryRes.status).toBe(200);
+    const telemetry = (await telemetryRes.json()) as {
+      traces: { total: number; autoApproved: number };
+      feedback: { total: number };
+      recentTraces: Array<{ traceId: string }>;
+    };
+    expect(telemetry.traces.total).toBe(1);
+    expect(telemetry.traces.autoApproved).toBe(1);
+    expect(telemetry.feedback.total).toBe(0);
+    expect(telemetry.recentTraces[0]?.traceId).toBe(guardOut.traceId);
+
+    const feedbackRes = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: guardOut.traceId,
+        status: "approved",
+        notes: "Reviewed in standalone cockpit",
+      }),
+    });
+    expect(feedbackRes.status).toBe(200);
+    const feedbackPayload = (await feedbackRes.json()) as {
+      ok: boolean;
+      feedbackFilePath: string;
+      telemetry: {
+        feedback: { total: number; approved: number };
+        feedbackByTraceId: Record<string, string>;
+      };
+    };
+    expect(feedbackPayload.ok).toBe(true);
+    expect(feedbackPayload.feedbackFilePath).toBe(
+      NodePath.join(tucanaHome, "traces", "feedback.jsonl"),
+    );
+    expect(feedbackPayload.telemetry.feedback.total).toBe(1);
+    expect(feedbackPayload.telemetry.feedback.approved).toBe(1);
+    expect(feedbackPayload.telemetry.feedbackByTraceId[guardOut.traceId]).toBe("approved");
+
+    const tracesAfter = await NodeFSP.readFile(traceFilePath, "utf8");
+    expect(tracesAfter).toBe(tracesBefore);
+  });
+
+  it("routes feedback, sandbox, and mesh subcommands to Guardian CLI fast-paths", async () => {
+    const calls: Array<{ kind: "launcher" | "guardian"; args: ReadonlyArray<string> }> = [];
+    const runLauncherImpl = async (args: ReadonlyArray<string>) => {
+      calls.push({ kind: "launcher", args });
+    };
+    const runGuardianCliImpl = async (args: ReadonlyArray<string>) => {
+      calls.push({ kind: "guardian", args });
+    };
+
+    await dispatchTucanaCli(["feedback", "summary", "--json"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["sandbox", "status", "--json"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["mesh", "status", "--json"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+
+    expect(calls).toEqual([
+      { kind: "guardian", args: ["feedback", "summary", "--json"] },
+      { kind: "guardian", args: ["sandbox", "status", "--json"] },
+      { kind: "guardian", args: ["mesh", "status", "--json"] },
+    ]);
   });
 });
+

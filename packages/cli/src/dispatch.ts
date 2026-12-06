@@ -4,7 +4,18 @@ import { DECISION_TRACE_SCHEMA_VERSION } from "@tucana/jev-core";
 
 import { runTucanaLauncher } from "./launcher.ts";
 
-const GUARDIAN_GROUPS = new Set(["init", "doctor", "system1", "guard", "hook", "budget", "trace"]);
+const GUARDIAN_GROUPS = new Set([
+  "init",
+  "doctor",
+  "system1",
+  "guard",
+  "hook",
+  "budget",
+  "trace",
+  "feedback",
+  "sandbox",
+  "mesh",
+]);
 
 export function printTopLevelHelp(version: string): void {
   process.stdout.write(`Tucana Code CLI v${version} (trace-schema v${DECISION_TRACE_SCHEMA_VERSION})
@@ -17,11 +28,14 @@ Usage:
   tucana-code cli <subcommand>        Run Guardian CLI commands (or run subcommands directly):
   tucana-code init [options]          Register Claude Code PreToolUse hook safely
   tucana-code doctor [--json]         Check hook setup, <1ms System 0 latency, LM Studio & traces
-  tucana-code system1 <subcommand>    Connect/test LM Studio, Ollama, or OpenAI-compatible System 1
+  tucana-code system1 <subcommand>    Connect/test MLX, LM Studio, Ollama, or OpenAI-compatible System 1
   tucana-code guard check -- <cmd>    Evaluate terminal command through System 0/1 & budget gate
   tucana-code hook claude-pretool     Claude Code PreToolUse hook entrypoint (reads stdin JSON)
   tucana-code budget <subcommand>     Manage local currency & spend caps (USD/EUR/LATAM)
-  tucana-code trace <subcommand>      Inspect or summarize local JSONL decision traces
+  tucana-code trace <summary|telemetry> Inspect local JSONL decision traces & Control Tower telemetry
+  tucana-code feedback <add|summary>  Record separated human feedback into feedback.jsonl
+  tucana-code sandbox <status|plan|run> Inspect/plan/run OS-isolated commands (Seatbelt/bubblewrap)
+  tucana-code mesh <status|hub|node>  Private P2P mesh status, Hub, and tucana-node worker
 
 Global Options:
   -h, --help                          Show this help message (use \`tucana-code cli --help\` for Guardian details)
@@ -37,7 +51,7 @@ export async function dispatchTucanaCli(
     readonly runLauncherImpl?: typeof runTucanaLauncher;
   },
 ): Promise<void> {
-  const version = options?.version ?? "0.1.1";
+  const version = options?.version ?? "0.2.0";
   const invokeGuardian = options?.runGuardianCliImpl ?? runGuardianCli;
   const invokeLauncher = options?.runLauncherImpl ?? runTucanaLauncher;
   const first = argv[0];

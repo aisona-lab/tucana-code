@@ -239,7 +239,7 @@ describe("System 1 adapters & fail-safe policy", () => {
     };
 
     const res = await evaluateSystem1Command({
-      command: "rm -rf dist",
+      command: "npm run build:preview",
       config: { kevUrl: "http://127.0.0.1:11434", fetchImpl: mockFetch },
     });
 
