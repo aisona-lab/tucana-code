@@ -34,6 +34,7 @@ import {
 } from "../state/tucanaStatusStore";
 import { vcsEnvironment } from "../state/vcs";
 import { ThemeSegmentedControl } from "./ThemeSegmentedControl";
+import { TucanaControlTowerPopover } from "./TucanaControlTowerPopover";
 import { TucanaLogo } from "./TucanaLogo";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -590,10 +591,10 @@ export function TucanaTopRibbon({
         ) : null}
       </div>
 
-      {/* Center: Interactive System 0 Guardian Mode + Interactive Budget Popover */}
       <div className="flex min-w-0 items-center gap-1.5">
         <GuardianModeSelector />
         <BudgetPopoverControl />
+        <TucanaControlTowerPopover />
       </div>
 
       {/* Right: Tucana Lab link + Theme Segmented Control + Settings */}

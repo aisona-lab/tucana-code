@@ -16,6 +16,7 @@ import {
   type LocalCurrency,
   type UsageSource,
 } from "./budget.ts";
+import { readControlTowerSnapshot } from "./controlTower.ts";
 import { ingestUsageLogFile } from "./sessionUsage.ts";
 
 function readFlagValue(args: ReadonlyArray<string>, name: string): string | undefined {
@@ -104,6 +105,7 @@ function printTraceUsage(): void {
       "",
       "Commands:",
       "  trace summary [--trace-file <path>] [--currency <ISO>]",
+      "  trace telemetry [--trace-file <path>] [--feedback-file <path>] [--currency <ISO>]",
       "",
     ].join("\n"),
   );
@@ -371,6 +373,21 @@ export async function runTraceCli(
     const traceFilePath = readFlagValue(rest, "--trace-file") ?? resolveDefaultTracePath();
     const summary = await readTraceSummary({ traceFilePath, currency });
     process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+    return;
+  }
+
+  if (subcommand === "telemetry") {
+    const parsedCurrency = parseCurrencyFlag(rest);
+    if (!parsedCurrency.ok) return;
+    const currency = parsedCurrency.currency ?? "USD";
+    const traceFilePath = readFlagValue(rest, "--trace-file") ?? resolveDefaultTracePath();
+    const feedbackFilePath = readFlagValue(rest, "--feedback-file");
+    const snapshot = await readControlTowerSnapshot({
+      traceFilePath,
+      ...(feedbackFilePath ? { feedbackFilePath } : {}),
+      currency,
+    });
+    process.stdout.write(JSON.stringify(snapshot, null, 2) + "\n");
     return;
   }
 

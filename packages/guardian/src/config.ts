@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off globalConsole:off cryptoRandomUUID:off globalRandom:off -- Zero-Effect pure Node/TS module.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -7,11 +7,15 @@ import type { JevAdapterKind } from "@tucana/jev-core";
 import { resolveTucanaHome } from "./budget.ts";
 import type { GuardianProfile } from "./policy.ts";
 
+export type System1RuntimePreference = "auto" | "mlx" | "ollama" | "lmstudio" | "api";
+
 export interface SavedSystem1Config {
   readonly adapter?: JevAdapterKind;
   readonly baseUrl?: string;
   readonly model?: string;
   readonly timeoutMs?: number;
+  readonly runtimePreference?: System1RuntimePreference;
+  readonly loraAdapter?: string;
 }
 
 export interface TucanaConfigFile {
@@ -27,6 +31,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isValidAdapter(value: unknown): value is JevAdapterKind {
   return value === "local-ollama" || value === "local-openai-compat" || value === "jev-api";
+}
+
+function isValidRuntimePreference(value: unknown): value is System1RuntimePreference {
+  return (
+    value === "auto" ||
+    value === "mlx" ||
+    value === "ollama" ||
+    value === "lmstudio" ||
+    value === "api"
+  );
 }
 
 export function resolveDefaultConfigPath(explicitConfigPath?: string): string {
@@ -54,7 +68,22 @@ function normalizeSavedSystem1(raw: unknown): SavedSystem1Config | undefined {
     typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0
       ? raw.timeoutMs
       : undefined;
-  if (!adapter && !baseUrl && !model && timeoutMs === undefined) {
+  const runtimePreference = isValidRuntimePreference(raw.runtimePreference)
+    ? raw.runtimePreference
+    : undefined;
+  const loraAdapter =
+    typeof raw.loraAdapter === "string" && raw.loraAdapter.trim().length > 0
+      ? raw.loraAdapter.trim()
+      : undefined;
+
+  if (
+    !adapter &&
+    !baseUrl &&
+    !model &&
+    timeoutMs === undefined &&
+    !runtimePreference &&
+    !loraAdapter
+  ) {
     return undefined;
   }
   return {
@@ -62,6 +91,8 @@ function normalizeSavedSystem1(raw: unknown): SavedSystem1Config | undefined {
     ...(baseUrl ? { baseUrl } : {}),
     ...(model ? { model } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(runtimePreference ? { runtimePreference } : {}),
+    ...(loraAdapter ? { loraAdapter } : {}),
   };
 }
 

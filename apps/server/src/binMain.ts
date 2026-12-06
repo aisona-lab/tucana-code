@@ -16,7 +16,10 @@ export async function runCliCommand() {
     command === "guard" ||
     command === "hook" ||
     command === "budget" ||
-    command === "trace"
+    command === "trace" ||
+    command === "feedback" ||
+    command === "sandbox" ||
+    command === "mesh"
   ) {
     const { runGuardianCli } = await import("@tucana/guardian/cli");
     await runGuardianCli(process.argv.slice(2));
@@ -54,7 +57,7 @@ export async function runCliCommand() {
     attachConsoleStdin();
     const importStart = performance.now();
     const { runCli } = await import("./binCli.ts");
-    if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
+    if (process.env.TUCANA_STARTUP_PROFILE_DIR ?? process.env.T3CODE_STARTUP_PROFILE_DIR) {
       performance.measure("server.import.binCli", { start: importStart });
     }
     runCli();

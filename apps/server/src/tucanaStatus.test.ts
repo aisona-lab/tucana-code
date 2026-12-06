@@ -19,6 +19,7 @@ import * as ServerHttp from "./http.ts";
 import {
   countNonEmptyLines,
   decodeTucanaBudgetUpdateRequest,
+  decodeTucanaFeedbackRequest,
   decodeTucanaModeUpdateRequest,
   DEFAULT_TUCANA_LAB_URL,
   formatTucanaLocalCurrency,
@@ -31,8 +32,10 @@ import {
   syncClaudeSettingsJsonDryRun,
   syncHookCommandDryRunFlag,
   TUCANA_BUDGET_PATH,
+  TUCANA_FEEDBACK_PATH,
   TUCANA_MODE_PATH,
   TUCANA_STATUS_PATH,
+  TUCANA_TELEMETRY_PATH,
   type TucanaStatus,
   updateTucanaBudget,
   updateTucanaMode,
@@ -550,6 +553,8 @@ it.live(
               ServerHttp.layerTucanaStatusRoute,
               ServerHttp.layerTucanaBudgetRoute,
               ServerHttp.layerTucanaModeRoute,
+              ServerHttp.layerTucanaTelemetryRoute,
+              ServerHttp.layerTucanaFeedbackRoute,
             ).pipe(
               Layer.provideMerge(makeStubAuthLayer(scopes)),
               Layer.provideMerge(ServerConfig.layerTest(cwd, { prefix })),
@@ -662,12 +667,16 @@ it.live(
       assert.strictEqual(syncedSettings.includes("--dry-run"), false);
       assert.strictEqual(syncedSettings.includes("npx @tucana/code hook claude-pretool"), true);
 
-      // 6. Read-only scope can GET status (200) but cannot POST budget/mode (403)
+      // 6. Read-only scope can GET status/telemetry (200) but cannot POST budget/mode/feedback (403)
       const ro = yield* makeHandler([AuthOrchestrationReadScope], "tucana-http-ro-");
       const roGet = yield* Effect.promise(() =>
         ro.handler(new Request(`http://localhost${TUCANA_STATUS_PATH}`)),
       );
       assert.strictEqual(roGet.status, 200);
+      const roGetTelemetry = yield* Effect.promise(() =>
+        ro.handler(new Request(`http://localhost${TUCANA_TELEMETRY_PATH}`)),
+      );
+      assert.strictEqual(roGetTelemetry.status, 200);
       const roPostBudget = yield* Effect.promise(() =>
         ro.handler(
           new Request(`http://localhost${TUCANA_BUDGET_PATH}`, {
@@ -688,6 +697,16 @@ it.live(
         ),
       );
       assert.strictEqual(roPostMode.status, 403);
+      const roPostFeedback = yield* Effect.promise(() =>
+        ro.handler(
+          new Request(`http://localhost${TUCANA_FEEDBACK_PATH}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ traceId: "tucana-1", status: "approved" }),
+          }),
+        ),
+      );
+      assert.strictEqual(roPostFeedback.status, 403);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -786,3 +805,172 @@ it("parses System 0 states, profiles, trace counts, hook sync, and local currenc
     },
   );
 });
+
+it.live(
+  "serves GET /api/tucana/telemetry and POST /api/tucana/feedback without mutating decision-trace.jsonl",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmpRoot = yield* fs.makeTempDirectoryScoped({ prefix: "tucana-control-tower-http-" });
+      const cwd = path.join(tmpRoot, "repo");
+      const homeDir = path.join(tmpRoot, "home");
+      const tucanaHome = path.join(tmpRoot, "tucana-home");
+      const tracesDir = path.join(tucanaHome, "traces");
+
+      yield* fs.makeDirectory(cwd, { recursive: true });
+      yield* fs.makeDirectory(tracesDir, { recursive: true });
+
+      const traceFilePath = path.join(tracesDir, "decision-trace.jsonl");
+      const feedbackFilePath = path.join(tracesDir, "feedback.jsonl");
+
+      const sampleTraces = [
+        {
+          schema_version: "0.1.0",
+          trace_id: "tucana-cmd-1",
+          timestamp: "2026-12-06T09:00:00.000Z",
+          source: "tucana-code",
+          model: "system0-deterministic",
+          model_mode: "local",
+          latency_ms: 0.3,
+          cost_usd: 0,
+          primitive: "noul",
+          schema_name: "bash_command_safety",
+          input_state: { command: "git status", engine: "system0" },
+          prediction: { value: true, probabilities: { safe: 0.99, unsafe: 0.01 }, confidence: 0.99 },
+          human_feedback: null,
+          metadata: { tags: ["system0", "allow"] },
+        },
+        {
+          schema_version: "0.1.0",
+          trace_id: "tucana-cache-1",
+          timestamp: "2026-12-06T09:01:00.000Z",
+          source: "tucana-code",
+          model: "claude-sonnet-5-5",
+          model_mode: "local",
+          latency_ms: 0.2,
+          cost_usd: 0,
+          primitive: "score",
+          schema_name: "prompt_cache_preservation",
+          input_state: { turn_index: 1 },
+          prediction: {
+            value: 1,
+            probabilities: { cache_hit: 1, cache_miss: 0 },
+            confidence: 1,
+          },
+          human_feedback: null,
+          metadata: {
+            cache_hit: true,
+            cached_tokens: 1200,
+            uncached_tokens: 150,
+            token_source: "actual",
+            tags: ["efficiency", "prompt_cache", "cache_hit", "source:actual"],
+          },
+        },
+      ];
+      const rawTraces = `${sampleTraces.map((rec) => JSON.stringify(rec)).join("\n")}\n`;
+      yield* fs.writeFileString(traceFilePath, rawTraces);
+
+      for (const invalid of [
+        {},
+        { traceId: "   ", status: "approved" },
+        { traceId: "tucana-cmd-1", status: "invalid" },
+      ]) {
+        const decoded = yield* Effect.result(decodeTucanaFeedbackRequest(invalid));
+        assert.strictEqual(decoded._tag, "Failure");
+      }
+
+      const layerEnv = ConfigProvider.layer(
+        ConfigProvider.fromEnv({
+          env: {
+            HOME: homeDir,
+            TUCANA_HOME: tucanaHome,
+            TUCANA_LAB_URL: "http://127.0.0.1:1",
+          },
+        }),
+      );
+
+      const { handler } = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const layerApp = Layer.mergeAll(
+            ServerHttp.layerTucanaStatusRoute,
+            ServerHttp.layerTucanaTelemetryRoute,
+            ServerHttp.layerTucanaFeedbackRoute,
+          ).pipe(
+            Layer.provideMerge(
+              makeStubAuthLayer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+            ),
+            Layer.provideMerge(ServerConfig.layerTest(cwd, { prefix: "tucana-ct-http-" })),
+            Layer.provideMerge(layerEnv),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          return HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+        }),
+        ({ dispose }) => Effect.promise(() => dispose()),
+      );
+
+      const telemetryRes = yield* Effect.promise(() =>
+        handler(new Request(`http://localhost${TUCANA_TELEMETRY_PATH}`)),
+      );
+      assert.strictEqual(telemetryRes.status, 200);
+      const telemetryBody = (yield* Effect.promise(() => telemetryRes.json())) as {
+        traces: { total: number; autoApproved: number };
+        promptCache: { evaluations: number; hits: number; cachedTokensTotal: number; source: string };
+        feedback: { total: number };
+        recentTraces: Array<{ traceId: string }>;
+      };
+      assert.strictEqual(telemetryBody.traces.total, 2);
+      assert.strictEqual(telemetryBody.traces.autoApproved, 1);
+      assert.strictEqual(telemetryBody.promptCache.evaluations, 1);
+      assert.strictEqual(telemetryBody.promptCache.hits, 1);
+      assert.strictEqual(telemetryBody.promptCache.cachedTokensTotal, 1200);
+      assert.strictEqual(telemetryBody.promptCache.source, "actual");
+      assert.strictEqual(telemetryBody.feedback.total, 0);
+      assert.strictEqual(telemetryBody.recentTraces[0]?.traceId, "tucana-cache-1");
+
+      const badFeedbackRes = yield* Effect.promise(() =>
+        handler(
+          new Request(`http://localhost${TUCANA_FEEDBACK_PATH}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ traceId: "   ", status: "approved" }),
+          }),
+        ),
+      );
+      assert.strictEqual(badFeedbackRes.status, 400);
+
+      const feedbackRes = yield* Effect.promise(() =>
+        handler(
+          new Request(`http://localhost${TUCANA_FEEDBACK_PATH}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              traceId: "tucana-cmd-1",
+              status: "approved",
+              notes: "Verified safe git status",
+            }),
+          }),
+        ),
+      );
+      assert.strictEqual(feedbackRes.status, 200);
+      const feedbackBody = (yield* Effect.promise(() => feedbackRes.json())) as {
+        ok: boolean;
+        feedbackFilePath: string;
+        record: { trace_id: string; status: string };
+        telemetry: { feedback: { total: number; approved: number } };
+      };
+      assert.strictEqual(feedbackBody.ok, true);
+      assert.strictEqual(feedbackBody.feedbackFilePath, feedbackFilePath);
+      assert.strictEqual(feedbackBody.record.trace_id, "tucana-cmd-1");
+      assert.strictEqual(feedbackBody.record.status, "approved");
+      assert.strictEqual(feedbackBody.telemetry.feedback.total, 1);
+      assert.strictEqual(feedbackBody.telemetry.feedback.approved, 1);
+
+      const rawTracesAfter = yield* fs.readFileString(traceFilePath);
+      assert.strictEqual(rawTracesAfter, rawTraces);
+
+      const rawFeedback = yield* fs.readFileString(feedbackFilePath);
+      assert.strictEqual(rawFeedback.includes('"trace_id":"tucana-cmd-1"'), true);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+

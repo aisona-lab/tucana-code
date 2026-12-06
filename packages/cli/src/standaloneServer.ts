@@ -5,6 +5,7 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { parseDecisionTraceLine } from "@tucana/jev-core";
+import type { FeedbackStatus } from "@tucana/jev-core";
 import {
   connectLocalSystem1,
   DEFAULT_LMSTUDIO_URL,
@@ -13,10 +14,13 @@ import {
   initTucana,
   isSupportedCurrency,
   readBudgetState,
+  readControlTowerSnapshot,
   readTucanaConfig,
+  recordTraceFeedback,
   resolveDefaultBudgetPath,
   resolveDefaultClaudeSettingsPath,
   resolveDefaultConfigPath,
+  resolveDefaultFeedbackPath,
   resolveDefaultTracePath,
   runDoctor,
   setBudgetPolicy,
@@ -48,6 +52,7 @@ interface ResolvedPaths {
   readonly configFilePath: string;
   readonly budgetFilePath: string;
   readonly traceFilePath: string;
+  readonly feedbackFilePath: string;
   readonly claudeSettingsPath: string;
 }
 
@@ -56,6 +61,9 @@ function resolvePaths(options?: StandaloneServerOptions): ResolvedPaths {
     options?.tucanaHome?.trim() ||
     process.env.TUCANA_HOME?.trim() ||
     NodePath.join(NodeOS.homedir(), ".tucana-code");
+  const traceFilePath = options?.tucanaHome
+    ? NodePath.join(tucanaHome, "traces", "decision-trace.jsonl")
+    : resolveDefaultTracePath();
   return {
     tucanaHome,
     configFilePath: options?.tucanaHome
@@ -64,9 +72,8 @@ function resolvePaths(options?: StandaloneServerOptions): ResolvedPaths {
     budgetFilePath: options?.tucanaHome
       ? NodePath.join(tucanaHome, "budget.json")
       : resolveDefaultBudgetPath(),
-    traceFilePath: options?.tucanaHome
-      ? NodePath.join(tucanaHome, "traces", "decision-trace.jsonl")
-      : resolveDefaultTracePath(),
+    traceFilePath,
+    feedbackFilePath: resolveDefaultFeedbackPath(traceFilePath),
     claudeSettingsPath: options?.claudeSettingsPath?.trim() || resolveDefaultClaudeSettingsPath(),
   };
 }
@@ -291,8 +298,8 @@ function renderStandaloneHtml(): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tucana Code - Local Safety &amp; Cost Cockpit</title>
   <style>
-    :root {
-      color-scheme: light dark;
+    :root, :root[data-theme="light"] {
+      color-scheme: light;
       --bg: #F4EEE3;
       --surface: #FFFDF8;
       --surface-muted: #EFE6D6;
@@ -306,21 +313,20 @@ function renderStandaloneHtml(): string {
       --warn: #B86B11;
       --bad: #B9382C;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0B101B;
-        --surface: #131C2E;
-        --surface-muted: #1A253B;
-        --border: #2A3752;
-        --fg: #F3EDE2;
-        --fg-muted: #9BA7BC;
-        --accent: #E8C55A;
-        --accent-fg: #0B101B;
-        --gold: #E8C55A;
-        --ok: #3FC48B;
-        --warn: #F0A340;
-        --bad: #F26B5E;
-      }
+    :root[data-theme="space"] {
+      color-scheme: dark;
+      --bg: #0B101B;
+      --surface: #131C2E;
+      --surface-muted: #1A253B;
+      --border: #2A3752;
+      --fg: #F3EDE2;
+      --fg-muted: #9BA7BC;
+      --accent: #E8C55A;
+      --accent-fg: #0B101B;
+      --gold: #E8C55A;
+      --ok: #3FC48B;
+      --warn: #F0A340;
+      --bad: #F26B5E;
     }
     * { box-sizing: border-box; }
     body {
@@ -359,6 +365,29 @@ function renderStandaloneHtml(): string {
       border: 1px solid var(--border);
       background: var(--surface);
     }
+    .theme-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .theme-btn {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .theme-btn[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -371,6 +400,37 @@ function renderStandaloneHtml(): string {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
+    }
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .metric-cell {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--bg);
+    }
+    .metric-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-muted);
+    }
+    .metric-value {
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+    .metric-sub {
+      font-size: 12px;
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
     }
     .option-card {
       border: 1px solid var(--border);
@@ -420,6 +480,11 @@ function renderStandaloneHtml(): string {
       font-size: 13px;
       cursor: pointer;
     }
+    .btn-xs {
+      padding: 3px 8px;
+      font-size: 11px;
+      border-radius: 6px;
+    }
     .btn-primary {
       background: var(--accent);
       color: var(--accent-fg);
@@ -467,7 +532,8 @@ function renderStandaloneHtml(): string {
       margin-top: 12px;
     }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .feedback-actions { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .hidden { display: none; }
   </style>
 </head>
@@ -481,6 +547,10 @@ function renderStandaloneHtml(): string {
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="theme-switch" role="group" aria-label="Theme">
+          <button class="theme-btn" data-theme-switch="light" aria-pressed="true" type="button">Light</button>
+          <button class="theme-btn" data-theme-switch="space" aria-pressed="false" type="button">Space</button>
+        </div>
         <span class="badge" id="status-pill">Loading...</span>
         <button class="btn" id="reopen-wizard-btn" type="button">Setup Wizard</button>
       </div>
@@ -602,17 +672,54 @@ function renderStandaloneHtml(): string {
       </div>
     </div>
 
+    <div class="card" id="control-tower-strip">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0;">Control Tower Metrics</h2>
+          <p class="muted" style="margin:2px 0 0;">Observed local telemetry only (never synthetic). Feedback writes to <code>feedback.jsonl</code>.</p>
+        </div>
+        <span class="badge" id="ct-feedback-pill">Feedback: 0</span>
+      </div>
+      <div class="metrics-strip">
+        <div class="metric-cell">
+          <div class="metric-label">Cache &amp; Compaction</div>
+          <div class="metric-value" id="ct-cache-val">No traces yet</div>
+          <div class="metric-sub" id="ct-cache-sub">0 evals</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Noul Loop Cuts</div>
+          <div class="metric-value" id="ct-loop-val">No traces yet</div>
+          <div class="metric-sub" id="ct-loop-sub">0 evals</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Verifiers</div>
+          <div class="metric-value" id="ct-verifier-val">No traces yet</div>
+          <div class="metric-sub" id="ct-verifier-sub">0 runs</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Choice Router</div>
+          <div class="metric-value" id="ct-router-val">No traces yet</div>
+          <div class="metric-sub" id="ct-router-sub">0 routes</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">System 1 &amp; Sandbox</div>
+          <div class="metric-value" id="ct-s1-sandbox-val">No traces yet</div>
+          <div class="metric-sub" id="ct-s1-sandbox-sub">0 evals</div>
+        </div>
+      </div>
+    </div>
+
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
         <h2>Recent Local Decision Traces</h2>
         <button class="btn" id="refresh-btn" type="button">Refresh</button>
       </div>
       <table>
         <thead>
-          <tr><th>Time</th><th>Engine</th><th>Verdict</th><th>Command</th></tr>
+          <tr><th>Time</th><th>Schema</th><th>Engine</th><th>Verdict</th><th>Summary</th><th>Feedback</th></tr>
         </thead>
         <tbody id="traces-body">
-          <tr><td colspan="4" class="muted">No traces recorded yet.</td></tr>
+          <tr><td colspan="6" class="muted">No traces recorded yet.</td></tr>
         </tbody>
       </table>
     </div>
@@ -620,10 +727,20 @@ function renderStandaloneHtml(): string {
 
   <script>
     const ONBOARDING_KEY = "tucana_onboarding_completed";
+    const THEME_KEY = "tucana_theme";
     let currentStep = 1;
     let selectedModeKey = "dry-run";
     let selectedS1Preset = "lmstudio";
     let statusCache = null;
+
+    function applyTheme(nextTheme) {
+      const normalized = nextTheme === "space" ? "space" : "light";
+      document.documentElement.dataset.theme = normalized;
+      localStorage.setItem(THEME_KEY, normalized);
+      document.querySelectorAll("[data-theme-switch]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.themeSwitch === normalized));
+      });
+    }
 
     function showFeedback(message, isError = false) {
       const el = document.getElementById("wizard-feedback");
@@ -710,36 +827,148 @@ function renderStandaloneHtml(): string {
       document.getElementById("onboarding-wizard").classList.toggle("hidden", completed);
     }
 
-    async function loadTraces() {
-      const payload = await apiJson("/api/tucana/traces");
+    function renderTelemetry(telemetry) {
+      const pc = telemetry.promptCache;
+      const dc = telemetry.diffCompaction;
+      if (pc.evaluations === 0 && dc.evaluations === 0) {
+        document.getElementById("ct-cache-val").textContent = "No traces yet";
+        document.getElementById("ct-cache-sub").textContent = "0 cache/compaction evals";
+      } else {
+        document.getElementById("ct-cache-val").textContent =
+          Math.round(pc.hitRate * 100) + "% hit (" + pc.source + ")";
+        document.getElementById("ct-cache-sub").textContent =
+          pc.cachedTokensTotal + " cached tok | " + dc.tokensSavedEstimate + " diff saved";
+      }
+
+      const lb = telemetry.loopBreaker;
+      if (lb.evaluations === 0) {
+        document.getElementById("ct-loop-val").textContent = "No traces yet";
+        document.getElementById("ct-loop-sub").textContent = "0 evaluations";
+      } else {
+        document.getElementById("ct-loop-val").textContent = String(lb.loopsCaught) + " cuts";
+        document.getElementById("ct-loop-sub").textContent =
+          lb.reorientations + " reorient | " + lb.halts + " halt";
+      }
+
+      const vf = telemetry.verifiers;
+      if (vf.total === 0) {
+        document.getElementById("ct-verifier-val").textContent = "No traces yet";
+        document.getElementById("ct-verifier-sub").textContent = "0 verifier runs";
+      } else {
+        document.getElementById("ct-verifier-val").textContent =
+          vf.passed + "P / " + vf.failed + "F / " + vf.skippedMissingTool + "S";
+        document.getElementById("ct-verifier-sub").textContent =
+          "System 0 blocked: " + vf.blockedSystem0;
+      }
+
+      const rt = telemetry.router;
+      if (rt.total === 0) {
+        document.getElementById("ct-router-val").textContent = "No traces yet";
+        document.getElementById("ct-router-sub").textContent = "0 routed tasks";
+      } else {
+        document.getElementById("ct-router-val").textContent =
+          rt.local + "L / " + rt.economy + "E / " + rt.frontier + "F";
+        document.getElementById("ct-router-sub").textContent =
+          "single: " + rt.singleAgentCount + " | orch: " + rt.orchestratorWorkerCount;
+      }
+
+      const s1 = telemetry.system1;
+      const sb = telemetry.sandbox;
+      if (s1.evaluations === 0 && sb.evaluations === 0) {
+        document.getElementById("ct-s1-sandbox-val").textContent = "No traces yet";
+        document.getElementById("ct-s1-sandbox-sub").textContent = "0 S1/sandbox evals";
+      } else {
+        document.getElementById("ct-s1-sandbox-val").textContent =
+          "S1: " + s1.evaluations + " | SB: " + sb.sandboxedRuns;
+        document.getElementById("ct-s1-sandbox-sub").textContent =
+          "fb " + s1.fallbacks + " / fs " + s1.failSafeOverrides + " | sb blocked " + sb.blockedRuns;
+      }
+
+      const fb = telemetry.feedback;
+      document.getElementById("ct-feedback-pill").textContent =
+        "Feedback: " + fb.total + " (A:" + fb.approved + " O:" + fb.overridden + " C:" + fb.correctedLabel + ")";
+
       const tbody = document.getElementById("traces-body");
       tbody.innerHTML = "";
-      if (!payload.traces || payload.traces.length === 0) {
+      if (!telemetry.recentTraces || telemetry.recentTraces.length === 0) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = 4;
+        td.colSpan = 6;
         td.className = "muted";
         td.textContent = "No traces recorded yet.";
         tr.appendChild(td);
         tbody.appendChild(tr);
         return;
       }
-      for (const item of payload.traces) {
+
+      const byTraceId = telemetry.feedbackByTraceId || {};
+      for (const item of telemetry.recentTraces) {
         const tr = document.createElement("tr");
         const timeTd = document.createElement("td");
         timeTd.textContent = (item.timestamp || "").slice(11, 19);
+        const schemaTd = document.createElement("td");
+        schemaTd.textContent = item.schemaName || "";
         const engTd = document.createElement("td");
         engTd.textContent = item.engine || "";
         const decTd = document.createElement("td");
-        decTd.textContent = item.verdict || item.decision || "";
-        const cmdTd = document.createElement("td");
+        decTd.textContent = item.verdict || "";
+        const sumTd = document.createElement("td");
         const code = document.createElement("code");
-        code.textContent = item.command || "";
-        cmdTd.appendChild(code);
-        tr.append(timeTd, engTd, decTd, cmdTd);
+        code.textContent = item.summary || "";
+        sumTd.appendChild(code);
+
+        const fbTd = document.createElement("td");
+        const wrap = document.createElement("div");
+        wrap.className = "feedback-actions";
+        const currentFb = byTraceId[item.traceId];
+        if (currentFb) {
+          const tag = document.createElement("span");
+          tag.className = "badge";
+          tag.textContent = currentFb;
+          wrap.appendChild(tag);
+        }
+        const approveBtn = document.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "btn btn-xs";
+        approveBtn.textContent = "Approve";
+        approveBtn.addEventListener("click", () => submitTraceFeedback(item.traceId, "approved"));
+        const overrideBtn = document.createElement("button");
+        overrideBtn.type = "button";
+        overrideBtn.className = "btn btn-xs";
+        overrideBtn.textContent = "Override";
+        overrideBtn.addEventListener("click", () => submitTraceFeedback(item.traceId, "overridden"));
+        wrap.append(approveBtn, overrideBtn);
+        fbTd.appendChild(wrap);
+
+        tr.append(timeTd, schemaTd, engTd, decTd, sumTd, fbTd);
         tbody.appendChild(tr);
       }
     }
+
+    async function loadTelemetry() {
+      const telemetry = await apiJson("/api/tucana/telemetry");
+      renderTelemetry(telemetry);
+    }
+
+    async function submitTraceFeedback(traceId, status) {
+      try {
+        const res = await apiJson("/api/tucana/feedback", {
+          method: "POST",
+          body: JSON.stringify({ traceId, status }),
+        });
+        if (res.telemetry) {
+          renderTelemetry(res.telemetry);
+        } else {
+          await loadTelemetry();
+        }
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    }
+
+    document.querySelectorAll("[data-theme-switch]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeSwitch));
+    });
 
     document.querySelectorAll(".step-pill").forEach((pill) => {
       pill.addEventListener("click", () => renderStep(Number(pill.dataset.step)));
@@ -853,11 +1082,12 @@ function renderStandaloneHtml(): string {
 
     document.getElementById("refresh-btn").addEventListener("click", () => {
       loadStatus();
-      loadTraces();
+      loadTelemetry();
     });
 
+    applyTheme(localStorage.getItem(THEME_KEY) || "light");
     renderStep(1);
-    Promise.all([loadStatus(), loadTraces()]).catch((err) => showFeedback(err.message, true));
+    Promise.all([loadStatus(), loadTelemetry()]).catch((err) => showFeedback(err.message, true));
   </script>
 </body>
 </html>
@@ -920,6 +1150,62 @@ export async function startStandaloneWebServer(
       if (method === "GET" && pathname === "/api/tucana/traces") {
         const traces = await readRecentTraces(paths.traceFilePath, 25);
         sendJson(response, 200, { traces });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/tucana/telemetry") {
+        const budgetState = await readBudgetState(paths.budgetFilePath);
+        const rawLimit = requestUrl.searchParams.get("limit");
+        const limit =
+          rawLimit !== null && /^\d+$/.test(rawLimit) ? Math.min(200, Number(rawLimit)) : undefined;
+        const snapshot = await readControlTowerSnapshot({
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          currency: budgetState.currency,
+          ...(limit !== undefined ? { limit } : {}),
+        });
+        sendJson(response, 200, snapshot);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tucana/feedback") {
+        const body = await readJsonBody(request);
+        const traceId = typeof body.traceId === "string" ? body.traceId.trim() : "";
+        if (!traceId) {
+          sendJson(response, 400, { error: "traceId must be a non-empty string." });
+          return;
+        }
+        const status = body.status;
+        if (status !== "approved" && status !== "overridden" && status !== "corrected_label") {
+          sendJson(response, 400, {
+            error: "status must be one of approved, overridden, or corrected_label.",
+          });
+          return;
+        }
+        if (body.notes !== undefined && typeof body.notes !== "string") {
+          sendJson(response, 400, { error: "notes must be a string." });
+          return;
+        }
+        const saved = await recordTraceFeedback({
+          traceId,
+          status: status as FeedbackStatus,
+          ...(body.correctedLabel !== undefined ? { correctedLabel: body.correctedLabel } : {}),
+          ...(typeof body.notes === "string" ? { notes: body.notes } : {}),
+          feedbackFilePath: paths.feedbackFilePath,
+          traceFilePath: paths.traceFilePath,
+        });
+        const budgetState = await readBudgetState(paths.budgetFilePath);
+        const telemetry = await readControlTowerSnapshot({
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          currency: budgetState.currency,
+        });
+        sendJson(response, 200, {
+          ok: true,
+          feedbackFilePath: saved.feedbackFilePath,
+          record: saved.record,
+          telemetry,
+        });
         return;
       }
 

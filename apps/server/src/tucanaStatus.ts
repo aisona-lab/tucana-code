@@ -10,9 +10,18 @@ import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 
+import {
+  readControlTowerSnapshot,
+  recordTraceFeedback,
+  type ControlTowerSnapshot,
+  type RecordTraceFeedbackResult,
+} from "@tucana/guardian";
+
 export const TUCANA_STATUS_PATH = "/api/tucana/status";
 export const TUCANA_BUDGET_PATH = "/api/tucana/budget";
 export const TUCANA_MODE_PATH = "/api/tucana/mode";
+export const TUCANA_TELEMETRY_PATH = "/api/tucana/telemetry";
+export const TUCANA_FEEDBACK_PATH = "/api/tucana/feedback";
 export const DEFAULT_TUCANA_LAB_URL = "http://127.0.0.1:3774";
 export const DEFAULT_LAB_PROBE_TIMEOUT_MS = 300;
 
@@ -36,8 +45,19 @@ export type TucanaSystem0Mode = Schema.Schema.Type<typeof TucanaSystem0ModeSchem
 export const TucanaGuardianProfileSchema = Schema.Literals(["balanced", "strict"]);
 export type TucanaGuardianProfile = Schema.Schema.Type<typeof TucanaGuardianProfileSchema>;
 
+export const TucanaFeedbackStatusSchema = Schema.Literals([
+  "approved",
+  "overridden",
+  "corrected_label",
+]);
+export type TucanaFeedbackStatus = Schema.Schema.Type<typeof TucanaFeedbackStatusSchema>;
+
 const NonNegativeFiniteLimitSchema = Schema.NullOr(
   Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+);
+
+const isNonBlankTraceId = Schema.makeFilter(
+  (value: string) => value.trim().length > 0 || "traceId must be a non-blank string.",
 );
 
 export const TucanaBudgetUpdateRequestSchema = Schema.Struct({
@@ -53,12 +73,28 @@ export const TucanaModeUpdateRequestSchema = Schema.Struct({
 });
 export type TucanaModeUpdateRequest = Schema.Schema.Type<typeof TucanaModeUpdateRequestSchema>;
 
+export const TucanaFeedbackRequestSchema = Schema.Struct({
+  traceId: Schema.String.check(isNonBlankTraceId),
+  status: TucanaFeedbackStatusSchema,
+  correctedLabel: Schema.optional(Schema.Unknown),
+  notes: Schema.optional(Schema.String),
+});
+export type TucanaFeedbackRequest = Schema.Schema.Type<typeof TucanaFeedbackRequestSchema>;
+
 export const decodeTucanaBudgetUpdateRequest = Schema.decodeUnknownEffect(
   TucanaBudgetUpdateRequestSchema,
 );
 export const decodeTucanaModeUpdateRequest = Schema.decodeUnknownEffect(
   TucanaModeUpdateRequestSchema,
 );
+export const decodeTucanaFeedbackRequest = Schema.decodeUnknownEffect(
+  TucanaFeedbackRequestSchema,
+);
+
+export class TucanaControlTowerError extends Schema.TaggedError<TucanaControlTowerError>()(
+  "TucanaControlTowerError",
+  { cause: Schema.Defect() },
+) {}
 
 const DEFAULT_FX_RATES: Readonly<Record<LocalCurrency, number>> = {
   USD: 1.0,
@@ -695,3 +731,63 @@ export const updateTucanaMode = Effect.fn("tucanaStatus.updateTucanaMode")(funct
 
   return yield* readTucanaStatus(options);
 });
+
+export interface ReadTucanaTelemetryOptions extends ReadTucanaStatusOptions {
+  readonly limit?: number;
+  readonly currency?: LocalCurrency;
+}
+
+export interface TucanaFeedbackResponse {
+  readonly ok: true;
+  readonly feedbackFilePath: string;
+  readonly record: RecordTraceFeedbackResult["record"];
+  readonly telemetry: ControlTowerSnapshot;
+}
+
+export const readTucanaTelemetry = Effect.fn("tucanaStatus.readTucanaTelemetry")(function* (
+  options?: ReadTucanaTelemetryOptions,
+) {
+  const paths = yield* resolveTucanaPaths(options);
+  const todayUtcDay = options?.todayUtcDay ?? DateTime.formatIsoDateUtc(yield* DateTime.now);
+  const rawBudget = yield* readFileStringOrNull(paths.budgetPath);
+  const parsedBudget = rawBudget !== null ? parseTucanaBudgetStatus(rawBudget, todayUtcDay) : null;
+  const currency = options?.currency ?? parsedBudget?.currency ?? "USD";
+
+  return yield* Effect.tryPromise({
+    try: () =>
+      readControlTowerSnapshot({
+        traceFilePath: paths.tracePath,
+        currency,
+        ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      }),
+    catch: (cause) => new TucanaControlTowerError({ cause }),
+  });
+});
+
+export const recordTucanaFeedback = Effect.fn("tucanaStatus.recordTucanaFeedback")(function* (
+  input: TucanaFeedbackRequest,
+  options?: ReadTucanaTelemetryOptions,
+) {
+  const paths = yield* resolveTucanaPaths(options);
+  const reviewedAt = DateTime.formatIso(yield* DateTime.now);
+  const saved = yield* Effect.tryPromise({
+    try: () =>
+      recordTraceFeedback({
+        traceId: input.traceId.trim(),
+        status: input.status,
+        ...(input.correctedLabel !== undefined ? { correctedLabel: input.correctedLabel } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        traceFilePath: paths.tracePath,
+        reviewedAt,
+      }),
+    catch: (cause) => new TucanaControlTowerError({ cause }),
+  });
+  const telemetry = yield* readTucanaTelemetry(options);
+  return {
+    ok: true,
+    feedbackFilePath: saved.feedbackFilePath,
+    record: saved.record,
+    telemetry,
+  } satisfies TucanaFeedbackResponse;
+});
+

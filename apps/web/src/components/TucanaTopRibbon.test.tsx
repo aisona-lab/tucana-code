@@ -75,6 +75,9 @@ import {
   useTucanaStatusStore,
   type LocalCurrency,
   type TucanaBudgetUpdateRequest,
+  type TucanaControlTowerSnapshot,
+  type TucanaFeedbackStatus,
+  type TucanaFeedbackSubmitRequest,
   type TucanaModeUpdateRequest,
   type TucanaStatus,
 } from "../state/tucanaStatusStore";
@@ -112,6 +115,7 @@ function makeServerHarness(initial?: {
     system0: initial?.system0 ?? ("dry-run" as "active" | "dry-run"),
     profile: initial?.profile ?? ("balanced" as "balanced" | "strict"),
   };
+  const feedbackByTraceId: Record<string, TucanaFeedbackStatus> = {};
 
   const buildStatus = (): TucanaStatus => {
     const formattedDailySpend = formatLocal(state.todaySpendUsd, state.currency);
@@ -140,6 +144,89 @@ function makeServerHarness(initial?: {
     };
   };
 
+  const buildTelemetry = (): TucanaControlTowerSnapshot => {
+    const statuses = Object.values(feedbackByTraceId);
+    return {
+      currency: state.currency,
+      traceFile: "/tmp/tucana/decision-trace.jsonl",
+      traces: {
+        total: 4,
+        autoApproved: 2,
+        blocked: 1,
+        escalated: 1,
+        killSwitchStops: 0,
+        totalCostUsd: 0.01,
+        formattedTotalCost: formatLocal(0.01, state.currency),
+      },
+      promptCache: {
+        evaluations: 2,
+        hits: 2,
+        misses: 0,
+        hitRate: 1,
+        cachedTokensTotal: 1800,
+        uncachedTokensTotal: 200,
+        source: "actual",
+      },
+      diffCompaction: {
+        evaluations: 1,
+        compactionsTriggered: 1,
+        tokensSavedEstimate: 640,
+      },
+      loopBreaker: {
+        evaluations: 2,
+        reorientations: 1,
+        halts: 0,
+        loopsCaught: 1,
+      },
+      router: {
+        total: 2,
+        local: 1,
+        economy: 1,
+        frontier: 0,
+        singleAgentCount: 2,
+        orchestratorWorkerCount: 0,
+      },
+      verifiers: {
+        total: 2,
+        passed: 1,
+        failed: 0,
+        skippedMissingTool: 1,
+        blockedSystem0: 0,
+      },
+      system1: {
+        evaluations: 1,
+        fallbacks: 0,
+        failSafeOverrides: 1,
+      },
+      sandbox: {
+        evaluations: 1,
+        sandboxedRuns: 1,
+        blockedRuns: 0,
+      },
+      feedback: {
+        file: "/tmp/tucana/feedback.jsonl",
+        total: statuses.length,
+        approved: statuses.filter((s) => s === "approved").length,
+        overridden: statuses.filter((s) => s === "overridden").length,
+        correctedLabel: statuses.filter((s) => s === "corrected_label").length,
+      },
+      feedbackByTraceId: { ...feedbackByTraceId },
+      recentTraces: [
+        {
+          traceId: "tucana-cmd-1",
+          timestamp: "2026-12-06T09:00:00.000Z",
+          schemaName: "bash_command_safety",
+          primitive: "noul",
+          engine: "system0",
+          verdict: "allow",
+          summary: "git status",
+          latencyMs: 0.25,
+          costUsd: 0,
+        },
+      ],
+    };
+  };
+
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const rawUrl =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -151,6 +238,37 @@ function makeServerHarness(initial?: {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
+    }
+
+    if (pathname === "/api/tucana/telemetry" && method === "GET") {
+      return new Response(JSON.stringify(buildTelemetry()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (pathname === "/api/tucana/feedback" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Partial<TucanaFeedbackSubmitRequest>;
+      if (
+        typeof body.traceId !== "string" ||
+        body.traceId.trim().length === 0 ||
+        (body.status !== "approved" &&
+          body.status !== "overridden" &&
+          body.status !== "corrected_label")
+      ) {
+        return new Response(JSON.stringify({ error: "Invalid feedback payload" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      feedbackByTraceId[body.traceId] = body.status;
+      return new Response(
+        JSON.stringify({ ok: true, telemetry: buildTelemetry() }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }
 
     if (pathname === "/api/tucana/budget" && method === "POST") {
@@ -370,4 +488,45 @@ describe("TucanaTopRibbon & interactive Tucana telemetry store", () => {
     expect(html).toContain("Light");
     expect(html).toContain("Space");
   });
+
+  it("renders Control Tower trigger in ribbon, refreshes observed telemetry, and submits separated feedback", async () => {
+    const harness = makeServerHarness({ currency: "USD" });
+    vi.spyOn(globalThis, "fetch").mockImplementation(harness.fetchMock as typeof fetch);
+
+    await useTucanaStatusStore.getState().refreshStatus();
+    const initialHtml = renderToStaticMarkup(<TucanaTopRibbon />);
+    expect(initialHtml).toContain('data-slot="tucana-control-tower-trigger"');
+    expect(initialHtml).toContain("Control Tower");
+    expect(initialHtml).toContain('data-trace-count="14"');
+
+    const telemetry = await useTucanaStatusStore.getState().refreshTelemetry();
+    expect(telemetry?.traces.total).toBe(4);
+    expect(telemetry?.promptCache.cachedTokensTotal).toBe(1800);
+    expect(telemetry?.promptCache.source).toBe("actual");
+    expect(telemetry?.diffCompaction.tokensSavedEstimate).toBe(640);
+    expect(telemetry?.loopBreaker.loopsCaught).toBe(1);
+    expect(telemetry?.verifiers.skippedMissingTool).toBe(1);
+    expect(telemetry?.router.singleAgentCount).toBe(2);
+    expect(telemetry?.system1.failSafeOverrides).toBe(1);
+    expect(telemetry?.sandbox.sandboxedRuns).toBe(1);
+
+    const feedbackRes = await useTucanaStatusStore.getState().submitFeedback({
+      traceId: "tucana-cmd-1",
+      status: "approved",
+    });
+    expect(feedbackRes.ok).toBe(true);
+    if (feedbackRes.ok) {
+      expect(feedbackRes.telemetry.feedback.total).toBe(1);
+      expect(feedbackRes.telemetry.feedback.approved).toBe(1);
+      expect(feedbackRes.telemetry.feedbackByTraceId["tucana-cmd-1"]).toBe("approved");
+    }
+
+    const badFeedback = await useTucanaStatusStore.getState().submitFeedback({
+      traceId: "   ",
+      status: "approved",
+    });
+    expect(badFeedback.ok).toBe(false);
+    expect(useTucanaStatusStore.getState().feedbackError).toContain("Invalid feedback payload");
+  });
 });
+

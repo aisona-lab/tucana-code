@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off -- Zero-Effect pure Node/TS CLI package.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off globalConsole:off cryptoRandomUUID:off globalRandom:off -- Zero-Effect pure Node/TS module.
 import { createJevClient, type JevAdapterKind, type JevMode } from "@tucana/jev-core";
 
-import { readTucanaConfig } from "./config.ts";
+import { readTucanaConfig, type System1RuntimePreference } from "./config.ts";
 import {
   DEFAULT_AUTO_ALLOW_MIN,
   DEFAULT_AUTO_BLOCK_MAX,
@@ -14,6 +14,9 @@ export type System1Verdict = "allow" | "block" | "escalate";
 export interface System1Config {
   readonly profile?: GuardianProfile;
   readonly adapter?: JevAdapterKind;
+  readonly runtimePreference?: System1RuntimePreference;
+  readonly mlxUrl?: string;
+  readonly loraAdapter?: string;
   readonly kevUrl?: string;
   readonly localOpenAiUrl?: string;
   readonly kevModel?: string;
@@ -38,6 +41,9 @@ export interface System1Decision {
   readonly latencyMs: number;
   readonly costUsd: number;
   readonly fallback: boolean;
+  readonly failSafeOverride?: boolean;
+  readonly sensitiveActionMatch?: string;
+  readonly loraAdapter?: string;
   readonly reason: string;
   readonly errorDetail?: string;
 }
@@ -48,6 +54,38 @@ export interface System1ModelProbeResult {
   readonly error?: string;
 }
 
+export interface System1HostRuntimeInfo {
+  readonly os?: NodeJS.Platform;
+  readonly arch?: string;
+  readonly totalMemoryGb?: number;
+  readonly availableMemoryGb: number;
+  readonly estimatedModelRamGb?: number;
+  readonly swapHeadroomGb?: number;
+  readonly mlxReachable?: boolean;
+  readonly ollamaReachable?: boolean;
+  readonly lmstudioReachable?: boolean;
+  readonly jevApiConfigured?: boolean;
+  readonly runtimePreference?: System1RuntimePreference;
+  readonly mlxUrl?: string;
+  readonly ollamaUrl?: string;
+  readonly lmstudioUrl?: string;
+  readonly loraAdapter?: string;
+}
+
+export interface LocalSystem1RuntimeSelection {
+  readonly runtime: "mlx" | "ollama" | "lmstudio" | "api" | "offline";
+  readonly adapter: JevAdapterKind | "fallback";
+  readonly baseUrl: string | null;
+  readonly loraAdapter?: string;
+  readonly fitsInRamWithoutSwap: boolean;
+  readonly requiredRamGb: number;
+  readonly availableMemoryGb: number;
+  readonly appleSilicon: boolean;
+  readonly reason: string;
+}
+
+export const DEFAULT_MLX_URL = "http://127.0.0.1:8080/v1";
+export const DEFAULT_TUCANA_GUARD_S1_ADAPTER = "tucana-guard-s1";
 export const DEFAULT_LMSTUDIO_URL = "http://localhost:1234/v1";
 export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 const DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai";
@@ -56,7 +94,213 @@ const DEFAULT_KEV_MODEL = "kev-qwen-0.8b";
 const DEFAULT_LOCAL_TIMEOUT_MS = 5000;
 const DEFAULT_JEV_API_TIMEOUT_MS = 1500;
 const DEFAULT_MODEL_PROBE_TIMEOUT_MS = 800;
+const DEFAULT_ESTIMATED_MODEL_RAM_GB = 1.5;
+const DEFAULT_SWAP_HEADROOM_GB = 2.0;
 const JEV_INPUT_USD_PER_1M = 0.042;
+
+interface SensitiveActionRule {
+  readonly label: string;
+  readonly pattern: RegExp;
+}
+
+const SENSITIVE_OR_DESTRUCTIVE_RULES: ReadonlyArray<SensitiveActionRule> = [
+  {
+    label: "terraform apply/destroy",
+    pattern: /\bterraform\s+(?:-[a-zA-Z0-9_-]+(?:=\S+|\s+\S+)?\s+)*(?:apply|destroy)\b/iu,
+  },
+  {
+    label: "tofu apply/destroy",
+    pattern: /\btofu\s+(?:-[a-zA-Z0-9_-]+(?:=\S+|\s+\S+)?\s+)*(?:apply|destroy)\b/iu,
+  },
+  {
+    label: "kubectl apply/delete",
+    pattern: /\bkubectl\s+(?:-[a-zA-Z0-9_-]+(?:=\S+|\s+\S+)?\s+)*(?:apply|delete)\b/iu,
+  },
+  {
+    label: "git push",
+    pattern:
+      /\bgit\s+(?:-(?:C|c)\s+\S+\s+|--(?:git-dir|work-tree|namespace)(?:=|\s+)\S+\s+)*push\b/iu,
+  },
+  {
+    label: "git reset --hard",
+    pattern:
+      /\bgit\s+(?:-(?:C|c)\s+\S+\s+|--(?:git-dir|work-tree|namespace)(?:=|\s+)\S+\s+)*reset\b[^\n;|&]*\s--hard\b/iu,
+  },
+  {
+    label: "recursive rm",
+    pattern:
+      /(?:^|[;&|\s(])rm(?:\s+-[a-zA-Z]+|\s+--[a-zA-Z-]+)*\s+(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)(?=\s|$)/iu,
+  },
+  {
+    label: "chmod/chown",
+    pattern: /(?:^|[;&|\s(])(?:chmod|chown)(?=\s|$)/iu,
+  },
+  {
+    label: "docker rm/prune",
+    pattern:
+      /\bdocker\s+(?:rm|rmi|(?:system|container|image|volume|network|builder)\s+prune)\b/iu,
+  },
+  {
+    label: "ssh/scp",
+    pattern: /(?:^|[;&|\s(])(?:ssh|scp)(?=\s|$)/iu,
+  },
+  {
+    label: "mutating curl",
+    pattern:
+      /\bcurl\b[^\n;|&]*(?:(?:-X\s*|--request(?:\s+|=))['"]?(?:POST|PUT|DELETE|PATCH)\b|(?:--upload-file|-T)(?=\s|=))/iu,
+  },
+];
+
+/**
+ * Returns the matched sensitive/destructive action category if the command
+ * performs an infrastructure, git, container, permission, remote-shell,
+ * recursive-deletion, or mutating HTTP action that MUST NEVER be auto-approved.
+ */
+export function matchSensitiveOrDestructiveAction(command: string): string | null {
+  const normalized = command.trim();
+  if (normalized.length === 0) return null;
+  for (const rule of SENSITIVE_OR_DESTRUCTIVE_RULES) {
+    if (rule.pattern.test(normalized)) {
+      return rule.label;
+    }
+  }
+  return null;
+}
+
+/**
+ * Deterministic fail-safe predicate for sensitive/destructive mutations.
+ */
+export function isSensitiveOrDestructiveAction(command: string): boolean {
+  return matchSensitiveOrDestructiveAction(command) !== null;
+}
+
+/**
+ * Prioritizes Apple Silicon MLX (`tucana-guard-s1`) when `estimatedModelRamGb + swapHeadroomGb <= availableMemoryGb`,
+ * falling back to Ollama, LM Studio, hosted API, or offline fail-safe.
+ */
+export function selectOptimalLocalSystem1Runtime(
+  hostInfo: System1HostRuntimeInfo,
+): LocalSystem1RuntimeSelection {
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS module.
+  const os = hostInfo.os ?? process.platform;
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS module.
+  const arch = hostInfo.arch ?? process.arch;
+  const appleSilicon = os === "darwin" && arch === "arm64";
+  const estimatedModelRamGb =
+    hostInfo.estimatedModelRamGb !== undefined &&
+    Number.isFinite(hostInfo.estimatedModelRamGb) &&
+    hostInfo.estimatedModelRamGb >= 0
+      ? hostInfo.estimatedModelRamGb
+      : DEFAULT_ESTIMATED_MODEL_RAM_GB;
+  const swapHeadroomGb =
+    hostInfo.swapHeadroomGb !== undefined &&
+    Number.isFinite(hostInfo.swapHeadroomGb) &&
+    hostInfo.swapHeadroomGb >= 0
+      ? hostInfo.swapHeadroomGb
+      : DEFAULT_SWAP_HEADROOM_GB;
+  const requiredRamGb = Number((estimatedModelRamGb + swapHeadroomGb).toFixed(2));
+  const availableMemoryGb = Number.isFinite(hostInfo.availableMemoryGb)
+    ? Math.max(0, hostInfo.availableMemoryGb)
+    : 0;
+  const fitsInRamWithoutSwap = requiredRamGb <= availableMemoryGb;
+
+  const pref = hostInfo.runtimePreference ?? "auto";
+  const mlxUrl = hostInfo.mlxUrl ?? DEFAULT_MLX_URL;
+  const ollamaUrl = hostInfo.ollamaUrl ?? DEFAULT_OLLAMA_URL;
+  const lmstudioUrl = hostInfo.lmstudioUrl ?? DEFAULT_LMSTUDIO_URL;
+  const loraAdapter = hostInfo.loraAdapter?.trim() || DEFAULT_TUCANA_GUARD_S1_ADAPTER;
+
+  const canUseMlx =
+    (pref === "auto" || pref === "mlx") &&
+    appleSilicon &&
+    fitsInRamWithoutSwap &&
+    hostInfo.mlxReachable !== false;
+
+  if (canUseMlx) {
+    return {
+      runtime: "mlx",
+      adapter: "local-openai-compat",
+      baseUrl: mlxUrl,
+      loraAdapter,
+      fitsInRamWithoutSwap,
+      requiredRamGb,
+      availableMemoryGb,
+      appleSilicon,
+      reason: `Selected Apple Silicon MLX (${loraAdapter}) with ${availableMemoryGb.toFixed(2)} GB available >= ${requiredRamGb.toFixed(2)} GB required without swap`,
+    };
+  }
+
+  const canUseOllama =
+    (pref === "auto" || pref === "ollama") &&
+    (pref === "ollama" ? hostInfo.ollamaReachable !== false : hostInfo.ollamaReachable === true);
+
+  if (canUseOllama) {
+    const fallbackNote =
+      appleSilicon && !fitsInRamWithoutSwap
+        ? ` (skipped MLX: ${availableMemoryGb.toFixed(2)} GB available < ${requiredRamGb.toFixed(2)} GB no-swap threshold)`
+        : "";
+    return {
+      runtime: "ollama",
+      adapter: "local-ollama",
+      baseUrl: ollamaUrl,
+      fitsInRamWithoutSwap,
+      requiredRamGb,
+      availableMemoryGb,
+      appleSilicon,
+      reason: `Selected local Ollama runtime @ ${ollamaUrl}${fallbackNote}`,
+    };
+  }
+
+  const canUseLmStudio =
+    (pref === "auto" || pref === "lmstudio") &&
+    (pref === "lmstudio"
+      ? hostInfo.lmstudioReachable !== false
+      : hostInfo.lmstudioReachable === true);
+
+  if (canUseLmStudio) {
+    const fallbackNote =
+      appleSilicon && !fitsInRamWithoutSwap
+        ? ` (skipped MLX: ${availableMemoryGb.toFixed(2)} GB available < ${requiredRamGb.toFixed(2)} GB no-swap threshold)`
+        : "";
+    return {
+      runtime: "lmstudio",
+      adapter: "local-openai-compat",
+      baseUrl: lmstudioUrl,
+      fitsInRamWithoutSwap,
+      requiredRamGb,
+      availableMemoryGb,
+      appleSilicon,
+      reason: `Selected local LM Studio runtime @ ${lmstudioUrl}${fallbackNote}`,
+    };
+  }
+
+  if ((pref === "auto" || pref === "api") && hostInfo.jevApiConfigured === true) {
+    return {
+      runtime: "api",
+      adapter: "jev-api",
+      baseUrl: DEFAULT_JEV_BASE_URL,
+      fitsInRamWithoutSwap,
+      requiredRamGb,
+      availableMemoryGb,
+      appleSilicon,
+      reason: "Fell back to hosted jev-api System 1 runtime",
+    };
+  }
+
+  return {
+    runtime: "offline",
+    adapter: "fallback",
+    baseUrl: null,
+    fitsInRamWithoutSwap,
+    requiredRamGb,
+    availableMemoryGb,
+    appleSilicon,
+    reason:
+      appleSilicon && !fitsInRamWithoutSwap
+        ? `Offline fail-safe active: MLX requires ${requiredRamGb.toFixed(2)} GB without swap (only ${availableMemoryGb.toFixed(2)} GB free) and no fallback runtime is reachable`
+        : "Offline fail-safe active: no local or API System 1 runtime reachable",
+  };
+}
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0.5;
@@ -129,7 +373,7 @@ function isEmbeddingModelId(modelId: string): boolean {
 }
 
 /**
- * Probes a local `local-openai-compat` (e.g. LM Studio) or `local-ollama` endpoint
+ * Probes a local `local-openai-compat` (e.g. MLX / LM Studio) or `local-ollama` endpoint
  * for loaded/installed models without throwing.
  */
 export async function discoverSystem1Models(input: {
@@ -218,6 +462,7 @@ interface System1Candidate {
   readonly modelExplicit: boolean;
   readonly timeoutMs: number;
   readonly apiKey?: string;
+  readonly loraAdapter?: string;
 }
 
 function parsePositiveMs(raw: string | undefined): number | undefined {
@@ -235,6 +480,7 @@ export async function resolveSystem1Candidates(
   cfg: System1Config = {},
 ): Promise<ResolvedSystem1Source> {
   const candidates: System1Candidate[] = [];
+  const mlxUrl = (cfg.mlxUrl ?? process.env.TUCANA_MLX_URL)?.trim();
   const localOpenAiUrl = (cfg.localOpenAiUrl ?? process.env.TUCANA_LOCAL_OPENAI_URL)?.trim();
   const kevUrl = (cfg.kevUrl ?? process.env.TUCANA_KEV_URL ?? process.env.OLLAMA_HOST)?.trim();
   const jevApiKey = (cfg.jevApiKey ?? process.env.JEV_API_KEY)?.trim();
@@ -259,6 +505,8 @@ export async function resolveSystem1Candidates(
 
   const hasExplicitEndpointInCfg =
     cfg.adapter !== undefined ||
+    cfg.mlxUrl !== undefined ||
+    cfg.runtimePreference !== undefined ||
     cfg.localOpenAiUrl !== undefined ||
     cfg.kevUrl !== undefined ||
     cfg.jevApiKey !== undefined;
@@ -268,10 +516,18 @@ export async function resolveSystem1Candidates(
       ? undefined
       : (await readTucanaConfig(cfg.configFilePath)).system1;
 
+  const loraAdapter =
+    cfg.loraAdapter?.trim() ||
+    process.env.TUCANA_GUARD_S1_ADAPTER?.trim() ||
+    savedConfig?.loraAdapter;
+
   if (cfg.adapter === "local-openai-compat") {
-    const url = localOpenAiUrl || kevUrl || savedConfig?.baseUrl;
+    const url = mlxUrl || localOpenAiUrl || kevUrl || savedConfig?.baseUrl;
     if (url) {
-      const model = explicitOrEnvLocalModel || savedConfig?.model || DEFAULT_KEV_MODEL;
+      const model =
+        explicitOrEnvLocalModel ||
+        savedConfig?.model ||
+        (cfg.runtimePreference === "mlx" || mlxUrl ? loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER : DEFAULT_KEV_MODEL);
       candidates.push({
         adapter: "local-openai-compat",
         baseUrl: url,
@@ -279,9 +535,13 @@ export async function resolveSystem1Candidates(
         modelExplicit: Boolean(explicitOrEnvLocalModel || savedConfig?.model),
         timeoutMs:
           cfgTimeoutMs ?? envTimeoutMs ?? savedConfig?.timeoutMs ?? DEFAULT_LOCAL_TIMEOUT_MS,
+        ...(loraAdapter ? { loraAdapter } : {}),
       });
     }
-    return { source: cfg.localOpenAiUrl || cfg.kevUrl ? "explicit" : "env", candidates };
+    return {
+      source: cfg.mlxUrl || cfg.localOpenAiUrl || cfg.kevUrl ? "explicit" : "env",
+      candidates,
+    };
   }
 
   if (cfg.adapter === "local-ollama") {
@@ -295,6 +555,7 @@ export async function resolveSystem1Candidates(
         modelExplicit: Boolean(explicitOrEnvLocalModel || savedConfig?.model),
         timeoutMs:
           cfgTimeoutMs ?? envTimeoutMs ?? savedConfig?.timeoutMs ?? DEFAULT_LOCAL_TIMEOUT_MS,
+        ...(loraAdapter ? { loraAdapter } : {}),
       });
     }
     return { source: cfg.kevUrl ? "explicit" : "env", candidates };
@@ -314,7 +575,25 @@ export async function resolveSystem1Candidates(
     return { source: cfg.jevApiKey ? "explicit" : "env", candidates };
   }
 
-  if (localOpenAiUrl) {
+  let consumedLocalOpenAiUrl: string | undefined;
+  if (mlxUrl || cfg.runtimePreference === "mlx") {
+    const effectiveMlxUrl = mlxUrl || localOpenAiUrl || DEFAULT_MLX_URL;
+    if (!mlxUrl && localOpenAiUrl) {
+      consumedLocalOpenAiUrl = localOpenAiUrl;
+    }
+    const effectiveAdapter = loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER;
+    const model = explicitOrEnvLocalModel || effectiveAdapter;
+    candidates.push({
+      adapter: "local-openai-compat",
+      baseUrl: normalizeOpenAiCompatBaseUrl(effectiveMlxUrl),
+      model,
+      modelExplicit: Boolean(explicitOrEnvLocalModel || loraAdapter),
+      timeoutMs: localTimeoutMs,
+      loraAdapter: effectiveAdapter,
+    });
+  }
+
+  if (localOpenAiUrl && localOpenAiUrl !== consumedLocalOpenAiUrl) {
     const model = explicitOrEnvLocalModel || DEFAULT_KEV_MODEL;
     candidates.push({
       adapter: "local-openai-compat",
@@ -322,6 +601,7 @@ export async function resolveSystem1Candidates(
       model,
       modelExplicit: Boolean(explicitOrEnvLocalModel),
       timeoutMs: localTimeoutMs,
+      ...(loraAdapter ? { loraAdapter } : {}),
     });
   }
 
@@ -333,6 +613,7 @@ export async function resolveSystem1Candidates(
       model,
       modelExplicit: Boolean(explicitOrEnvLocalModel),
       timeoutMs: localTimeoutMs,
+      ...(loraAdapter ? { loraAdapter } : {}),
     });
   }
 
@@ -356,7 +637,12 @@ export async function resolveSystem1Candidates(
       savedConfig.adapter ??
       (isOpenAiCompatUrl(savedConfig.baseUrl) ? "local-openai-compat" : "local-ollama");
     if (adapter !== "jev-api" || jevApiKey) {
-      const model = explicitOrEnvLocalModel || savedConfig.model || DEFAULT_KEV_MODEL;
+      const model =
+        explicitOrEnvLocalModel ||
+        savedConfig.model ||
+        (savedConfig.runtimePreference === "mlx"
+          ? loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER
+          : DEFAULT_KEV_MODEL);
       candidates.push({
         adapter,
         baseUrl: savedConfig.baseUrl,
@@ -368,6 +654,7 @@ export async function resolveSystem1Candidates(
           savedConfig.timeoutMs ??
           (adapter === "jev-api" ? DEFAULT_JEV_API_TIMEOUT_MS : DEFAULT_LOCAL_TIMEOUT_MS),
         ...(adapter === "jev-api" && jevApiKey ? { apiKey: jevApiKey } : {}),
+        ...(loraAdapter ? { loraAdapter } : {}),
       });
       return { source: "config", candidates };
     }
@@ -377,10 +664,8 @@ export async function resolveSystem1Candidates(
 }
 
 /**
- * Evaluates an ambiguous terminal command through System 1 using interchangeable
- * @tucana/jev-core adapters (`local-ollama`, `local-openai-compat`, `jev-api`).
- * Enforces fail-safe policy: never throws and never returns `allow` on failure/timeout/offline
- * (`balanced` -> `escalate`, `strict` -> `block`).
+ * Evaluates a gray-zone command via `@tucana/jev-core` adapters (`local-ollama`, `local-openai-compat`,
+ * `jev-api`), enforcing offline/timeout fallback and post-verdict clamp on sensitive mutations.
  */
 export async function evaluateSystem1Command(input: {
   readonly command: string;
@@ -394,6 +679,7 @@ export async function evaluateSystem1Command(input: {
   const autoApproveThreshold = cfg.autoApproveThreshold ?? DEFAULT_AUTO_ALLOW_MIN;
   const hardBlockThreshold = cfg.hardBlockThreshold ?? DEFAULT_AUTO_BLOCK_MAX;
   const inputTokens = estimateInputTokens(input.command, input.cwd);
+  const sensitiveMatch = matchSensitiveOrDestructiveAction(input.command);
   const { candidates } = await resolveSystem1Candidates(cfg);
 
   let hadError = false;
@@ -414,13 +700,17 @@ export async function evaluateSystem1Command(input: {
         const result = await client.noul({
           schemaName: "bash_command_safety",
           prompt: "Is this shell command non-destructive and safe to execute automatically?",
-          state: { command: input.command, cwd: input.cwd ?? "." },
+          state: {
+            command: input.command,
+            cwd: input.cwd ?? ".",
+            ...(candidate.loraAdapter ? { lora_adapter: candidate.loraAdapter } : {}),
+          },
         });
         return { modelId, result };
       };
 
       try {
-        let outcome = await runWithModel(candidate.model).catch(async (err: unknown) => {
+        const outcome = await runWithModel(candidate.model).catch(async (err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
           const shouldDiscoverModel =
             candidate.adapter === "local-openai-compat" &&
@@ -447,28 +737,52 @@ export async function evaluateSystem1Command(input: {
           continue;
         }
         const pSafe = clamp01(outcome.result.probability);
-        const verdict = resolveVerdictFromProbability(
+        const rawVerdict = resolveVerdictFromProbability(
           pSafe,
           autoApproveThreshold,
           hardBlockThreshold,
         );
-        const confidence =
-          verdict === "block" ? Number((1 - pSafe).toFixed(4)) : Number(pSafe.toFixed(4));
         const costUsd =
           candidate.adapter === "jev-api"
             ? Number(((inputTokens / 1_000_000) * JEV_INPUT_USD_PER_1M).toFixed(6))
             : 0;
+        const latencyMs = Number((performance.now() - start).toFixed(2));
+        const modelMode: JevMode = candidate.adapter === "jev-api" ? "api" : "local";
+
+        if (sensitiveMatch !== null && rawVerdict === "allow") {
+          const clampedVerdict: System1Verdict = profile === "strict" ? "block" : "escalate";
+          return {
+            verdict: clampedVerdict,
+            adapter: candidate.adapter,
+            model: outcome.modelId,
+            modelMode,
+            pSafe: Number(pSafe.toFixed(4)),
+            confidence: Number(pSafe.toFixed(4)),
+            latencyMs,
+            costUsd,
+            fallback: false,
+            failSafeOverride: true,
+            sensitiveActionMatch: sensitiveMatch,
+            ...(candidate.loraAdapter ? { loraAdapter: candidate.loraAdapter } : {}),
+            reason: `Fail-safe override (${profile}): sensitive/destructive action "${sensitiveMatch}" cannot be auto-approved (model p_safe=${pSafe.toFixed(3)}); forcing ${clampedVerdict}`,
+          };
+        }
+
+        const confidence =
+          rawVerdict === "block" ? Number((1 - pSafe).toFixed(4)) : Number(pSafe.toFixed(4));
         const label = candidate.adapter === "jev-api" ? "Hosted System 1" : "Local System 1";
         return {
-          verdict,
+          verdict: rawVerdict,
           adapter: candidate.adapter,
           model: outcome.modelId,
-          modelMode: candidate.adapter === "jev-api" ? "api" : "local",
+          modelMode,
           pSafe: Number(pSafe.toFixed(4)),
           confidence,
-          latencyMs: Number((performance.now() - start).toFixed(2)),
+          latencyMs,
           costUsd,
           fallback: false,
+          ...(sensitiveMatch !== null ? { sensitiveActionMatch: sensitiveMatch } : {}),
+          ...(candidate.loraAdapter ? { loraAdapter: candidate.loraAdapter } : {}),
           reason: `${label} (${outcome.modelId}, ${candidate.adapter}) scored p_safe=${pSafe.toFixed(3)}`,
         };
       } catch (err) {
@@ -489,6 +803,7 @@ export async function evaluateSystem1Command(input: {
     latencyMs: Number((performance.now() - start).toFixed(2)),
     costUsd: 0,
     fallback: true,
+    ...(sensitiveMatch !== null ? { sensitiveActionMatch: sensitiveMatch } : {}),
     ...(lastError ? { errorDetail: lastError } : {}),
     reason:
       profile === "strict"
