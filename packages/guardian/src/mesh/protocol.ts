@@ -490,12 +490,11 @@ export interface SignMeshRequestInput {
   readonly nodeId?: string;
 }
 
-export interface SignedMeshHeaders {
+export type SignedMeshHeaders = Record<string, string> & {
   readonly "x-tucana-mesh-timestamp": string;
   readonly "x-tucana-mesh-nonce": string;
   readonly "x-tucana-mesh-signature": string;
-  readonly "x-tucana-mesh-node-id"?: string;
-}
+};
 
 /**
  * Signs an internal mesh HTTP request using HMAC-SHA256 over method, path,
@@ -516,12 +515,19 @@ export function signMeshRequest(input: SignMeshRequestInput): SignedMeshHeaders 
     body,
   });
   const signature = NodeCrypto.createHmac("sha256", input.token).update(canonical).digest("hex");
-  return {
+  const headers: Record<string, string> & {
+    "x-tucana-mesh-timestamp": string;
+    "x-tucana-mesh-nonce": string;
+    "x-tucana-mesh-signature": string;
+  } = {
     [MESH_TIMESTAMP_HEADER]: timestamp,
     [MESH_NONCE_HEADER]: nonce,
     [MESH_SIGNATURE_HEADER]: signature,
-    ...(input.nodeId ? { [MESH_NODE_ID_HEADER]: input.nodeId } : {}),
   };
+  if (input.nodeId) {
+    headers[MESH_NODE_ID_HEADER] = input.nodeId;
+  }
+  return headers;
 }
 
 export interface VerifyMeshRequestInput {
