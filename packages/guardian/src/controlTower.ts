@@ -12,10 +12,15 @@ import {
 import { appendFeedbackJsonl, parseFeedbackLine } from "@tucana/jev-core/jsonl";
 
 import {
+  computeModelSpendUsd,
   formatLocalCurrency,
   resolveDefaultTracePath,
   type LocalCurrency,
 } from "./budget.ts";
+import {
+  readAntigravitySessionState,
+  resolveDefaultAntigravityStatePath,
+} from "./hooks.ts";
 
 export type PromptCacheTelemetrySource = "actual" | "estimated" | "mixed" | "none";
 
@@ -89,6 +94,24 @@ export interface ControlTowerFeedbackMetrics {
   readonly correctedLabel: number;
 }
 
+export interface ControlTowerSubscriptionMetrics {
+  readonly antigravityChecks: number;
+  readonly antigravityAllowed: number;
+  readonly antigravityBlocked: number;
+  readonly antigravityEscalated: number;
+  readonly system0ZeroTokenChecks: number;
+  readonly preventedIncidents: number;
+  readonly loopsCaught: number;
+  readonly compactionTokensSaved: number;
+  readonly estimatedTokensSaved: number;
+  readonly estimatedApiValueSavedUsd: number;
+  readonly formattedEstimatedApiValueSaved: string;
+  readonly dominantObservedModel: string | null;
+  readonly observedModels: Readonly<Record<string, number>>;
+  readonly antigravityTurns: number;
+  readonly isEstimated: true;
+}
+
 export interface ControlTowerRecentTrace {
   readonly traceId: string;
   readonly timestamp: string;
@@ -113,6 +136,7 @@ export interface ControlTowerSnapshot {
   readonly verifiers: ControlTowerVerifiersMetrics;
   readonly system1: ControlTowerSystem1Metrics;
   readonly sandbox: ControlTowerSandboxMetrics;
+  readonly subscriptionShowcase: ControlTowerSubscriptionMetrics;
   readonly feedback: ControlTowerFeedbackMetrics;
   readonly feedbackByTraceId: Readonly<Record<string, FeedbackStatus>>;
   readonly recentTraces: ReadonlyArray<ControlTowerRecentTrace>;
@@ -121,6 +145,7 @@ export interface ControlTowerSnapshot {
 export interface ReadControlTowerSnapshotOptions {
   readonly traceFilePath?: string;
   readonly feedbackFilePath?: string;
+  readonly antigravityStateFilePath?: string;
   readonly currency?: LocalCurrency;
   readonly limit?: number;
 }
@@ -407,12 +432,15 @@ export async function readControlTowerSnapshot(
       ? Math.max(0, Math.floor(options.limit))
       : DEFAULT_RECENT_TRACES_LIMIT;
 
-  const [traceLines, feedbackResult] = await Promise.all([
+  const agyStatePath =
+    options?.antigravityStateFilePath?.trim() || resolveDefaultAntigravityStatePath(traceFilePath);
+  const [traceLines, feedbackResult, agyState] = await Promise.all([
     readNonEmptyLines(traceFilePath),
     readFeedbackSummary({
       ...(options?.feedbackFilePath ? { feedbackFilePath: options.feedbackFilePath } : {}),
       traceFilePath,
     }),
+    readAntigravitySessionState(agyStatePath),
   ]);
 
   let total = 0;
@@ -460,6 +488,13 @@ export async function readControlTowerSnapshot(
   let sandboxedRuns = 0;
   let sandboxBlockedRuns = 0;
 
+  let antigravityChecks = 0;
+  let antigravityAllowed = 0;
+  let antigravityBlocked = 0;
+  let antigravityEscalated = 0;
+  let system0ZeroTokenChecks = 0;
+  const observedModels: Record<string, number> = { ...agyState.modelCounts };
+
   const parsedRecentCandidates: ControlTowerRecentTrace[] = [];
 
   for (const line of traceLines) {
@@ -472,14 +507,32 @@ export async function readControlTowerSnapshot(
     const inputState = isPlainObject(rec.input_state) ? rec.input_state : {};
     const metadata = isPlainObject(rec.metadata) ? rec.metadata : {};
     const tags = normalizeStringTags(metadata.tags);
+    const isAntigravity = tags.has("agent:antigravity");
+    for (const tag of tags) {
+      if (tag.startsWith("model:") && tag.length > 6) {
+        const modelKey = tag.slice(6);
+        observedModels[modelKey] = (observedModels[modelKey] ?? 0) + 1;
+      }
+    }
 
     if (rec.schema_name === "budget_kill_switch_guard") {
       killSwitchStops += 1;
+      if (isAntigravity) {
+        antigravityChecks += 1;
+        antigravityBlocked += 1;
+      }
     } else if (rec.schema_name === "bash_command_safety") {
       const verdict = classifyBashSafetyVerdict(rec, tags);
       if (verdict === "allow") autoApproved += 1;
       else if (verdict === "block") blocked += 1;
       else escalated += 1;
+
+      if (isAntigravity) {
+        antigravityChecks += 1;
+        if (verdict === "allow") antigravityAllowed += 1;
+        else if (verdict === "block") antigravityBlocked += 1;
+        else antigravityEscalated += 1;
+      }
 
       const engine =
         readString(inputState.engine) ??
@@ -491,6 +544,9 @@ export async function readControlTowerSnapshot(
             : tags.has("system0")
               ? "system0"
               : undefined);
+      if (engine === "system0") {
+        system0ZeroTokenChecks += 1;
+      }
       const isFailSafeOverride =
         inputState.failSafeOverride === true ||
         inputState.fail_safe_override === true ||
@@ -685,6 +741,33 @@ export async function readControlTowerSnapshot(
   const recentTraces =
     limit === 0 ? [] : parsedRecentCandidates.slice(-limit).reverse();
 
+  let dominantObservedModel: string | null = null;
+  let dominantModelCount = 0;
+  for (const [m, count] of Object.entries(observedModels)) {
+    if (count > dominantModelCount) {
+      dominantModelCount = count;
+      dominantObservedModel = m;
+    }
+  }
+  const preventedIncidents = blocked + killSwitchStops;
+  const effectiveLoopsCaught = Math.max(loopsCaught, agyState.loopsCaught);
+  const roundedCompactionTokens = Math.round(tokensSavedEstimate);
+  const estimatedTokensSaved =
+    system0ZeroTokenChecks * 350 +
+    preventedIncidents * 4000 +
+    effectiveLoopsCaught * 2500 +
+    roundedCompactionTokens;
+  const estimatedApiValueSavedUsd =
+    estimatedTokensSaved > 0
+      ? Number(
+          computeModelSpendUsd({
+            model: dominantObservedModel ?? "claude-sonnet-4",
+            uncachedInputTokens: Math.round(estimatedTokensSaved * 0.8),
+            outputTokens: Math.round(estimatedTokensSaved * 0.2),
+          }).toFixed(6),
+        )
+      : 0;
+
   return {
     currency,
     traceFile: traceFilePath,
@@ -709,7 +792,7 @@ export async function readControlTowerSnapshot(
     diffCompaction: {
       evaluations: compactionEvaluations,
       compactionsTriggered,
-      tokensSavedEstimate: Math.round(tokensSavedEstimate),
+      tokensSavedEstimate: roundedCompactionTokens,
     },
     loopBreaker: {
       evaluations: loopEvaluations,
@@ -741,6 +824,23 @@ export async function readControlTowerSnapshot(
       evaluations: sandboxEvaluations,
       sandboxedRuns,
       blockedRuns: sandboxBlockedRuns,
+    },
+    subscriptionShowcase: {
+      antigravityChecks,
+      antigravityAllowed,
+      antigravityBlocked,
+      antigravityEscalated,
+      system0ZeroTokenChecks,
+      preventedIncidents,
+      loopsCaught: effectiveLoopsCaught,
+      compactionTokensSaved: roundedCompactionTokens,
+      estimatedTokensSaved,
+      estimatedApiValueSavedUsd,
+      formattedEstimatedApiValueSaved: formatLocalCurrency(estimatedApiValueSavedUsd, currency),
+      dominantObservedModel,
+      observedModels,
+      antigravityTurns: agyState.turnsObserved,
+      isEstimated: true,
     },
     feedback: feedbackResult.summary,
     feedbackByTraceId: feedbackResult.byTraceId,

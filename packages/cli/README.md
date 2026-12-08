@@ -1,6 +1,6 @@
 # tucana-code
 
-> **The local-first safety shield & spend cap for Claude, Codex, Gemini & Grok.**
+> **The local-first safety shield, loop guard, subscription savings tracker & spend cap for Antigravity App, Claude, Codex, Gemini & Grok.**
 > Zero runtime dependencies. Offline-first (`<1 ms`, `$0`). Zero telemetry.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -23,8 +23,9 @@ tucana-code --help
 ## 2. Everyday CLI (`init`, `status`, `run`, `pause`, `resume`)
 
 ```bash
-# 1-command smart setup (auto-detects local currency, Claude/Codex/Gemini hooks & local AI)
+# 1-command smart setup (auto-detects local currency, Antigravity/Claude/Codex/Gemini hooks & local AI)
 tucana-code init
+tucana-code init --antigravity --subscription --monthly-local 20   # Antigravity App + Subscription Token Savings Mode
 
 # Inspect live shield mode, local-currency spend meter & Big 4 agent hooks
 tucana-code status

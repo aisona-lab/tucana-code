@@ -366,6 +366,7 @@ describe("packages/cli dispatch and browser launcher", () => {
       host: "127.0.0.1",
       tucanaHome,
       claudeSettingsPath,
+      pathEnv: "",
       probeLocalRuntimesImpl: async () => {
         probeCount += 1;
         return {
@@ -451,7 +452,9 @@ describe("packages/cli dispatch and browser launcher", () => {
         threadLimitLocal: 40.2,
         mode: "active",
         language: "es",
-        agents: { claude: true, codex: true, gemini: true },
+        agents: { antigravity: true, claude: true, codex: true, gemini: true },
+        billingMode: "subscription",
+        subscriptionMonthlyLocal: 402,
       }),
     });
     expect(activateRes.status).toBe(200);
@@ -460,7 +463,13 @@ describe("packages/cli dispatch and browser launcher", () => {
       status: {
         onboardingCompleted: boolean;
         claudeHookInstalled: boolean;
-        budget: { currency: string; dailyLimitUsd: number; threadLimitUsd: number };
+        budget: {
+          currency: string;
+          billingMode: string;
+          subscriptionMonthlyUsd: number;
+          dailyLimitUsd: number | null;
+          threadLimitUsd: number | null;
+        };
         agents: Array<{ id: string; status: string }>;
       };
     };
@@ -468,8 +477,11 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(activated.status.onboardingCompleted).toBe(true);
     expect(activated.status.claudeHookInstalled).toBe(true);
     expect(activated.status.budget.currency).toBe("MXN");
+    expect(activated.status.budget.billingMode).toBe("subscription");
+    expect(activated.status.budget.subscriptionMonthlyUsd).toBeCloseTo(20, 4);
     expect(activated.status.budget.dailyLimitUsd).toBeCloseTo(10, 4);
     expect(activated.status.budget.threadLimitUsd).toBeCloseTo(2, 4);
+    expect(activated.status.agents.find((a) => a.id === "antigravity")?.status).toBe("protected");
     expect(activated.status.agents.find((a) => a.id === "codex")?.status).toBe("protected");
     expect(activated.status.agents.find((a) => a.id === "gemini")?.status).toBe("protected");
     expect(activated.status.agents.find((a) => a.id === "grok")?.status).toBe("shell_guard_byok");

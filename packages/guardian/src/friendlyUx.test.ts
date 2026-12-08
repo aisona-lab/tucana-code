@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   buildExactShellCommand,
   computeModelSpendUsd,
+  detectAntigravityApp,
   detectInstalledAgentClis,
   detectLocaleCurrency,
   detectPreferredLocale,
@@ -16,13 +17,18 @@ import {
   FRIENDLY_LOCAL_PRESETS,
   getFriendlyCurrencyPresets,
   guardCommand,
+  handleAntigravityPreToolHook,
+  handleAntigravityStopHook,
   handleCodexPreToolHook,
   handleGeminiBeforeToolHook,
   inspectAgentHookStatus,
+  installAntigravityHook,
   installCodexHook,
   installGeminiHook,
   localAmountToUsd,
+  readAntigravitySessionState,
   readBudgetState,
+  readControlTowerSnapshot,
   readTucanaConfig,
   resolveModelRateCard,
   runBudgetCli,
@@ -471,5 +477,140 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
     } finally {
       process.env.PATH = origPath;
     }
+  });
+
+  it("installs Antigravity hooks, catches repeated loops, and computes subscription token/API savings", async () => {
+    const dir = await makeTempDir();
+    await NodeFSP.mkdir(NodePath.join(dir, ".gemini", "antigravity"), { recursive: true });
+    const detected = await detectAntigravityApp({ homeDir: dir });
+    expect(detected.installed).toBe(true);
+    expect(detected.hookConfigPath).toBe(NodePath.join(dir, ".gemini", "config", "hooks.json"));
+
+    const existingHooks = {
+      "custom-user-hook": {
+        PostToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "echo ok" }] }],
+      },
+    };
+    await NodeFSP.mkdir(NodePath.dirname(detected.hookConfigPath), { recursive: true });
+    await NodeFSP.writeFile(detected.hookConfigPath, JSON.stringify(existingHooks, null, 2), "utf8");
+
+    const installed = await installAntigravityHook({
+      dryRun: false,
+      homeDir: dir,
+      pathEnv: "",
+      argv1: "",
+    });
+    expect(installed.agent).toBe("antigravity");
+    expect(installed.action).toBe("added");
+
+    const written = JSON.parse(await NodeFSP.readFile(detected.hookConfigPath, "utf8")) as {
+      "custom-user-hook"?: unknown;
+      "tucana-guardian"?: {
+        enabled: boolean;
+        PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }>;
+        Stop: Array<{ command: string }>;
+      };
+    };
+    expect(written["custom-user-hook"]).toBeDefined();
+    expect(written["tucana-guardian"]?.enabled).toBe(true);
+    expect(written["tucana-guardian"]?.PreToolUse[0]?.matcher).toBe("run_command");
+    expect(written["tucana-guardian"]?.PreToolUse[0]?.hooks[0]?.command).toContain(
+      "antigravity-pretool",
+    );
+    expect(written["tucana-guardian"]?.Stop[0]?.command).toContain("antigravity-stop");
+
+    const activeStatus = await inspectAgentHookStatus({
+      agent: "antigravity",
+      homeDir: dir,
+    });
+    expect(activeStatus.status).toBe("protected");
+
+    await syncAllNativeHooksDryRun({ mode: "dry-run", homeDir: dir });
+    const obsStatus = await inspectAgentHookStatus({
+      agent: "antigravity",
+      homeDir: dir,
+    });
+    expect(obsStatus.status).toBe("observing");
+
+    const traceFilePath = NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl");
+    const budgetFilePath = NodePath.join(dir, ".tucana-code", "budget.json");
+    const stateFilePath = NodePath.join(dir, ".tucana-code", "antigravity-state.json");
+    const configFilePath = NodePath.join(dir, ".tucana-code", "config.json");
+
+    await setBudgetPolicy({
+      currency: "MXN",
+      billingMode: "subscription",
+      subscriptionMonthlyUsd: 20,
+      budgetFilePath,
+    });
+
+    const allowRes = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "conv-1",
+        modelName: "gemini-3.5-pro",
+        cwd: dir,
+        toolCall: { id: "tc-1", name: "run_command", args: { CommandLine: "git status" } },
+      }),
+      { traceFilePath, budgetFilePath, stateFilePath, configFilePath },
+    );
+    expect(allowRes.decision).toBe("allow");
+
+    // 2nd + 3rd identical command triggers Loop Guard to save subscription turns
+    await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "conv-1",
+        modelName: "gemini-3.5-pro",
+        cwd: dir,
+        toolCall: { id: "tc-2", name: "run_command", args: { CommandLine: "git status" } },
+      }),
+      { traceFilePath, budgetFilePath, stateFilePath, configFilePath },
+    );
+    const loopRes = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "conv-1",
+        modelName: "gemini-3.5-pro",
+        cwd: dir,
+        toolCall: { id: "tc-3", name: "run_command", args: { CommandLine: "git status" } },
+      }),
+      { traceFilePath, budgetFilePath, stateFilePath, configFilePath },
+    );
+    expect(loopRes.decision).toBe("ask");
+    expect(loopRes.reason).toContain("Loop Guard");
+
+    const denyRes = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "conv-1",
+        modelName: "gemini-3.5-pro",
+        cwd: dir,
+        toolCall: { id: "tc-4", name: "run_command", args: { CommandLine: "rm -rf /" } },
+      }),
+      { traceFilePath, budgetFilePath, stateFilePath, configFilePath },
+    );
+    expect(denyRes.decision).toBe("deny");
+
+    await handleAntigravityStopHook(
+      JSON.stringify({
+        conversationId: "conv-1",
+        executionNum: 4,
+        terminationReason: "NO_TOOL_CALL",
+        modelName: "gemini-3.5-pro",
+      }),
+      { stateFilePath, traceFilePath },
+    );
+    const savedState = await readAntigravitySessionState(stateFilePath);
+    expect(savedState.turnsObserved).toBe(1);
+    expect(savedState.loopsCaught).toBe(1);
+
+    const snapshot = await readControlTowerSnapshot({
+      traceFilePath,
+      antigravityStateFilePath: stateFilePath,
+      currency: "MXN",
+    });
+    expect(snapshot.subscriptionShowcase.antigravityChecks).toBe(4);
+    expect(snapshot.subscriptionShowcase.antigravityBlocked).toBe(1);
+    expect(snapshot.subscriptionShowcase.loopsCaught).toBe(1);
+    expect(snapshot.subscriptionShowcase.estimatedTokensSaved).toBeGreaterThan(0);
+    expect(snapshot.subscriptionShowcase.estimatedApiValueSavedUsd).toBeGreaterThan(0);
+    expect(snapshot.subscriptionShowcase.dominantObservedModel).toBe("gemini-3.5-pro");
   });
 });

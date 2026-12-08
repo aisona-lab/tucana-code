@@ -37,7 +37,7 @@ Advanced & Hook Commands:
   tucana-code doctor [--json]         Inspect hooks, <1ms latency, System 1 & trace paths
   tucana-code system1 <subcommand>    Connect/test MLX, LM Studio, Ollama, or xAI Grok (BYOK)
   tucana-code guard check|run -- <cmd> Check or run a terminal command through System 0/1 & budget
-  tucana-code hook <claude-pretool|codex-pretool|gemini-beforetool>  Native agent hook entrypoint
+  tucana-code hook <claude-pretool|codex-pretool|gemini-beforetool|antigravity-pretool>  Native agent hook entrypoint
   tucana-code budget <subcommand>     Manage local currency & spend caps (USD/EUR/LATAM)
   tucana-code trace <summary|telemetry> Inspect local JSONL decision traces & Control Tower telemetry
   tucana-code feedback <add|summary>  Record separated human feedback into feedback.jsonl

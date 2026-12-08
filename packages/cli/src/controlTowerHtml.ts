@@ -53,37 +53,41 @@ export function renderStandaloneControlTowerHtml(): string {
       line-height: 1.45;
     }
     .shell {
-      max-width: 1020px;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 24px 18px 56px;
+      padding: 20px 20px 56px;
     }
     .header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 20px;
+      gap: 14px;
+      margin-bottom: 18px;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
+      flex: 1 1 320px;
+      min-width: 0;
     }
     .logo-mark {
       width: 34px;
       height: 24px;
       flex-shrink: 0;
     }
-    h1 { font-size: 21px; margin: 0; letter-spacing: -0.02em; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
     h2 { font-size: 16px; margin: 0 0 6px; letter-spacing: -0.01em; }
     h3 { font-size: 14px; margin: 0 0 6px; }
-    p.muted { color: var(--fg-muted); margin: 2px 0 10px; font-size: 13px; }
+    p.muted, div.muted { color: var(--fg-muted); margin: 2px 0 8px; font-size: 13px; }
+    .brand .muted { margin: 1px 0 0; font-size: 12.5px; }
     .header-actions {
       display: flex;
       gap: 8px;
       align-items: center;
       flex-wrap: wrap;
+      margin-left: auto;
     }
     .seg-switch {
       display: inline-flex;
@@ -134,13 +138,63 @@ export function renderStandaloneControlTowerHtml(): string {
     .wizard-card {
       border: 2px solid var(--gold);
     }
-    .grid-3 {
+    .bento-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 14px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+      gap: 16px;
       margin-bottom: 16px;
+      align-items: stretch;
     }
-    .grid-3 > .card { margin-bottom: 0; display: flex; flex-direction: column; justify-content: space-between; }
+    .bento-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .bento-stack > .card,
+    .bento-grid > .card {
+      margin-bottom: 0;
+    }
+    .s1-form-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(96px, 0.9fr) auto;
+      gap: 8px;
+      align-items: center;
+    }
+    .mini-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .mini-stat {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 9px;
+      padding: 7px 9px;
+    }
+    .mini-stat-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-muted);
+    }
+    .mini-stat-val {
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+    @media (max-width: 860px) {
+      .bento-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 520px) {
+      .s1-form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
     .grid-options {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -252,11 +306,12 @@ export function renderStandaloneControlTowerHtml(): string {
     .btn:disabled { opacity: 0.58; cursor: wait; }
     .progress-track {
       width: 100%;
-      height: 7px;
+      height: 8px;
       border-radius: 999px;
+      border: 1px solid var(--border);
       background: var(--surface-muted);
       overflow: hidden;
-      margin: 8px 0;
+      margin: 10px 0 8px;
     }
     .progress-fill {
       height: 100%;
@@ -335,22 +390,56 @@ export function renderStandaloneControlTowerHtml(): string {
       padding: 2px 6px;
       border-radius: 5px;
     }
+    .btn code {
+      background: rgba(128, 128, 128, 0.16);
+      font-size: 11px;
+      padding: 1px 5px;
+    }
     .banner {
-      padding: 10px 14px;
+      padding: 11px 14px;
       border-radius: 10px;
       font-size: 13px;
       border: 1px solid var(--border);
       background: var(--surface-muted);
       margin-top: 10px;
     }
+    .try-cli-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     .feedback-actions { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .ok { color: var(--ok); }
     .warn { color: var(--warn); }
     .bad { color: var(--bad); }
     .hidden { display: none !important; }
-    details summary { cursor: pointer; font-weight: 700; font-size: 15px; list-style: none; }
+    details summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 14px;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    details summary::before {
+      content: "▸";
+      font-size: 12px;
+      color: var(--fg-muted);
+      transition: transform 0.15s ease;
+    }
+    details[open] summary::before {
+      transform: rotate(90deg);
+    }
     details summary::-webkit-details-marker { display: none; }
     @media (max-width: 640px) {
       .hide-sm { display: none; }
@@ -368,7 +457,7 @@ export function renderStandaloneControlTowerHtml(): string {
         </svg>
         <div>
           <h1>Tucana Code</h1>
-          <div class="muted" id="brand-tagline">Safety shield &amp; spend cap for Claude, Codex, Gemini &amp; Grok</div>
+          <div class="muted" id="brand-tagline">Safety shield &amp; token saver for Antigravity, Claude, Codex, Gemini &amp; Grok</div>
         </div>
       </div>
 
@@ -399,20 +488,38 @@ export function renderStandaloneControlTowerHtml(): string {
         <span class="badge pill-ok" id="wiz-local-badge">Zero Telemetry · Local Only</span>
       </div>
 
-      <div class="section-label" id="wiz-label-currency">1. Currency &amp; Daily Spend Cap (Local Currency)</div>
+      <div class="section-label" id="wiz-label-currency">1. Currency &amp; Cost Tracking Mode</div>
+      <div class="grid-options" id="wiz-billing-grid" style="margin-bottom:10px;">
+        <button class="option-card" data-wiz-billing="subscription" data-active="true" type="button">
+          <strong id="wiz-bill-sub-title">Subscription Mode ($0 Extra API)</strong>
+          <span id="wiz-bill-sub-desc">For Antigravity, Claude Pro, or ChatGPT Plus. Measures saved tokens &amp; shadow API value.</span>
+        </button>
+        <button class="option-card" data-wiz-billing="api" data-active="false" type="button">
+          <strong id="wiz-bill-api-title">API Pay-as-you-go Caps</strong>
+          <span id="wiz-bill-api-desc">Enforces strict daily &amp; per-session spending limits in your local currency.</span>
+        </button>
+      </div>
       <div class="currency-grid" id="wiz-currency-grid"></div>
-      <div class="preset-grid" id="wiz-preset-grid"></div>
-      <div class="row" style="margin-bottom:8px;">
+      <div id="wiz-sub-plan-row" class="row" style="margin-bottom:8px;">
         <div class="field">
-          <label for="wiz-daily-local" id="wiz-daily-label">Daily Cap (Local Currency)</label>
-          <input id="wiz-daily-local" type="number" step="any" min="0" placeholder="5" />
+          <label for="wiz-sub-monthly-local" id="wiz-sub-monthly-label">Monthly Subscription Plan (optional, Local Currency)</label>
+          <input id="wiz-sub-monthly-local" type="number" step="any" min="0" placeholder="20" />
         </div>
-        <div class="field">
-          <label for="wiz-thread-local" id="wiz-thread-label">Per-Session Cap (auto 25%)</label>
-          <input id="wiz-thread-local" type="number" step="any" min="0" placeholder="1.25" />
-        </div>
-        <div class="field" style="flex: 0 1 auto;">
-          <div class="muted" id="wiz-usd-equiv" style="margin-top:18px;font-variant-numeric:tabular-nums;">≈ $5.00 USD</div>
+      </div>
+      <div id="wiz-api-cap-panel" class="hidden">
+        <div class="preset-grid" id="wiz-preset-grid"></div>
+        <div class="row" style="margin-bottom:8px;">
+          <div class="field">
+            <label for="wiz-daily-local" id="wiz-daily-label">Daily Cap (Local Currency)</label>
+            <input id="wiz-daily-local" type="number" step="any" min="0" placeholder="5" />
+          </div>
+          <div class="field">
+            <label for="wiz-thread-local" id="wiz-thread-label">Per-Session Cap (auto 25%)</label>
+            <input id="wiz-thread-local" type="number" step="any" min="0" placeholder="1.25" />
+          </div>
+          <div class="field" style="flex: 0 1 auto;">
+            <div class="muted" id="wiz-usd-equiv" style="margin-top:18px;font-variant-numeric:tabular-nums;">≈ $5.00 USD</div>
+          </div>
         </div>
       </div>
 
@@ -432,8 +539,9 @@ export function renderStandaloneControlTowerHtml(): string {
         </button>
       </div>
 
-      <div class="section-label" id="wiz-label-agents">3. Detected Agents &amp; Optional Local AI</div>
-      <div class="check-row" id="wiz-agents-row" style="margin-bottom:10px;"></div>
+      <div class="section-label" id="wiz-label-agents">3. Agents to Protect</div>
+      <div class="check-row" id="wiz-agents-row" style="margin-bottom:6px;"></div>
+      <div class="section-label" id="wiz-label-s1">4. Gray-Zone AI Helper (Optional, Works Offline $0)</div>
       <div class="check-row" id="wiz-s1-row"></div>
 
       <div class="row" style="justify-content:space-between;margin-top:16px;">
@@ -445,73 +553,105 @@ export function renderStandaloneControlTowerHtml(): string {
       </div>
     </section>
 
-    <!-- 3 Actionable Core Cards -->
-    <div class="grid-3">
-      <!-- Card 1: Spend & Kill-Switch -->
-      <section class="card">
-        <div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <h2 id="card-spend-title">Today's Spend &amp; Cap</h2>
-            <button class="btn btn-xs" id="toggle-edit-cap-btn" type="button">Edit Cap</button>
-          </div>
-          <div id="card-budget" style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:4px;">...</div>
-          <div class="progress-track"><div class="progress-fill" id="budget-progress-bar" style="width:0%;"></div></div>
-          <p class="muted" id="card-limits">No caps configured</p>
-        </div>
-        <div id="edit-cap-form" class="hidden" style="border-top:1px solid var(--border);padding-top:10px;margin-top:8px;">
-          <div class="row" style="gap:8px;">
-            <div class="field" style="flex:1 1 90px;">
-              <label for="currency-select" id="lbl-edit-currency">Currency</label>
-              <select id="currency-select"></select>
-            </div>
-            <div class="field" style="flex:1 1 110px;">
-              <label for="daily-limit-local-input" id="lbl-edit-daily">Daily Cap (Local)</label>
-              <input id="daily-limit-local-input" type="number" step="any" min="0" placeholder="Unlimited" />
-            </div>
-            <div class="field" style="flex:1 1 110px;">
-              <label for="thread-limit-local-input" id="lbl-edit-thread">Session Cap (Local)</label>
-              <input id="thread-limit-local-input" type="number" step="any" min="0" placeholder="Unlimited" />
-            </div>
-          </div>
-          <div class="row" style="justify-content:flex-end;margin-top:8px;">
-            <button class="btn btn-primary btn-sm" id="save-budget-btn" type="button">Save Cap</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Card 2: Big 4 Agents & Shield Mode -->
-      <section class="card">
-        <div>
+    <!-- Balanced 2-Column Bento Dashboard -->
+    <div class="bento-grid" id="dashboard-bento">
+      <div class="bento-stack">
+        <!-- Card 1: Subscription Showcase / API Spend Cap -->
+        <section class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h2 id="card-agents-title">Connected Agents</h2>
-            <div class="seg-switch" role="group" aria-label="Shield Mode">
-              <button class="seg-btn" data-live-mode="active" aria-pressed="false" type="button">Active</button>
-              <button class="seg-btn" data-live-mode="strict" aria-pressed="false" type="button">Strict</button>
-              <button class="seg-btn" data-live-mode="dry-run" aria-pressed="false" type="button">Observe</button>
+            <h2 id="card-spend-title" style="margin:0;">Subscription &amp; Token Savings</h2>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <div class="seg-switch" role="group" aria-label="Billing Mode">
+                <button class="seg-btn" data-billing-switch="subscription" aria-pressed="true" type="button">Sub</button>
+                <button class="seg-btn" data-billing-switch="api" aria-pressed="false" type="button">API</button>
+              </div>
+              <button class="btn btn-xs" id="toggle-edit-cap-btn" type="button">Edit</button>
             </div>
           </div>
-          <div class="agent-list" id="big4-agent-list"></div>
-        </div>
-      </section>
+          <div id="card-budget" style="font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:6px;">...</div>
+          <div class="progress-track" id="budget-progress-wrap"><div class="progress-fill" id="budget-progress-bar" style="width:0%;"></div></div>
+          <p class="muted" id="card-limits" style="margin-bottom:0;">Subscription showcase mode</p>
+          <div class="mini-stats" id="showcase-stats-grid">
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-agy-lbl">Antigravity</div>
+              <div class="mini-stat-val ok" id="stat-agy-val">0 checks</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-tokens-lbl">Est. Tok Saved</div>
+              <div class="mini-stat-val ok" id="stat-tokens-val">~0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-shadow-lbl">Est. API Saved</div>
+              <div class="mini-stat-val ok" id="stat-shadow-val">$0.00</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-allowed-lbl">Allowed</div>
+              <div class="mini-stat-val" id="stat-allowed-val">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-blocked-lbl">Blocked</div>
+              <div class="mini-stat-val bad" id="stat-blocked-val">0</div>
+            </div>
+            <div class="mini-stat">
+              <div class="mini-stat-label" id="stat-loops-lbl">Loop Cuts</div>
+              <div class="mini-stat-val warn" id="stat-loops-val">0</div>
+            </div>
+          </div>
+          <div id="edit-cap-form" class="hidden" style="border-top:1px solid var(--border);padding-top:10px;margin-top:12px;">
+            <div class="row" style="gap:8px;">
+              <div class="field" style="flex:1 1 85px;">
+                <label for="currency-select" id="lbl-edit-currency">Currency</label>
+                <select id="currency-select"></select>
+              </div>
+              <div class="field" style="flex:1 1 115px;">
+                <label for="sub-monthly-local-input" id="lbl-edit-sub">Plan / Month (Local)</label>
+                <input id="sub-monthly-local-input" type="number" step="any" min="0" placeholder="20" />
+              </div>
+              <div class="field" style="flex:1 1 105px;">
+                <label for="daily-limit-local-input" id="lbl-edit-daily">API Daily Cap</label>
+                <input id="daily-limit-local-input" type="number" step="any" min="0" placeholder="Unlimited" />
+              </div>
+              <div class="field" style="flex:1 1 105px;">
+                <label for="thread-limit-local-input" id="lbl-edit-thread">API Session Cap</label>
+                <input id="thread-limit-local-input" type="number" step="any" min="0" placeholder="Unlimited" />
+              </div>
+            </div>
+            <div class="row" style="justify-content:flex-end;margin-top:8px;">
+              <button class="btn btn-primary btn-sm" id="save-budget-btn" type="button">Save Settings</button>
+            </div>
+          </div>
+        </section>
 
-      <!-- Card 3: Optional Local AI / BYOK Helper -->
-      <section class="card">
-        <div>
+        <!-- Card 3: Optional Local AI / BYOK Helper -->
+        <section class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <h2 id="card-s1-title">Gray-Zone Helper</h2>
             <button class="btn btn-xs" id="scan-local-ai-btn" type="button">Scan Local AI</button>
           </div>
           <div id="card-system1" style="font-size:17px;font-weight:700;margin-top:4px;">Offline Ask-Me ($0)</div>
           <p class="muted" id="card-s1-detail">Asks you before gray-zone commands. Zero network needed.</p>
-          <div class="check-row" id="live-s1-presets" style="margin-top:8px;"></div>
-        </div>
-        <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-          <div class="row" style="gap:6px;">
-            <input id="s1-url-input" type="url" placeholder="http://localhost:1234/v1" style="flex:1 1 150px;" />
-            <input id="s1-model-input" type="text" placeholder="Model (auto)" style="flex:1 1 110px;" />
-            <button class="btn btn-sm" id="connect-s1-btn" type="button">Save</button>
+          <div class="check-row" id="live-s1-presets" style="margin-top:8px;gap:6px;"></div>
+          <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+            <div class="s1-form-grid">
+              <input id="s1-url-input" type="url" placeholder="http://localhost:1234/v1" />
+              <input id="s1-model-input" type="text" placeholder="Model (auto)" />
+              <button class="btn btn-sm" id="connect-s1-btn" type="button">Save</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Card 2: Big 4 Agents & Shield Mode -->
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="card-agents-title">Connected Agents</h2>
+          <div class="seg-switch" role="group" aria-label="Shield Mode">
+            <button class="seg-btn" data-live-mode="active" aria-pressed="false" type="button">Active</button>
+            <button class="seg-btn" data-live-mode="strict" aria-pressed="false" type="button">Strict</button>
+            <button class="seg-btn" data-live-mode="dry-run" aria-pressed="false" type="button">Observe</button>
           </div>
         </div>
+        <div class="agent-list" id="big4-agent-list"></div>
       </section>
     </div>
 
@@ -536,7 +676,7 @@ export function renderStandaloneControlTowerHtml(): string {
     </section>
 
     <!-- Human-Friendly Activity Feed -->
-    <section class="card">
+    <section class="card" id="recent-activity-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
         <div>
           <h2 id="feed-title" style="margin:0;">Recent Shield Activity</h2>
@@ -606,14 +746,19 @@ export function renderStandaloneControlTowerHtml(): string {
 
     const I18N = {
       en: {
-        tagline: "Safety shield & spend cap for Claude, Codex, Gemini & Grok",
+        tagline: "Safety shield & token saver for Antigravity, Claude, Codex, Gemini & Grok",
         pauseBtn: "Pause Shield",
         resumeBtn: "Resume Shield",
         setupBtn: "Setup",
         wizTitle: "Activate Your Shield in 1 Click",
-        wizSubtitle: "Pick your local currency spend cap and safety mode. Tucana wires your installed agent hooks automatically.",
+        wizSubtitle: "Protect Antigravity App and terminal CLIs while tracking saved tokens & shadow API value.",
         wizBadge: "Zero Telemetry · Local Only",
-        wizLabelCurrency: "1. Currency & Daily Spend Cap (Local Currency)",
+        wizLabelCurrency: "1. Currency & Cost Tracking Mode",
+        wizBillSubTitle: "Subscription Mode ($0 Extra API)",
+        wizBillSubDesc: "For Antigravity, Claude Pro, or ChatGPT Plus. Measures saved tokens & shadow API value.",
+        wizBillApiTitle: "API Pay-as-you-go Caps",
+        wizBillApiDesc: "Enforces strict daily & per-session spending limits in your local currency.",
+        wizSubMonthlyLabel: "Monthly Subscription Plan (optional, Local Currency)",
         wizDailyLabel: "Daily Cap (Local Currency)",
         wizThreadLabel: "Per-Session Cap (auto 25%)",
         wizLabelMode: "2. Shield Mode",
@@ -623,34 +768,51 @@ export function renderStandaloneControlTowerHtml(): string {
         wizModeDryDesc: "Logs every decision without blocking so you can inspect safely first.",
         wizModeStrictTitle: "Strict Shield",
         wizModeStrictDesc: "Blocks risky/unverified actions aggressively for sensitive repos.",
-        wizLabelAgents: "3. Detected Agents & Optional Local AI",
+        wizLabelAgents: "3. Agents to Protect",
+        wizLabelS1: "4. Gray-Zone AI Helper (Optional, Works Offline $0)",
         wizFootnote: "Works offline ($0) even without any local AI model running.",
         wizDismiss: "Skip for now",
         activateBtn: "Activate Protection",
+        cardSubTitle: "Subscription & Token Savings",
         cardSpendTitle: "Today's Spend & Cap",
-        editCap: "Edit Cap",
-        saveCap: "Save Cap",
+        editCap: "Edit",
+        saveCap: "Save Settings",
+        statAgy: "Antigravity",
+        statTokens: "Est. Tok Saved",
+        statShadow: "Est. API Saved",
+        statAllowed: "Allowed",
+        statBlocked: "Blocked",
+        statLoops: "Loop Cuts",
         cardAgentsTitle: "Connected Agents",
         cardS1Title: "Gray-Zone Helper",
         scanLocalAi: "Scan Local AI",
         tryTitle: "Try Your Shield Live (Safe Simulator)",
         trySubtitle: "Test how Tucana classifies commands in <1 ms without executing them.",
+        tryPlaceholder: "Type any command to test safely (e.g. git push --force origin main)",
         testCmdBtn: "Test Command",
         feedTitle: "Recent Shield Activity",
         feedSubtitle: "Append-only local history. Approve or Override writes to separate feedback.jsonl.",
         refreshBtn: "Refresh",
-        noTraces: "No activity recorded yet. Click a simulator button above to test your shield.",
+        noTraces: "No activity recorded yet. Click a simulator button above or run commands in Antigravity.",
         simulatorNote: "Simulated safely: command was NOT executed.",
+        ctSummaryTitle: "Control Tower Metrics (Advanced Engineering Telemetry)",
+        approveBtn: "Approve",
+        overrideBtn: "Override",
       },
       es: {
-        tagline: "Escudo de seguridad y tope de gasto para Claude, Codex, Gemini y Grok",
+        tagline: "Escudo de seguridad y ahorro de tokens para Antigravity, Claude, Codex, Gemini y Grok",
         pauseBtn: "Pausar Escudo",
         resumeBtn: "Reactivar Escudo",
         setupBtn: "Configurar",
         wizTitle: "Activa tu Escudo en 1 Clic",
-        wizSubtitle: "Elige tu límite de gasto en moneda local y modo de protección. Tucana conecta tus agentes detectados automáticamente.",
+        wizSubtitle: "Protege Antigravity App y tus CLIs midiendo tokens ahorrados y valor API evitado.",
         wizBadge: "Cero Telemetría · 100% Local",
-        wizLabelCurrency: "1. Moneda y Tope de Gasto Diario (Moneda Local)",
+        wizLabelCurrency: "1. Moneda y Modo de Costo",
+        wizBillSubTitle: "Modo Suscripción ($0 API Extra)",
+        wizBillSubDesc: "Ideal para Antigravity, Claude Pro o ChatGPT Plus. Mide tokens ahorrados y bucles cortados.",
+        wizBillApiTitle: "Topes API Pay-as-you-go",
+        wizBillApiDesc: "Aplica límites diarios y por sesión en moneda local con corte automático.",
+        wizSubMonthlyLabel: "Plan de Suscripción Mensual (opcional, Moneda Local)",
         wizDailyLabel: "Tope Diario (Moneda Local)",
         wizThreadLabel: "Tope por Sesión (auto 25%)",
         wizLabelMode: "2. Modo de Protección",
@@ -660,24 +822,36 @@ export function renderStandaloneControlTowerHtml(): string {
         wizModeDryDesc: "Registra cada decisión sin bloquear para probar con tranquilidad.",
         wizModeStrictTitle: "Escudo Estricto",
         wizModeStrictDesc: "Bloquea comandos no verificados o sensibles con máxima cautela.",
-        wizLabelAgents: "3. Agentes Detectados e IA Local Opcional",
+        wizLabelAgents: "3. Agentes a Proteger",
+        wizLabelS1: "4. Asistente Zona Gris (Opcional, Funciona Offline $0)",
         wizFootnote: "Funciona 100% offline ($0) incluso sin modelos locales activos.",
         wizDismiss: "Omitir por ahora",
         activateBtn: "Activar Protección",
+        cardSubTitle: "Ahorro y Suscripción",
         cardSpendTitle: "Gasto de Hoy y Tope",
-        editCap: "Editar Tope",
-        saveCap: "Guardar Tope",
+        editCap: "Editar",
+        saveCap: "Guardar",
+        statAgy: "Antigravity",
+        statTokens: "Tok. Ahorrados",
+        statShadow: "Valor API Evitado",
+        statAllowed: "Permitidos",
+        statBlocked: "Bloqueados",
+        statLoops: "Cortes Bucle",
         cardAgentsTitle: "Agentes Conectados",
         cardS1Title: "Asistente Zona Gris",
         scanLocalAi: "Buscar IA Local",
         tryTitle: "Prueba tu Escudo en Vivo (Simulador Seguro)",
         trySubtitle: "Comprueba cómo clasifica Tucana los comandos en <1 ms sin ejecutarlos.",
+        tryPlaceholder: "Escribe cualquier comando para probarlo seguro (ej. git push --force origin main)",
         testCmdBtn: "Probar Comando",
         feedTitle: "Actividad Reciente del Escudo",
         feedSubtitle: "Historial local inmutable. Aprobar o Corregir escribe aparte en feedback.jsonl.",
         refreshBtn: "Actualizar",
-        noTraces: "Sin actividad aún: haz clic en un botón del simulador arriba para probar tu escudo.",
+        noTraces: "Sin actividad aún: prueba el simulador arriba o usa Antigravity App.",
         simulatorNote: "Simulado de forma segura: el comando NO se ejecutó.",
+        ctSummaryTitle: "Control Tower Metrics (Telemetría Avanzada)",
+        approveBtn: "Aprobar",
+        overrideBtn: "Corregir",
       }
     };
 
@@ -686,11 +860,13 @@ export function renderStandaloneControlTowerHtml(): string {
     };
 
     let statusCache = null;
+    let telemetryCache = null;
     let currentLang = localStorage.getItem(LANG_KEY) || ((navigator.language || "").toLowerCase().startsWith("es") ? "es" : "en");
     let wizCurrency = "USD";
+    let wizBillingMode = "subscription";
     let wizMode = "active";
     let wizS1Preset = "offline";
-    let wizAgents = { claude: true, codex: false, gemini: false };
+    let wizAgents = { antigravity: true, claude: true, codex: false, gemini: false };
     let threadEditedManually = false;
 
     function t(key) {
@@ -706,6 +882,14 @@ export function renderStandaloneControlTowerHtml(): string {
       });
     }
 
+    function syncOnboardingVisibility(wizardOpen) {
+      document.getElementById("onboarding-wizard").classList.toggle("hidden", !wizardOpen);
+      document.getElementById("reopen-wizard-btn").classList.toggle("hidden", wizardOpen);
+      document.getElementById("dashboard-bento").classList.toggle("hidden", wizardOpen);
+      document.getElementById("recent-activity-card").classList.toggle("hidden", wizardOpen);
+      document.getElementById("control-tower-strip").classList.toggle("hidden", wizardOpen);
+    }
+
     function applyLanguage(nextLang) {
       currentLang = nextLang === "es" ? "es" : "en";
       localStorage.setItem(LANG_KEY, currentLang);
@@ -719,6 +903,11 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("wiz-subtitle").textContent = t("wizSubtitle");
       document.getElementById("wiz-local-badge").textContent = t("wizBadge");
       document.getElementById("wiz-label-currency").textContent = t("wizLabelCurrency");
+      document.getElementById("wiz-bill-sub-title").textContent = t("wizBillSubTitle");
+      document.getElementById("wiz-bill-sub-desc").textContent = t("wizBillSubDesc");
+      document.getElementById("wiz-bill-api-title").textContent = t("wizBillApiTitle");
+      document.getElementById("wiz-bill-api-desc").textContent = t("wizBillApiDesc");
+      document.getElementById("wiz-sub-monthly-label").textContent = t("wizSubMonthlyLabel");
       document.getElementById("wiz-daily-label").textContent = t("wizDailyLabel");
       document.getElementById("wiz-thread-label").textContent = t("wizThreadLabel");
       document.getElementById("wiz-label-mode").textContent = t("wizLabelMode");
@@ -729,21 +918,31 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("wiz-mode-strict-title").textContent = t("wizModeStrictTitle");
       document.getElementById("wiz-mode-strict-desc").textContent = t("wizModeStrictDesc");
       document.getElementById("wiz-label-agents").textContent = t("wizLabelAgents");
+      document.getElementById("wiz-label-s1").textContent = t("wizLabelS1");
       document.getElementById("wiz-footnote").textContent = t("wizFootnote");
       document.getElementById("wiz-dismiss-btn").textContent = t("wizDismiss");
       document.getElementById("activate-btn").textContent = t("activateBtn");
-      document.getElementById("card-spend-title").textContent = t("cardSpendTitle");
+      document.getElementById("card-spend-title").textContent =
+        statusCache?.budget?.billingMode === "subscription" ? t("cardSubTitle") : t("cardSpendTitle");
       document.getElementById("toggle-edit-cap-btn").textContent = t("editCap");
       document.getElementById("save-budget-btn").textContent = t("saveCap");
+      document.getElementById("stat-agy-lbl").textContent = t("statAgy");
+      document.getElementById("stat-tokens-lbl").textContent = t("statTokens");
+      document.getElementById("stat-shadow-lbl").textContent = t("statShadow");
+      document.getElementById("stat-allowed-lbl").textContent = t("statAllowed");
+      document.getElementById("stat-blocked-lbl").textContent = t("statBlocked");
+      document.getElementById("stat-loops-lbl").textContent = t("statLoops");
       document.getElementById("card-agents-title").textContent = t("cardAgentsTitle");
       document.getElementById("card-s1-title").textContent = t("cardS1Title");
       document.getElementById("scan-local-ai-btn").textContent = t("scanLocalAi");
       document.getElementById("try-title").textContent = t("tryTitle");
       document.getElementById("try-subtitle").textContent = t("trySubtitle");
+      document.getElementById("try-custom-input").placeholder = t("tryPlaceholder");
       document.getElementById("try-custom-btn").textContent = t("testCmdBtn");
       document.getElementById("feed-title").textContent = t("feedTitle");
       document.getElementById("feed-subtitle").textContent = t("feedSubtitle");
       document.getElementById("refresh-btn").textContent = t("refreshBtn");
+      document.getElementById("ct-summary-title").textContent = t("ctSummaryTitle");
       if (statusCache) {
         renderStatus(statusCache);
       }
@@ -781,9 +980,15 @@ export function renderStandaloneControlTowerHtml(): string {
     }
 
     function updateUsdPreview() {
+      const el = document.getElementById("wiz-usd-equiv");
+      if (wizCurrency === "USD") {
+        el.classList.add("hidden");
+        return;
+      }
+      el.classList.remove("hidden");
       const dailyVal = Number(document.getElementById("wiz-daily-local").value || 0);
       const usd = dailyVal > 0 ? dailyVal / getRate(wizCurrency) : 0;
-      document.getElementById("wiz-usd-equiv").textContent = "≈ $" + usd.toFixed(2) + " USD";
+      el.textContent = "≈ $" + usd.toFixed(2) + " USD";
     }
 
     function renderWizardCurrencyAndPresets(status) {
@@ -820,10 +1025,13 @@ export function renderStandaloneControlTowerHtml(): string {
         btn.dataset.active = String(Math.abs(currentDaily - preset.localAmount) < 0.001);
         const mainSpan = document.createElement("span");
         mainSpan.textContent = preset.label + (currentLang === "es" ? "/día" : "/day");
-        const subSpan = document.createElement("span");
-        subSpan.className = "chip-sub";
-        subSpan.textContent = "≈ $" + preset.usdAmount.toFixed(2) + " USD";
-        btn.append(mainSpan, subSpan);
+        btn.appendChild(mainSpan);
+        if (wizCurrency !== "USD") {
+          const subSpan = document.createElement("span");
+          subSpan.className = "chip-sub";
+          subSpan.textContent = "≈ $" + preset.usdAmount.toFixed(2) + " USD";
+          btn.appendChild(subSpan);
+        }
         btn.addEventListener("click", () => {
           threadEditedManually = false;
           setWizardDailyValue(preset.localAmount);
@@ -915,14 +1123,28 @@ export function renderStandaloneControlTowerHtml(): string {
       pauseBtn.dataset.nextMode = modeKey === "dry-run" ? "active" : "dry-run";
 
       const pill = document.getElementById("status-pill");
-      pill.textContent = (modeKey === "dry-run" ? "OBSERVING" : modeKey === "strict" ? "STRICT" : "PROTECTING") + " · " + status.recentTraceCount + " traces";
+      const count = status.recentTraceCount || 0;
+      const unit = currentLang === "es" ? (count === 1 ? "traza" : "trazas") : (count === 1 ? "trace" : "traces");
+      const modeText =
+        modeKey === "dry-run"
+          ? (currentLang === "es" ? "OBSERVANDO" : "OBSERVING")
+          : modeKey === "strict"
+            ? (currentLang === "es" ? "ESTRICTO" : "STRICT")
+            : (currentLang === "es" ? "ESCUDO ACTIVO" : "ACTIVE SHIELD");
+      pill.textContent = modeText + " · " + count + " " + unit;
       pill.className = "badge " + (modeKey === "dry-run" ? "pill-warn" : "pill-ok");
 
       document.querySelectorAll("[data-live-mode]").forEach((btn) => {
         btn.setAttribute("aria-pressed", String(btn.dataset.liveMode === modeKey));
       });
 
-      // Spend Card
+      // Spend / Subscription Showcase Card
+      const billingMode = status.budget.billingMode === "api" ? "api" : "subscription";
+      document.querySelectorAll("[data-billing-switch]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.billingSwitch === billingMode));
+      });
+      document.getElementById("card-spend-title").textContent =
+        billingMode === "subscription" ? t("cardSubTitle") : t("cardSpendTitle");
       const curSelect = document.getElementById("currency-select");
       if (curSelect.options.length === 0) {
         for (const c of status.defaults.currencies) {
@@ -933,21 +1155,43 @@ export function renderStandaloneControlTowerHtml(): string {
         }
       }
       curSelect.value = status.budget.currency;
+      document.getElementById("sub-monthly-local-input").value = status.budget.subscriptionMonthlyLocal ?? "";
       document.getElementById("daily-limit-local-input").value = status.budget.dailyLimitLocal ?? "";
       document.getElementById("thread-limit-local-input").value = status.budget.threadLimitLocal ?? "";
-      document.getElementById("card-budget").textContent = status.budget.summary;
-      document.getElementById("card-limits").textContent =
-        (currentLang === "es" ? "Sesión: " : "Session cap: ") +
-        (status.budget.formattedThreadLimit || "none") +
-        (currentLang === "es" ? " · Diario: " : " · Daily cap: ") +
-        (status.budget.formattedDailyLimit || "none");
 
-      const pct = status.budget.dailyLimitUsd && status.budget.dailyLimitUsd > 0
-        ? Math.min(100, Math.round((status.budget.todaySpendUsd / status.budget.dailyLimitUsd) * 100))
-        : 0;
+      const progressWrap = document.getElementById("budget-progress-wrap");
       const bar = document.getElementById("budget-progress-bar");
-      bar.style.width = pct + "%";
-      bar.style.background = pct >= 90 ? "var(--bad)" : pct >= 70 ? "var(--warn)" : "var(--ok)";
+      const noneLbl = currentLang === "es" ? "sin límite" : "none";
+      if (billingMode === "subscription") {
+        progressWrap.classList.add("hidden");
+        document.getElementById("card-budget").textContent =
+          (CURRENCY_PREFIX[status.budget.currency] || "$") +
+          (status.budget.currency === "CLP" || status.budget.currency === "COP" || status.budget.currency === "ARS" ? "0" : "0.00") +
+          (currentLang === "es" ? " API extra (Suscripción)" : " extra API spend (Subscription)");
+        const planText = status.budget.formattedSubscriptionMonthly
+          ? (currentLang === "es" ? "Plan: " : "Plan: ") + status.budget.formattedSubscriptionMonthly + "/mo"
+          : (currentLang === "es" ? "Solo suscripción" : "Flat subscription mode");
+        const modelText =
+          telemetryCache?.subscriptionShowcase?.dominantObservedModel
+            ? " · " + telemetryCache.subscriptionShowcase.dominantObservedModel
+            : "";
+        document.getElementById("card-limits").textContent =
+          planText + modelText + (currentLang === "es" ? " · Ahorros estimados" : " · Savings estimated");
+      } else {
+        progressWrap.classList.remove("hidden");
+        document.getElementById("card-budget").textContent = status.budget.summary;
+        document.getElementById("card-limits").textContent =
+          (currentLang === "es" ? "Sesión: " : "Session cap: ") +
+          (status.budget.formattedThreadLimit || noneLbl) +
+          (currentLang === "es" ? " · Diario: " : " · Daily cap: ") +
+          (status.budget.formattedDailyLimit || noneLbl);
+
+        const pct = status.budget.dailyLimitUsd && status.budget.dailyLimitUsd > 0
+          ? Math.min(100, Math.round((status.budget.todaySpendUsd / status.budget.dailyLimitUsd) * 100))
+          : 0;
+        bar.style.width = pct + "%";
+        bar.style.background = pct >= 90 ? "var(--bad)" : pct >= 70 ? "var(--warn)" : "var(--ok)";
+      }
 
       // Big 4 Agents List
       const agentList = document.getElementById("big4-agent-list");
@@ -955,6 +1199,7 @@ export function renderStandaloneControlTowerHtml(): string {
       for (const agent of status.agents || []) {
         const row = document.createElement("div");
         row.className = "agent-row";
+        row.title = agent.detail || "";
 
         const meta = document.createElement("div");
         meta.className = "agent-meta";
@@ -978,12 +1223,40 @@ export function renderStandaloneControlTowerHtml(): string {
           : (currentLang === "es" ? "Sin hook" : "Not hooked");
         nameLine.append(nameText, statusBadge);
 
-        const sub = document.createElement("div");
-        sub.className = "agent-sub";
-        sub.textContent = agent.id === "grok"
-          ? "Guard individual shell commands: tucana-code run -- <cmd>"
-          : (agent.installed ? "CLI installed · " : "CLI not on PATH · ") + agent.detail;
-        meta.append(nameLine, sub);
+      const sub = document.createElement("div");
+      sub.className = "agent-sub";
+      if (agent.id === "grok") {
+        sub.textContent = currentLang === "es"
+          ? "Comandos individuales: tucana-code run -- <cmd>"
+          : "Individual shell commands: tucana-code run -- <cmd>";
+      } else if (agent.id === "antigravity") {
+        const appTag = agent.installed
+          ? (currentLang === "es" ? "App detectada" : "App detected")
+          : (currentLang === "es" ? "Hook ~/.gemini/config" : "~/.gemini/config hook");
+        const hookMsg =
+          agent.status === "protected"
+            ? (currentLang === "es" ? "PreToolUse + Loop Guard activos" : "PreToolUse + Loop Guard active")
+            : agent.status === "observing"
+              ? (currentLang === "es" ? "Solo observando (dry-run)" : "Observing only (dry-run)")
+              : agent.status === "disabled_in_agent"
+                ? (currentLang === "es" ? "Hook desactivado en hooks.json" : "Hook disabled in hooks.json")
+                : (currentLang === "es" ? "Listo para proteger en 1 clic" : "Ready for 1-click hook");
+        sub.textContent = appTag + " · " + hookMsg;
+      } else {
+        const cliTag = agent.installed
+          ? (currentLang === "es" ? "CLI detectado" : "CLI detected")
+          : (currentLang === "es" ? "CLI no detectado" : "CLI not on PATH");
+        const hookMsg =
+          agent.status === "protected"
+            ? (currentLang === "es" ? "Hook activo (<1 ms)" : "Auto-hook active (<1 ms)")
+            : agent.status === "observing"
+              ? (currentLang === "es" ? "Solo observando (dry-run)" : "Observing only (dry-run)")
+              : agent.status === "disabled_in_agent"
+                ? (currentLang === "es" ? "Habilita hooksConfig en Gemini" : "Enable hooksConfig in Gemini")
+                : (currentLang === "es" ? "Listo para instalar hook" : "Ready for 1-click hook");
+        sub.textContent = cliTag + " · " + hookMsg;
+      }
+      meta.append(nameLine, sub);
         row.appendChild(meta);
 
         if (agent.hookSupported) {
@@ -1088,7 +1361,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
       const completedLocally = localStorage.getItem(ONBOARDING_KEY) === "true";
       const completed = completedLocally || status.onboardingCompleted === true;
-      document.getElementById("onboarding-wizard").classList.toggle("hidden", completed);
+      syncOnboardingVisibility(!completed);
 
       renderWizardCurrencyAndPresets(status);
       renderWizardAgentsAndS1(status);
@@ -1109,7 +1382,17 @@ export function renderStandaloneControlTowerHtml(): string {
       return schemaName;
     }
 
+    function formatCompactTokens(n) {
+      if (!Number.isFinite(n) || n <= 0) return "~0";
+      if (n >= 1000) {
+        const scaled = (n / 1000).toFixed(1);
+        return "~" + (scaled.endsWith(".0") ? scaled.slice(0, -2) : scaled) + "k";
+      }
+      return "~" + String(Math.round(n));
+    }
+
     function renderTelemetry(telemetry) {
+      telemetryCache = telemetry;
       const pc = telemetry.promptCache;
       const dc = telemetry.diffCompaction;
       if (pc.evaluations === 0 && dc.evaluations === 0) {
@@ -1170,6 +1453,27 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("ct-feedback-pill").textContent =
         "Feedback: " + fb.total + " (A:" + fb.approved + " O:" + fb.overridden + " C:" + fb.correctedLabel + ")";
 
+      const trMetrics = telemetry.traces || {};
+      const subMetrics = telemetry.subscriptionShowcase || {};
+      const agyCount = subMetrics.antigravityChecks || 0;
+      document.getElementById("stat-agy-val").textContent =
+        String(agyCount) + (currentLang === "es" ? (agyCount === 1 ? " chequeo" : " chequeos") : (agyCount === 1 ? " check" : " checks"));
+      document.getElementById("stat-tokens-val").textContent = formatCompactTokens(subMetrics.estimatedTokensSaved || 0);
+      document.getElementById("stat-shadow-val").textContent = subMetrics.formattedEstimatedApiValueSaved || "$0.00";
+      document.getElementById("stat-allowed-val").textContent = String(trMetrics.allowed || 0);
+      document.getElementById("stat-blocked-val").textContent = String(trMetrics.blocked || 0);
+      document.getElementById("stat-loops-val").textContent = String(subMetrics.loopsCaught || 0);
+      if (statusCache) {
+        const billingMode = statusCache.budget.billingMode === "api" ? "api" : "subscription";
+        if (billingMode === "subscription" && subMetrics.dominantObservedModel) {
+          const planText = statusCache.budget.formattedSubscriptionMonthly
+            ? (currentLang === "es" ? "Plan: " : "Plan: ") + statusCache.budget.formattedSubscriptionMonthly + "/mo"
+            : (currentLang === "es" ? "Solo suscripción" : "Flat subscription mode");
+          document.getElementById("card-limits").textContent =
+            planText + " · " + subMetrics.dominantObservedModel + (currentLang === "es" ? " · Ahorros estimados" : " · Savings estimated");
+        }
+      }
+
       const tbody = document.getElementById("traces-body");
       tbody.innerHTML = "";
       if (!telemetry.recentTraces || telemetry.recentTraces.length === 0) {
@@ -1196,14 +1500,27 @@ export function renderStandaloneControlTowerHtml(): string {
         const checkLabel = document.createElement("span");
         checkLabel.textContent = translateSchemaLabel(item.schemaName || "");
         checkTd.appendChild(checkLabel);
-        if (isSim) {
-          const simBadge = document.createElement("span");
-          simBadge.className = "badge";
-          simBadge.style.marginLeft = "6px";
-          simBadge.style.padding = "1px 6px";
-          simBadge.style.fontSize = "10px";
-          simBadge.textContent = "Simulator";
-          checkTd.appendChild(simBadge);
+        const srcTag = isSim
+          ? "Simulator"
+          : tags.includes("agent:antigravity")
+            ? "Antigravity"
+            : tags.includes("agent:claude")
+              ? "Claude"
+              : tags.includes("agent:codex")
+                ? "Codex"
+                : tags.includes("agent:gemini")
+                  ? "Gemini"
+                  : tags.includes("cli_run")
+                    ? "CLI"
+                    : "";
+        if (srcTag) {
+          const srcBadge = document.createElement("span");
+          srcBadge.className = "badge";
+          srcBadge.style.marginLeft = "6px";
+          srcBadge.style.padding = "1px 6px";
+          srcBadge.style.fontSize = "10px";
+          srcBadge.textContent = srcTag;
+          checkTd.appendChild(srcBadge);
         }
 
         const decTd = document.createElement("td");
@@ -1237,12 +1554,12 @@ export function renderStandaloneControlTowerHtml(): string {
         const approveBtn = document.createElement("button");
         approveBtn.type = "button";
         approveBtn.className = "btn btn-xs";
-        approveBtn.textContent = "Approve";
+        approveBtn.textContent = t("approveBtn");
         approveBtn.addEventListener("click", () => submitTraceFeedback(item.traceId, "approved"));
         const overrideBtn = document.createElement("button");
         overrideBtn.type = "button";
         overrideBtn.className = "btn btn-xs";
-        overrideBtn.textContent = "Override";
+        overrideBtn.textContent = t("overrideBtn");
         overrideBtn.addEventListener("click", () => submitTraceFeedback(item.traceId, "overridden"));
         wrap.append(approveBtn, overrideBtn);
         fbTd.appendChild(wrap);
@@ -1257,14 +1574,18 @@ export function renderStandaloneControlTowerHtml(): string {
       const status = await apiJson("/api/tucana/status?" + qs);
       if (initializeWizard) {
         wizCurrency = status.budget.currency || status.detectedLocale?.currency || "USD";
+        wizBillingMode = status.budget.billingMode === "api" ? "api" : "subscription";
+        syncWizBillingModeUi();
         wizMode = status.system0 === "dry-run" ? "dry-run" : (status.profile === "strict" ? "strict" : "active");
         document.querySelectorAll("[data-wiz-mode]").forEach((b) => {
           b.dataset.active = String(b.dataset.wizMode === wizMode);
         });
         const agents = status.agents || [];
+        const agy = agents.find((a) => a.id === "antigravity");
         const codex = agents.find((a) => a.id === "codex");
         const gemini = agents.find((a) => a.id === "gemini");
         wizAgents = {
+          antigravity: Boolean(agy && (agy.installed || agy.hookConfigured)),
           claude: true,
           codex: Boolean(codex && (codex.installed || codex.hookConfigured)),
           gemini: Boolean(gemini && (gemini.installed || gemini.hookConfigured)),
@@ -1323,10 +1644,35 @@ export function renderStandaloneControlTowerHtml(): string {
         const banner = document.getElementById("try-result-banner");
         banner.classList.remove("hidden", "ok", "warn", "bad");
         banner.classList.add(ev.verdict === "allow" ? "ok" : ev.verdict === "block" ? "bad" : "warn");
-        banner.textContent =
+        banner.innerHTML = "";
+        const msgLine = document.createElement("div");
+        msgLine.textContent =
           ev.verdict.toUpperCase() +
           " (" + ev.latencyMs + " ms, " + ev.engine + "): " +
           ev.reason + " (" + t("simulatorNote") + ")";
+        banner.appendChild(msgLine);
+
+        const cliCmd = "tucana-code run -- " + (res.command || command || "");
+        const cliRow = document.createElement("div");
+        cliRow.className = "try-cli-row";
+        const cliLeft = document.createElement("span");
+        cliLeft.textContent = currentLang === "es" ? "Ejecutar en terminal:" : "Run guarded in terminal:";
+        const cliCode = document.createElement("code");
+        cliCode.textContent = cliCmd;
+        cliLeft.append(" ", cliCode);
+        const copyCliBtn = document.createElement("button");
+        copyCliBtn.type = "button";
+        copyCliBtn.className = "btn btn-xs";
+        copyCliBtn.textContent = currentLang === "es" ? "Copiar" : "Copy";
+        copyCliBtn.addEventListener("click", () => {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(cliCmd).catch(() => {});
+          }
+          copyCliBtn.textContent = currentLang === "es" ? "Copiado ✓" : "Copied ✓";
+        });
+        cliRow.append(cliLeft, copyCliBtn);
+        banner.appendChild(cliRow);
+
         if (res.status) renderStatus(res.status);
         if (res.telemetry) renderTelemetry(res.telemetry);
       } catch (err) {
@@ -1363,18 +1709,60 @@ export function renderStandaloneControlTowerHtml(): string {
       threadEditedManually = true;
     });
 
+    function syncWizBillingModeUi() {
+      document.querySelectorAll("[data-wiz-billing]").forEach((b) => {
+        b.dataset.active = String(b.dataset.wizBilling === wizBillingMode);
+      });
+      document.getElementById("wiz-sub-plan-row").classList.toggle("hidden", wizBillingMode !== "subscription");
+      document.getElementById("wiz-api-cap-panel").classList.toggle("hidden", wizBillingMode !== "api");
+    }
+
+    document.querySelectorAll("[data-wiz-billing]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        wizBillingMode = btn.dataset.wizBilling === "api" ? "api" : "subscription";
+        syncWizBillingModeUi();
+      });
+    });
+
+    document.querySelectorAll("[data-billing-switch]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const nextBilling = btn.dataset.billingSwitch === "api" ? "api" : "subscription";
+        try {
+          const nextStatus = await apiJson("/api/tucana/budget", {
+            method: "POST",
+            body: JSON.stringify({
+              billingMode: nextBilling,
+              ...(nextBilling === "subscription" ? { dailyLimitLocal: null, threadLimitLocal: null } : {}),
+            }),
+          });
+          renderStatus(nextStatus);
+          if (telemetryCache) renderTelemetry(telemetryCache);
+          showFeedback(
+            nextBilling === "subscription"
+              ? (currentLang === "es" ? "Modo Suscripción activo (showcase de ahorro de tokens)." : "Subscription Mode active (token & shadow savings showcase).")
+              : (currentLang === "es" ? "Modo Topes API activo." : "API Pay-as-you-go cap mode active.")
+          );
+        } catch (err) {
+          showFeedback(err.message, true);
+        }
+      });
+    });
+
     document.getElementById("activate-btn").addEventListener("click", async () => {
       const btn = document.getElementById("activate-btn");
       btn.disabled = true;
       const dailyRaw = document.getElementById("wiz-daily-local").value.trim();
       const threadRaw = document.getElementById("wiz-thread-local").value.trim();
+      const subMonthlyRaw = document.getElementById("wiz-sub-monthly-local").value.trim();
       try {
         const res = await apiJson("/api/tucana/activate", {
           method: "POST",
           body: JSON.stringify({
             currency: wizCurrency,
-            dailyLimitLocal: dailyRaw === "" ? null : Number(dailyRaw),
-            threadLimitLocal: threadRaw === "" ? null : Number(threadRaw),
+            billingMode: wizBillingMode,
+            subscriptionMonthlyLocal: wizBillingMode === "subscription" && subMonthlyRaw !== "" ? Number(subMonthlyRaw) : null,
+            dailyLimitLocal: wizBillingMode === "api" ? (dailyRaw === "" ? null : Number(dailyRaw)) : null,
+            threadLimitLocal: wizBillingMode === "api" ? (threadRaw === "" ? null : Number(threadRaw)) : null,
             mode: wizMode,
             language: currentLang,
             agents: wizAgents,
@@ -1382,7 +1770,7 @@ export function renderStandaloneControlTowerHtml(): string {
           }),
         });
         localStorage.setItem(ONBOARDING_KEY, "true");
-        document.getElementById("onboarding-wizard").classList.add("hidden");
+        syncOnboardingVisibility(false);
         if (res.status) renderStatus(res.status);
         if (res.telemetry) renderTelemetry(res.telemetry);
         showFeedback(currentLang === "es" ? "¡Escudo activado! Tus hooks y límites ya están listos." : "Protection active! Hooks and local spend caps are armed.");
@@ -1395,7 +1783,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
     document.getElementById("wiz-dismiss-btn").addEventListener("click", async () => {
       localStorage.setItem(ONBOARDING_KEY, "true");
-      document.getElementById("onboarding-wizard").classList.add("hidden");
+      syncOnboardingVisibility(false);
       await apiJson("/api/tucana/mode", {
         method: "POST",
         body: JSON.stringify({ onboardingCompleted: true }),
@@ -1404,7 +1792,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
     document.getElementById("reopen-wizard-btn").addEventListener("click", () => {
       localStorage.removeItem(ONBOARDING_KEY);
-      document.getElementById("onboarding-wizard").classList.remove("hidden");
+      syncOnboardingVisibility(true);
       if (statusCache) renderWizardCurrencyAndPresets(statusCache);
     });
 
@@ -1449,6 +1837,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
     document.getElementById("save-budget-btn").addEventListener("click", async () => {
       const currency = document.getElementById("currency-select").value;
+      const subMonthlyRaw = document.getElementById("sub-monthly-local-input").value.trim();
       const dailyRaw = document.getElementById("daily-limit-local-input").value.trim();
       const threadRaw = document.getElementById("thread-limit-local-input").value.trim();
       try {
@@ -1456,6 +1845,7 @@ export function renderStandaloneControlTowerHtml(): string {
           method: "POST",
           body: JSON.stringify({
             currency,
+            subscriptionMonthlyLocal: subMonthlyRaw === "" ? null : Number(subMonthlyRaw),
             dailyLimitLocal: dailyRaw === "" ? null : Number(dailyRaw),
             threadLimitLocal: threadRaw === "" ? null : Number(threadRaw),
           }),
@@ -1506,6 +1896,13 @@ export function renderStandaloneControlTowerHtml(): string {
         return;
       }
       void runTrySimulator("custom", cmd);
+    });
+
+    document.getElementById("try-custom-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        document.getElementById("try-custom-btn").click();
+      }
     });
 
     document.getElementById("refresh-btn").addEventListener("click", () => {

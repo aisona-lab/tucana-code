@@ -124,6 +124,56 @@ export function resolveGeminiSettingsFilePath(options?: {
   return NodePath.join(homeDir, ".gemini", "settings.json");
 }
 
+export interface DetectedAntigravityApp {
+  readonly id: "antigravity";
+  readonly label: string;
+  readonly installed: boolean;
+  readonly hookConfigPath: string;
+  readonly antigravityDirPath: string;
+}
+
+export function resolveAntigravityHooksFilePath(options?: {
+  readonly explicitPath?: string;
+  readonly homeDir?: string;
+}): string {
+  const explicit = options?.explicitPath?.trim();
+  if (explicit && explicit.length > 0) {
+    return explicit;
+  }
+  const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
+  return NodePath.join(homeDir, ".gemini", "config", "hooks.json");
+}
+
+export async function detectAntigravityApp(options?: {
+  readonly homeDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly hooksFilePath?: string;
+}): Promise<DetectedAntigravityApp> {
+  const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
+  const env = options?.env ?? process.env;
+  const hooksFilePath = resolveAntigravityHooksFilePath({
+    ...(options?.hooksFilePath ? { explicitPath: options.hooksFilePath } : {}),
+    homeDir,
+  });
+  const antigravityDirPath = NodePath.join(homeDir, ".gemini", "antigravity");
+  const hasDir = await NodeFSP.stat(antigravityDirPath)
+    .then((s) => s.isDirectory())
+    .catch(() => false);
+  const hasHooksFile = await NodeFSP.stat(hooksFilePath)
+    .then((s) => s.isFile())
+    .catch(() => false);
+  const hasEnvMarker = Boolean(
+    env.ANTIGRAVITY_AGENT?.trim() || env.ANTIGRAVITY_HOME?.trim() || env.AGY_VERSION?.trim(),
+  );
+  return {
+    id: "antigravity",
+    label: "Antigravity App",
+    installed: hasDir || hasHooksFile || hasEnvMarker,
+    hookConfigPath: hooksFilePath,
+    antigravityDirPath,
+  };
+}
+
 export async function detectInstalledAgentClis(options?: {
   readonly pathEnv?: string;
   readonly homeDir?: string;

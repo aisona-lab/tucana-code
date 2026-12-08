@@ -12,15 +12,22 @@ import {
   resolveDefaultBudgetPath,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
+  type BillingMode,
   type LocalCurrency,
 } from "./budget.ts";
 import { readTucanaConfig, updateTucanaModeConfig } from "./config.ts";
 import {
+  detectAntigravityApp,
   detectInstalledAgentClis,
   detectLocalSystem1Runtimes,
   detectPreferredLocale,
 } from "./environmentDetect.ts";
-import { installCodexHook, installGeminiHook, type InstallHookResult } from "./hooks.ts";
+import {
+  installAntigravityHook,
+  installCodexHook,
+  installGeminiHook,
+  type InstallHookResult,
+} from "./hooks.ts";
 import type { GuardianProfile } from "./policy.ts";
 import { connectLocalSystem1, type ConnectLocalSystem1Result } from "./system1Cli.ts";
 
@@ -29,6 +36,9 @@ export const DEFAULT_CLAUDE_HOOK_COMMAND = "tucana-code hook claude-pretool";
 export interface InitTucanaOptions {
   readonly dryRun?: boolean;
   readonly currency?: LocalCurrency;
+  readonly billingMode?: BillingMode;
+  readonly subscriptionMonthlyUsd?: number | null;
+  readonly subscriptionPlanLabel?: string;
   readonly dailyLimitUsd?: number | null;
   readonly threadLimitUsd?: number | null;
   readonly profile?: GuardianProfile;
@@ -38,8 +48,10 @@ export interface InitTucanaOptions {
   readonly settingsFilePath?: string;
   readonly codexHooksFilePath?: string;
   readonly geminiSettingsFilePath?: string;
+  readonly antigravityHooksFilePath?: string;
   readonly installCodexHook?: boolean;
   readonly installGeminiHook?: boolean;
+  readonly installAntigravityHook?: boolean;
   readonly budgetFilePath?: string;
   readonly configFilePath?: string;
   readonly hookCommand?: string;
@@ -154,6 +166,7 @@ export interface InitTucanaResult {
   readonly system1?: ConnectLocalSystem1Result | null;
   readonly codexHook?: InstallHookResult | null;
   readonly geminiHook?: InstallHookResult | null;
+  readonly antigravityHook?: InstallHookResult | null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -172,7 +185,7 @@ export function isTucanaHookCommand(command: string, targetCommand?: string): bo
   if (targetCommand !== undefined && command === targetCommand) {
     return true;
   }
-  return /@tucana\/code\b|tucana-code\b|\bclaude-pretool\b|\bcodex-pretool\b|\bgemini-beforetool\b/i.test(
+  return /@tucana\/code\b|tucana-code\b|\bclaude-pretool\b|\bcodex-pretool\b|\bgemini-beforetool\b|\bantigravity-pretool\b|\bantigravity-stop\b/i.test(
     command,
   );
 }
@@ -346,11 +359,21 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
   let configuredBudgetPath: string | null = null;
   if (
     options?.currency ||
+    options?.billingMode !== undefined ||
+    options?.subscriptionMonthlyUsd !== undefined ||
+    options?.subscriptionPlanLabel !== undefined ||
     options?.dailyLimitUsd !== undefined ||
     options?.threadLimitUsd !== undefined
   ) {
     const savedBudget = await setBudgetPolicy({
       ...(options.currency ? { currency: options.currency } : {}),
+      ...(options.billingMode !== undefined ? { billingMode: options.billingMode } : {}),
+      ...(options.subscriptionMonthlyUsd !== undefined
+        ? { subscriptionMonthlyUsd: options.subscriptionMonthlyUsd }
+        : {}),
+      ...(options.subscriptionPlanLabel !== undefined
+        ? { subscriptionPlanLabel: options.subscriptionPlanLabel }
+        : {}),
       ...(options.dailyLimitUsd !== undefined ? { dailyLimitUsd: options.dailyLimitUsd } : {}),
       ...(options.threadLimitUsd !== undefined ? { threadLimitUsd: options.threadLimitUsd } : {}),
       ...(options.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
@@ -400,6 +423,18 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
     });
   }
 
+  let antigravityHook: InstallHookResult | null = null;
+  if (options?.installAntigravityHook) {
+    antigravityHook = await installAntigravityHook({
+      dryRun,
+      ...(options.antigravityHooksFilePath
+        ? { hooksFilePath: options.antigravityHooksFilePath }
+        : {}),
+      ...(options.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options.argv1 !== undefined ? { argv1: options.argv1 } : {}),
+    });
+  }
+
   let system1: ConnectLocalSystem1Result | null = null;
   if (
     options?.lmstudio ||
@@ -433,6 +468,7 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
     ...(system1 !== null ? { system1 } : {}),
     ...(codexHook !== null ? { codexHook } : {}),
     ...(geminiHook !== null ? { geminiHook } : {}),
+    ...(antigravityHook !== null ? { antigravityHook } : {}),
   };
 }
 
@@ -453,6 +489,11 @@ export function formatInitOutput(result: InitTucanaResult): string {
               ? " [WARN: hooksConfig.enabled=false]"
               : ""
           }`,
+        ]
+      : []),
+    ...(result.antigravityHook
+      ? [
+          `  Antigravity: PreToolUse[run_command] + Stop -> ${result.antigravityHook.configPath} (${result.antigravityHook.action})`,
         ]
       : []),
     ...(result.currencyConfigured ? [`  Currency: ${result.currencyConfigured}`] : []),
@@ -511,7 +552,8 @@ function printInitUsage(): void {
       "Usage:",
       "  init                       Zero-flag smart setup (auto-detects currency, Claude/Codex/Gemini & local AI)",
       "  init [--auto] [--dry-run] [--profile balanced|strict] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN]",
-      "       [--daily-limit-local <amt>] [--thread-limit-local <amt>] [--codex] [--gemini]",
+      "       [--subscription] [--monthly-local <amt>] [--plan <name>] [--daily-limit-local <amt>] [--thread-limit-local <amt>]",
+      "       [--codex] [--gemini] [--antigravity]",
       "       [--lmstudio] [--ollama] [--xai] [--local-url <url>] [--local-model <id>]",
       "       [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
       "",
@@ -641,10 +683,31 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
   const dryRun = hasFlag(args, "--dry-run");
   let installCodex = hasFlag(args, "--codex");
   let installGemini = hasFlag(args, "--gemini");
+  let installAntigravity = hasFlag(args, "--antigravity");
+  const subscriptionFlag = hasFlag(args, "--subscription");
+  let billingMode: BillingMode | undefined = subscriptionFlag ? "subscription" : undefined;
+  const rawPlan = readFlagValue(args, "--plan")?.trim();
+  const rawMonthlyLocal = readFlagValue(args, "--monthly-local");
+  let subscriptionMonthlyUsd: number | null | undefined;
+  if (rawMonthlyLocal !== undefined) {
+    const parsedMonthly = Number(rawMonthlyLocal);
+    if (!Number.isFinite(parsedMonthly) || parsedMonthly < 0) {
+      process.stderr.write(`Invalid --monthly-local "${rawMonthlyLocal}".\n`);
+      process.exitCode = 1;
+      return;
+    }
+    subscriptionMonthlyUsd = localAmountToUsd(
+      parsedMonthly,
+      effectiveCurrencyForLimits,
+      existingBudget?.fxRates,
+    );
+    billingMode = billingMode ?? "subscription";
+  }
 
   if (autoMode) {
-    const [detectedAgents, existingConfig] = await Promise.all([
+    const [detectedAgents, detectedAntigravity, existingConfig] = await Promise.all([
       detectInstalledAgentClis(),
+      detectAntigravityApp(),
       readTucanaConfig(configFilePath),
     ]);
     const codexAgent = detectedAgents.find((a) => a.id === "codex");
@@ -654,6 +717,9 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     }
     if (!installGemini && geminiAgent && (geminiAgent.installed || (geminiAgent.hookConfigPath && (await fileExistsAsync(geminiAgent.hookConfigPath))))) {
       installGemini = true;
+    }
+    if (!installAntigravity && detectedAntigravity.installed) {
+      installAntigravity = true;
     }
     if (!lmstudio && !ollama && !xai && !localUrl && !existingConfig.system1) {
       const probe = await detectLocalSystem1Runtimes({ timeoutMs: 350 });
@@ -679,6 +745,9 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
       language: preferredLocale.language,
       ...(profile ? { profile } : {}),
       ...(currency ? { currency } : {}),
+      ...(billingMode ? { billingMode } : {}),
+      ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
+      ...(rawPlan ? { subscriptionPlanLabel: rawPlan } : {}),
       ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
       ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
       ...(settingsFilePath ? { settingsFilePath } : {}),
@@ -688,6 +757,7 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
       ...(skipClaudeHook ? { skipClaudeHook: true } : {}),
       ...(installCodex ? { installCodexHook: true } : {}),
       ...(installGemini ? { installGeminiHook: true } : {}),
+      ...(installAntigravity ? { installAntigravityHook: true } : {}),
       ...(lmstudio ? { lmstudio: true } : {}),
       ...(ollama ? { ollama: true } : {}),
       ...(xai ? { xai: true } : {}),

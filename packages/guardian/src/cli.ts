@@ -13,7 +13,12 @@ import { runDoctorCli } from "./doctor.ts";
 import { runFeedbackCli } from "./feedbackCli.ts";
 import { runGuardExecCli, runPauseResumeCli, runStatusCli } from "./friendlyCli.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
-import { handleCodexPreToolHook, handleGeminiBeforeToolHook } from "./hooks.ts";
+import {
+  handleAntigravityPreToolHook,
+  handleAntigravityStopHook,
+  handleCodexPreToolHook,
+  handleGeminiBeforeToolHook,
+} from "./hooks.ts";
 import { runInitCli } from "./init.ts";
 import { runSandboxCli } from "./isolation/index.ts";
 import { runMeshCli } from "./mesh/index.ts";
@@ -254,7 +259,7 @@ function printUsage(): void {
       "  system1 status|set|test [--lmstudio] [--ollama] [--mlx] [--xai] [--url <url>] [--model <id>] [--off] [--json]",
       "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
       "  guard run [-y] [--dry-run] [--] <command...>",
-      "  hook claude-pretool|codex-pretool|gemini-beforetool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--dry-run]",
+      "  hook claude-pretool|codex-pretool|gemini-beforetool|antigravity-pretool|antigravity-stop [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--dry-run]",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
       "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
@@ -394,7 +399,9 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     group === "hook" &&
     (subcommand === "claude-pretool" ||
       subcommand === "codex-pretool" ||
-      subcommand === "gemini-beforetool")
+      subcommand === "gemini-beforetool" ||
+      subcommand === "antigravity-pretool" ||
+      subcommand === "antigravity-stop")
   ) {
     const parsedProfile = parseProfileFlag(rest);
     if (!parsedProfile.ok) return;
@@ -418,7 +425,13 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
         ? await handleCodexPreToolHook(stdin, hookOpts)
         : subcommand === "gemini-beforetool"
           ? await handleGeminiBeforeToolHook(stdin, hookOpts)
-          : await handleClaudePreToolHook(stdin, hookOpts);
+          : subcommand === "antigravity-pretool"
+            ? await handleAntigravityPreToolHook(stdin, hookOpts)
+            : subcommand === "antigravity-stop"
+              ? await handleAntigravityStopHook(stdin, {
+                  ...(traceFilePath ? { traceFilePath } : {}),
+                })
+              : await handleClaudePreToolHook(stdin, hookOpts);
     process.stdout.write(JSON.stringify(out) + "\n");
     return;
   }

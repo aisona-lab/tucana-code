@@ -16,6 +16,7 @@ import {
   resolveModelRateCard,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
+  type BillingMode,
   type LocalCurrency,
   type UsageSource,
 } from "./budget.ts";
@@ -93,7 +94,7 @@ function printBudgetUsage(): void {
       "",
       "Commands:",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
-      "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
+      "  budget set [--currency <ISO>] [--billing-mode subscription|api] [--subscription-monthly-local <amt|none>] [--plan <name>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  budget ingest <log-path> [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "",
@@ -166,16 +167,39 @@ export async function runBudgetCli(
     let threadLimitUsd: number | null | undefined;
     let dailyLimitUsd: number | null | undefined;
     let softWarnPct: number | null | undefined;
+    let billingMode: BillingMode | undefined;
+    let subscriptionMonthlyUsd: number | null | undefined;
+    let subscriptionPlanLabel: string | undefined;
     try {
+      const rawBilling = readFlagValue(rest, "--billing-mode")?.trim().toLowerCase();
+      if (rawBilling !== undefined) {
+        if (rawBilling !== "subscription" && rawBilling !== "api") {
+          throw new Error(`Invalid --billing-mode "${rawBilling}". Expected "subscription" or "api".`);
+        }
+        billingMode = rawBilling;
+      }
+      const rawPlan = readFlagValue(rest, "--plan");
+      if (rawPlan !== undefined) {
+        subscriptionPlanLabel = rawPlan.trim();
+      }
       threadLimitUsd = parseLimit(readFlagValue(rest, "--thread-limit"), "--thread-limit");
       dailyLimitUsd = parseLimit(readFlagValue(rest, "--daily-limit"), "--daily-limit");
       const rawThreadLocal = readFlagValue(rest, "--thread-limit-local");
       const rawDailyLocal = readFlagValue(rest, "--daily-limit-local");
-      if (rawThreadLocal !== undefined || rawDailyLocal !== undefined) {
+      const rawSubMonthlyLocal = readFlagValue(rest, "--subscription-monthly-local");
+      if (
+        rawThreadLocal !== undefined ||
+        rawDailyLocal !== undefined ||
+        rawSubMonthlyLocal !== undefined
+      ) {
         const currentState = await readBudgetState(budgetFilePath);
         const effectiveCurrency = currency ?? currentState.currency;
         const parsedThreadLocal = parseLimit(rawThreadLocal, "--thread-limit-local");
         const parsedDailyLocal = parseLimit(rawDailyLocal, "--daily-limit-local");
+        const parsedSubMonthlyLocal = parseLimit(
+          rawSubMonthlyLocal,
+          "--subscription-monthly-local",
+        );
         if (parsedThreadLocal !== undefined) {
           threadLimitUsd =
             parsedThreadLocal === null
@@ -188,6 +212,12 @@ export async function runBudgetCli(
               ? null
               : localAmountToUsd(parsedDailyLocal, effectiveCurrency, currentState.fxRates);
         }
+        if (parsedSubMonthlyLocal !== undefined) {
+          subscriptionMonthlyUsd =
+            parsedSubMonthlyLocal === null
+              ? null
+              : localAmountToUsd(parsedSubMonthlyLocal, effectiveCurrency, currentState.fxRates);
+        }
       }
       softWarnPct = parseSoftWarn(readFlagValue(rest, "--soft-warn-pct"));
     } catch (err) {
@@ -198,6 +228,9 @@ export async function runBudgetCli(
 
     const updated = await setBudgetPolicy({
       ...(currency ? { currency } : {}),
+      ...(billingMode ? { billingMode } : {}),
+      ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
+      ...(subscriptionPlanLabel !== undefined ? { subscriptionPlanLabel } : {}),
       ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
       ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
       ...(softWarnPct !== undefined ? { softWarnPct } : {}),

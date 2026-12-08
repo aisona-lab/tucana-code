@@ -1,17 +1,20 @@
 {
   "name": "tucana-code",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": false,
-  "description": "Local-first safety guardrail, local-currency budget kill-switch, and decision trace CLI for Claude Code, Codex, and OpenCode.",
+  "description": "Local-first safety shield, loop guard, subscription savings tracker, and multi-currency spend cap for Antigravity App, Claude Code, Codex, Gemini CLI & Grok.",
   "keywords": [
     "ai-safety",
+    "antigravity",
     "budget",
     "claude-code",
     "codex",
     "decision-trace",
+    "gemini",
+    "grok",
     "guardrail",
     "kill-switch",
-    "opencode",
+    "subscription",
     "tucana"
   ],
   "homepage": "https://github.com/aisona-lab/tucana-code#readme",

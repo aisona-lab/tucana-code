@@ -9,6 +9,7 @@ import {
   connectLocalSystem1,
   DEFAULT_LMSTUDIO_URL,
   DEFAULT_OLLAMA_URL,
+  detectAntigravityApp,
   detectInstalledAgentClis,
   detectLocalSystem1Runtimes,
   detectPreferredLocale,
@@ -17,6 +18,7 @@ import {
   guardCommand,
   initTucana,
   inspectAgentHookStatus,
+  installAntigravityHook,
   installCodexHook,
   installGeminiHook,
   isSupportedCurrency,
@@ -25,6 +27,7 @@ import {
   readControlTowerSnapshot,
   readTucanaConfig,
   recordTraceFeedback,
+  resolveAntigravityHooksFilePath,
   resolveCodexHooksFilePath,
   resolveDefaultBudgetPath,
   resolveDefaultClaudeSettingsPath,
@@ -40,6 +43,7 @@ import {
   updateTucanaModeConfig,
   updateTucanaSystem1Config,
   usdToLocalAmount,
+  type BillingMode,
   type GuardianProfile,
   type LocalCurrency,
   type LocalRuntimeProbeSnapshot,
@@ -58,6 +62,7 @@ export interface StandaloneServerOptions {
   readonly claudeSettingsPath?: string;
   readonly codexHooksPath?: string;
   readonly geminiSettingsPath?: string;
+  readonly antigravityHooksPath?: string;
   readonly pathEnv?: string;
   readonly probeLocalRuntimesImpl?: () => Promise<LocalRuntimeProbeSnapshot>;
   readonly probeCacheTtlMs?: number;
@@ -80,6 +85,7 @@ interface ResolvedPaths {
   readonly claudeSettingsPath: string;
   readonly codexHooksPath: string;
   readonly geminiSettingsPath: string;
+  readonly antigravityHooksPath: string;
 }
 
 function resolvePaths(options?: StandaloneServerOptions): ResolvedPaths {
@@ -113,6 +119,9 @@ function resolvePaths(options?: StandaloneServerOptions): ResolvedPaths {
     geminiSettingsPath:
       options?.geminiSettingsPath?.trim() ||
       resolveGeminiSettingsFilePath(isolatedHomeDir ? { homeDir: isolatedHomeDir } : undefined),
+    antigravityHooksPath:
+      options?.antigravityHooksPath?.trim() ||
+      resolveAntigravityHooksFilePath(isolatedHomeDir ? { homeDir: isolatedHomeDir } : undefined),
   };
 }
 
@@ -262,9 +271,11 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
     doctor,
     recentTraceCount,
     detectedAgents,
+    detectedAntigravity,
     claudeHookStatus,
     codexHookStatus,
     geminiHookStatus,
+    antigravityHookStatus,
   ] = await Promise.all([
     readTucanaConfig(paths.configFilePath),
     readBudgetState(paths.budgetFilePath),
@@ -275,6 +286,7 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
       budgetFilePath: paths.budgetFilePath,
       traceFilePath: paths.traceFilePath,
       configFilePath: paths.configFilePath,
+      ...(ctx.pathEnv !== undefined ? { pathEnv: ctx.pathEnv } : {}),
     }),
     countRecentTraces(paths.traceFilePath),
     detectInstalledAgentClis({
@@ -284,13 +296,18 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
       codexHooksPath: paths.codexHooksPath,
       geminiSettingsPath: paths.geminiSettingsPath,
     }),
+    detectAntigravityApp({
+      ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
+      hooksFilePath: paths.antigravityHooksPath,
+    }),
     inspectAgentHookStatus({ agent: "claude", configPath: paths.claudeSettingsPath }),
     inspectAgentHookStatus({ agent: "codex", configPath: paths.codexHooksPath }),
     inspectAgentHookStatus({ agent: "gemini", configPath: paths.geminiSettingsPath }),
+    inspectAgentHookStatus({ agent: "antigravity", configPath: paths.antigravityHooksPath }),
   ]);
 
   const claudeCheck = doctor.checks.find((check) => check.id === "claude_hook");
-  const claudeHookInstalled = claudeCheck?.status === "OK";
+  const claudeHookInstalled = claudeHookStatus.hookConfigured;
   const system0: "active" | "dry-run" =
     config.system0 === "dry-run"
       ? "dry-run"
@@ -333,33 +350,62 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
       ? `${formattedDailySpend} / ${formattedDailyLimit} today`
       : `${formattedDailySpend} today`;
 
+  const billingMode: BillingMode =
+    budgetState.billingMode ?? (budgetState.dailyLimitUsd !== null ? "api" : "subscription");
+  const subscriptionMonthlyUsd = budgetState.subscriptionMonthlyUsd ?? null;
+  const subscriptionMonthlyLocal =
+    subscriptionMonthlyUsd !== null
+      ? usdToLocalAmount(subscriptionMonthlyUsd, currency, budgetState.fxRates)
+      : null;
+  const formattedSubscriptionMonthly =
+    subscriptionMonthlyUsd !== null
+      ? formatLocalCurrency(subscriptionMonthlyUsd, currency, budgetState.fxRates)
+      : null;
+
   const hookMap = {
     claude: claudeHookStatus,
     codex: codexHookStatus,
     gemini: geminiHookStatus,
   };
-  const agents = detectedAgents.map((agent) => {
-    if (agent.id === "grok") {
+  const agents = [
+    {
+      id: "antigravity" as const,
+      label: detectedAntigravity.label,
+      binary: "antigravity",
+      installed: detectedAntigravity.installed,
+      resolvedPath: detectedAntigravity.antigravityDirPath,
+      integrationKind: "native_hook" as const,
+      hookSupported: true,
+      hookConfigPath: paths.antigravityHooksPath,
+      hookConfigured: antigravityHookStatus.hookConfigured,
+      dryRun: antigravityHookStatus.dryRun,
+      status: antigravityHookStatus.status,
+      detail: antigravityHookStatus.detail,
+      ...(antigravityHookStatus.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
+    },
+    ...detectedAgents.map((agent) => {
+      if (agent.id === "grok") {
+        return {
+          ...agent,
+          hookConfigured: false,
+          dryRun: false,
+          status: "shell_guard_byok",
+          detail: ctx.runtimeProbe.xaiConfigured
+            ? "Shell Guard (`tucana-code run -- <cmd>`) + xAI BYOK active"
+            : "Shell Guard (`tucana-code run -- <cmd>`) + xAI rate cards ready",
+        };
+      }
+      const hook = hookMap[agent.id];
       return {
         ...agent,
-        hookConfigured: false,
-        dryRun: false,
-        status: "shell_guard_byok",
-        detail: ctx.runtimeProbe.xaiConfigured
-          ? "Shell Guard (`tucana-code run -- <cmd>`) + xAI BYOK active"
-          : "Shell Guard (`tucana-code run -- <cmd>`) + xAI rate cards ready",
+        hookConfigured: hook.hookConfigured,
+        dryRun: hook.dryRun,
+        status: hook.status,
+        detail: hook.detail,
+        ...(hook.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
       };
-    }
-    const hook = hookMap[agent.id];
-    return {
-      ...agent,
-      hookConfigured: hook.hookConfigured,
-      dryRun: hook.dryRun,
-      status: hook.status,
-      detail: hook.detail,
-      ...(hook.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
-    };
-  });
+    }),
+  ];
 
   const currencyPresets: Record<string, ReturnType<typeof getFriendlyCurrencyPresets>> = {};
   for (const code of SUPPORTED_CURRENCIES) {
@@ -382,6 +428,11 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
     currencyPresets,
     budget: {
       currency,
+      billingMode,
+      subscriptionMonthlyUsd,
+      subscriptionMonthlyLocal,
+      formattedSubscriptionMonthly,
+      subscriptionPlanLabel: budgetState.subscriptionPlanLabel ?? "AI Subscription",
       todaySpendUsd,
       dailyLimitUsd: budgetState.dailyLimitUsd,
       threadLimitUsd: budgetState.threadLimitUsd,
@@ -637,6 +688,25 @@ export async function startStandaloneWebServer(
         let threadLimitUsd = parseLimitField(body.threadLimitUsd, "threadLimitUsd");
         const dailyLimitLocal = parseLimitField(body.dailyLimitLocal, "dailyLimitLocal");
         const threadLimitLocal = parseLimitField(body.threadLimitLocal, "threadLimitLocal");
+        const subMonthlyLocal = parseLimitField(
+          body.subscriptionMonthlyLocal,
+          "subscriptionMonthlyLocal",
+        );
+
+        let billingMode: BillingMode | undefined;
+        if (body.billingMode !== undefined) {
+          if (body.billingMode !== "subscription" && body.billingMode !== "api") {
+            sendJson(response, 400, { error: "billingMode must be subscription or api." });
+            return;
+          }
+          billingMode = body.billingMode;
+        }
+        const subscriptionPlanLabel =
+          body.subscriptionPlanLabel === null
+            ? null
+            : typeof body.subscriptionPlanLabel === "string"
+              ? body.subscriptionPlanLabel.trim()
+              : undefined;
 
         if (dailyLimitLocal !== undefined) {
           dailyLimitUsd =
@@ -650,9 +720,18 @@ export async function startStandaloneWebServer(
               ? null
               : localAmountToUsd(threadLimitLocal, typedCurrency, currentBudget.fxRates);
         }
+        const subscriptionMonthlyUsd =
+          subMonthlyLocal === undefined
+            ? undefined
+            : subMonthlyLocal === null
+              ? null
+              : localAmountToUsd(subMonthlyLocal, typedCurrency, currentBudget.fxRates);
 
         await setBudgetPolicy({
           currency: typedCurrency,
+          ...(billingMode ? { billingMode } : {}),
+          ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
+          ...(subscriptionPlanLabel !== undefined ? { subscriptionPlanLabel } : {}),
           ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
           ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
           budgetFilePath: paths.budgetFilePath,
@@ -700,6 +779,7 @@ export async function startStandaloneWebServer(
             claudeSettingsPath: paths.claudeSettingsPath,
             codexHooksPath: paths.codexHooksPath,
             geminiSettingsPath: paths.geminiSettingsPath,
+            antigravityHooksPath: paths.antigravityHooksPath,
           });
         }
         sendJson(
@@ -754,9 +834,14 @@ export async function startStandaloneWebServer(
       if (method === "POST" && pathname === "/api/tucana/agent-hook") {
         const body = await readJsonBody(request);
         const agent = body.agent;
-        if (agent !== "claude" && agent !== "codex" && agent !== "gemini") {
+        if (
+          agent !== "claude" &&
+          agent !== "codex" &&
+          agent !== "gemini" &&
+          agent !== "antigravity"
+        ) {
           sendJson(response, 400, {
-            error: "agent must be one of claude, codex, or gemini.",
+            error: "agent must be one of antigravity, claude, codex, or gemini.",
           });
           return;
         }
@@ -769,16 +854,25 @@ export async function startStandaloneWebServer(
             settingsFilePath: paths.claudeSettingsPath,
             budgetFilePath: paths.budgetFilePath,
             configFilePath: paths.configFilePath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         } else if (agent === "codex") {
           hookResult = await installCodexHook({
             dryRun,
             hooksFilePath: paths.codexHooksPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+          });
+        } else if (agent === "antigravity") {
+          hookResult = await installAntigravityHook({
+            dryRun,
+            hooksFilePath: paths.antigravityHooksPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         } else {
           hookResult = await installGeminiHook({
             dryRun,
             settingsFilePath: paths.geminiSettingsPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
         sendJson(response, 200, {
@@ -835,6 +929,18 @@ export async function startStandaloneWebServer(
         let threadLimitUsd = parseLimitField(body.threadLimitUsd, "threadLimitUsd");
         const dailyLimitLocal = parseLimitField(body.dailyLimitLocal, "dailyLimitLocal");
         const threadLimitLocal = parseLimitField(body.threadLimitLocal, "threadLimitLocal");
+        const subMonthlyLocal = parseLimitField(
+          body.subscriptionMonthlyLocal,
+          "subscriptionMonthlyLocal",
+        );
+        let billingMode: BillingMode | undefined;
+        if (body.billingMode !== undefined) {
+          if (body.billingMode !== "subscription" && body.billingMode !== "api") {
+            sendJson(response, 400, { error: "billingMode must be subscription or api." });
+            return;
+          }
+          billingMode = body.billingMode;
+        }
         if (dailyLimitLocal !== undefined) {
           dailyLimitUsd =
             dailyLimitLocal === null
@@ -847,6 +953,12 @@ export async function startStandaloneWebServer(
               ? null
               : localAmountToUsd(threadLimitLocal, currency, currentBudget.fxRates);
         }
+        const subscriptionMonthlyUsd =
+          subMonthlyLocal === undefined
+            ? undefined
+            : subMonthlyLocal === null
+              ? null
+              : localAmountToUsd(subMonthlyLocal, currency, currentBudget.fxRates);
 
         const mode = typeof body.mode === "string" ? body.mode : "active";
         if (mode !== "active" && mode !== "strict" && mode !== "dry-run") {
@@ -860,6 +972,8 @@ export async function startStandaloneWebServer(
 
         await setBudgetPolicy({
           currency,
+          ...(billingMode ? { billingMode } : {}),
+          ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
           ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
           ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
           budgetFilePath: paths.budgetFilePath,
@@ -877,24 +991,34 @@ export async function startStandaloneWebServer(
 
         const agentsReq = isPlainObject(body.agents) ? body.agents : {};
         const hookResults: Record<string, unknown> = {};
+        if (agentsReq.antigravity === true) {
+          hookResults.antigravity = await installAntigravityHook({
+            dryRun: system0 === "dry-run",
+            hooksFilePath: paths.antigravityHooksPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+          });
+        }
         if (agentsReq.claude !== false) {
           hookResults.claude = await initTucana({
             dryRun: system0 === "dry-run",
             settingsFilePath: paths.claudeSettingsPath,
             budgetFilePath: paths.budgetFilePath,
             configFilePath: paths.configFilePath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
         if (agentsReq.codex === true) {
           hookResults.codex = await installCodexHook({
             dryRun: system0 === "dry-run",
             hooksFilePath: paths.codexHooksPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
         if (agentsReq.gemini === true) {
           hookResults.gemini = await installGeminiHook({
             dryRun: system0 === "dry-run",
             settingsFilePath: paths.geminiSettingsPath,
+            ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
         await syncAllNativeHooksDryRun({
@@ -902,6 +1026,7 @@ export async function startStandaloneWebServer(
           claudeSettingsPath: paths.claudeSettingsPath,
           codexHooksPath: paths.codexHooksPath,
           geminiSettingsPath: paths.geminiSettingsPath,
+          antigravityHooksPath: paths.antigravityHooksPath,
         });
 
         if (isPlainObject(body.system1)) {

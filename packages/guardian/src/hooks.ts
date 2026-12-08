@@ -4,8 +4,20 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import {
+  DECISION_TRACE_SCHEMA_VERSION,
+  type DecisionTraceRecord,
+} from "@tucana/jev-core";
+import { appendDecisionTraceJsonl } from "@tucana/jev-core/jsonl";
+
+import { resolveDefaultTracePath, resolveTucanaHome } from "./budget.ts";
+import { readTucanaConfigCached } from "./config.ts";
 import type { Big4AgentId } from "./environmentDetect.ts";
-import { resolveCodexHooksFilePath, resolveGeminiSettingsFilePath } from "./environmentDetect.ts";
+import {
+  resolveAntigravityHooksFilePath,
+  resolveCodexHooksFilePath,
+  resolveGeminiSettingsFilePath,
+} from "./environmentDetect.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
 import {
   isTucanaHookCommand,
@@ -15,6 +27,7 @@ import {
 import type { GuardianProfile } from "./policy.ts";
 
 export type NativeHookAgentId = Exclude<Big4AgentId, "grok">;
+export type HookAgentId = NativeHookAgentId | "antigravity";
 
 export type AgentHookProtectionState =
   | "protected"
@@ -23,7 +36,7 @@ export type AgentHookProtectionState =
   | "disabled_in_agent";
 
 export interface AgentHookStatus {
-  readonly agent: NativeHookAgentId;
+  readonly agent: HookAgentId;
   readonly configPath: string;
   readonly fileExists: boolean;
   readonly hookConfigured: boolean;
@@ -35,7 +48,7 @@ export interface AgentHookStatus {
 }
 
 export interface InstallHookResult {
-  readonly agent: NativeHookAgentId;
+  readonly agent: HookAgentId;
   readonly configPath: string;
   readonly backupFilePath: string | null;
   readonly hookCommand: string;
@@ -75,6 +88,56 @@ export interface GeminiBeforeToolHookOutput {
   readonly decision?: "allow" | "deny" | "ask";
   readonly reason?: string;
   readonly systemMessage?: string;
+}
+
+export const ANTIGRAVITY_HOOK_KEY = "tucana-guardian";
+
+export interface AntigravityPreToolHookPayload {
+  readonly conversationId?: string;
+  readonly cwd?: string;
+  readonly modelName?: string;
+  readonly lastUserInput?: string;
+  readonly stepIdx?: number;
+  readonly toolCall?: {
+    readonly id?: string;
+    readonly name?: string;
+    readonly args?: {
+      readonly CommandLine?: string;
+      readonly WaitMsBeforeAsync?: number;
+    };
+  };
+}
+
+export interface AntigravityPreToolHookOutput {
+  readonly decision: "allow" | "deny" | "ask" | "force_ask";
+  readonly reason?: string;
+}
+
+export interface AntigravityStopHookPayload {
+  readonly conversationId?: string;
+  readonly executionNum?: number;
+  readonly terminationReason?: string;
+  readonly modelName?: string;
+  readonly fullyIdle?: boolean;
+}
+
+export interface AntigravitySessionStateFile {
+  readonly schemaVersion: "0.1.0";
+  readonly updatedAt: string;
+  readonly turnsObserved: number;
+  readonly loopsCaught: number;
+  readonly modelCounts: Readonly<Record<string, number>>;
+  readonly terminationReasons: Readonly<Record<string, number>>;
+  readonly recentByConversation: Readonly<
+    Record<
+      string,
+      {
+        readonly lastCommand: string;
+        readonly repeatCount: number;
+        readonly lastSeenMs: number;
+      }
+    >
+  >;
 }
 
 const DRY_RUN_FLAG_PATTERN = /(?:^|\s)--dry-run(?=\s|$)/;
@@ -269,6 +332,21 @@ export async function resolveDefaultGeminiHookCommand(options?: {
     : `${prefix} hook gemini-beforetool`;
 }
 
+export async function resolveDefaultAntigravityHookCommand(options?: {
+  readonly dryRun?: boolean;
+  readonly event?: "pretool" | "stop";
+  readonly pathEnv?: string;
+  readonly argv1?: string;
+}): Promise<string> {
+  const prefix = await resolveHookCommandPrefix(options);
+  if (options?.event === "stop") {
+    return `${prefix} hook antigravity-stop`;
+  }
+  return options?.dryRun
+    ? `${prefix} hook antigravity-pretool --dry-run`
+    : `${prefix} hook antigravity-pretool`;
+}
+
 export async function installCodexHook(options?: {
   readonly dryRun?: boolean;
   readonly hooksFilePath?: string;
@@ -407,6 +485,98 @@ export async function installGeminiHook(options?: {
   };
 }
 
+export async function installAntigravityHook(options?: {
+  readonly dryRun?: boolean;
+  readonly hooksFilePath?: string;
+  readonly preToolCommand?: string;
+  readonly stopCommand?: string;
+  readonly pathEnv?: string;
+  readonly argv1?: string;
+  readonly homeDir?: string;
+}): Promise<InstallHookResult> {
+  const dryRun = options?.dryRun === true;
+  const configPath = resolveAntigravityHooksFilePath({
+    ...(options?.hooksFilePath ? { explicitPath: options.hooksFilePath } : {}),
+    ...(options?.homeDir ? { homeDir: options.homeDir } : {}),
+  });
+  const customPre = options?.preToolCommand?.trim();
+  const preToolCommand =
+    customPre && customPre.length > 0
+      ? customPre
+      : await resolveDefaultAntigravityHookCommand({
+          dryRun,
+          event: "pretool",
+          ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+          ...(options?.argv1 !== undefined ? { argv1: options.argv1 } : {}),
+        });
+  const customStop = options?.stopCommand?.trim();
+  const stopCommand =
+    customStop && customStop.length > 0
+      ? customStop
+      : await resolveDefaultAntigravityHookCommand({
+          event: "stop",
+          ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+          ...(options?.argv1 !== undefined ? { argv1: options.argv1 } : {}),
+        });
+
+  const existing = await readExistingJsonObject(configPath, "Antigravity hooks");
+  const backupFilePath =
+    existing.raw !== null ? await writeBackupSibling(configPath, existing.raw) : null;
+
+  const prevNamed = isPlainObject(existing.parsed[ANTIGRAVITY_HOOK_KEY])
+    ? existing.parsed[ANTIGRAVITY_HOOK_KEY]
+    : undefined;
+  const hooksDisabledInConfig = prevNamed?.enabled === false;
+  const rawPreToolUse =
+    prevNamed && Array.isArray(prevNamed.PreToolUse) ? prevNamed.PreToolUse : [];
+
+  const { entries: nextPreToolUse, updatedExisting } = upsertHookMatcherArray(
+    rawPreToolUse,
+    preToolCommand,
+    "run_command",
+    { timeout: 10 },
+  );
+
+  const prevStopList = prevNamed && Array.isArray(prevNamed.Stop) ? prevNamed.Stop : [];
+  const otherStopHandlers = prevStopList.filter(
+    (item) =>
+      !(
+        isPlainObject(item) &&
+        typeof item.command === "string" &&
+        isTucanaHookCommand(item.command)
+      ),
+  );
+  const nextStopList = [
+    ...otherStopHandlers,
+    {
+      type: "command",
+      command: stopCommand,
+      timeout: 5,
+    },
+  ];
+
+  const nextObj: Record<string, unknown> = {
+    ...existing.parsed,
+    [ANTIGRAVITY_HOOK_KEY]: {
+      ...prevNamed,
+      enabled: true,
+      PreToolUse: nextPreToolUse,
+      Stop: nextStopList,
+    },
+  };
+
+  await writeFileAtomic(configPath, JSON.stringify(nextObj, null, 2) + "\n");
+  return {
+    agent: "antigravity",
+    configPath,
+    backupFilePath,
+    hookCommand: preToolCommand,
+    dryRun,
+    action: !existing.existed ? "created" : updatedExisting || Boolean(prevNamed) ? "updated" : "added",
+    ...(hooksDisabledInConfig ? { hooksDisabledInGeminiConfig: true } : {}),
+  };
+}
+
 function findTucanaHookCommandInMatcherArray(entries: ReadonlyArray<unknown>): string | null {
   for (const entry of entries) {
     if (!isPlainObject(entry) || !Array.isArray(entry.hooks)) continue;
@@ -420,7 +590,7 @@ function findTucanaHookCommandInMatcherArray(entries: ReadonlyArray<unknown>): s
 }
 
 export async function inspectAgentHookStatus(options: {
-  readonly agent: NativeHookAgentId;
+  readonly agent: HookAgentId;
   readonly configPath?: string;
   readonly homeDir?: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -434,7 +604,9 @@ export async function inspectAgentHookStatus(options: {
         )
       : options.agent === "codex"
         ? resolveCodexHooksFilePath({ homeDir, ...(options.env ? { env: options.env } : {}) })
-        : resolveGeminiSettingsFilePath({ homeDir }));
+        : options.agent === "antigravity"
+          ? resolveAntigravityHooksFilePath({ homeDir })
+          : resolveGeminiSettingsFilePath({ homeDir }));
 
   let raw: string;
   try {
@@ -493,6 +665,7 @@ export async function inspectAgentHookStatus(options: {
   }
 
   let matcherArray: ReadonlyArray<unknown> | null = null;
+  let antigravityHookDisabled = false;
   if (options.agent === "claude") {
     if (isPlainObject(parsed.hooks) && Array.isArray(parsed.hooks.PreToolUse)) {
       matcherArray = parsed.hooks.PreToolUse;
@@ -503,16 +676,27 @@ export async function inspectAgentHookStatus(options: {
     } else if (isPlainObject(parsed.hooks) && Array.isArray(parsed.hooks.PreToolUse)) {
       matcherArray = parsed.hooks.PreToolUse;
     }
+  } else if (options.agent === "antigravity") {
+    const agyGroup = isPlainObject(parsed[ANTIGRAVITY_HOOK_KEY])
+      ? parsed[ANTIGRAVITY_HOOK_KEY]
+      : undefined;
+    if (agyGroup) {
+      antigravityHookDisabled = agyGroup.enabled === false;
+      if (Array.isArray(agyGroup.PreToolUse)) {
+        matcherArray = agyGroup.PreToolUse;
+      }
+    }
   } else {
     if (isPlainObject(parsed.hooks) && Array.isArray(parsed.hooks.BeforeTool)) {
       matcherArray = parsed.hooks.BeforeTool;
     }
   }
 
-  const hooksDisabledInGeminiConfig =
-    options.agent === "gemini" &&
-    isPlainObject(parsed.hooksConfig) &&
-    parsed.hooksConfig.enabled === false;
+  const hooksDisabledInConfig =
+    antigravityHookDisabled ||
+    (options.agent === "gemini" &&
+      isPlainObject(parsed.hooksConfig) &&
+      parsed.hooksConfig.enabled === false);
 
   const command = matcherArray ? findTucanaHookCommandInMatcherArray(matcherArray) : null;
   if (!command) {
@@ -522,17 +706,17 @@ export async function inspectAgentHookStatus(options: {
       fileExists: true,
       hookConfigured: false,
       dryRun: false,
-      status: hooksDisabledInGeminiConfig ? "disabled_in_agent" : "not_configured",
+      status: hooksDisabledInConfig ? "disabled_in_agent" : "not_configured",
       command: null,
-      ...(hooksDisabledInGeminiConfig ? { hooksDisabledInConfig: true } : {}),
-      detail: hooksDisabledInGeminiConfig
-        ? `Hooks disabled in ${configPath} (hooksConfig.enabled = false)`
+      ...(hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
+      detail: hooksDisabledInConfig
+        ? `Hooks disabled in ${configPath} (enabled = false)`
         : `No Tucana hook configured in ${configPath}`,
     };
   }
 
   const dryRun = DRY_RUN_FLAG_PATTERN.test(command);
-  if (hooksDisabledInGeminiConfig) {
+  if (hooksDisabledInConfig) {
     return {
       agent: options.agent,
       configPath,
@@ -542,7 +726,7 @@ export async function inspectAgentHookStatus(options: {
       status: "disabled_in_agent",
       command,
       hooksDisabledInConfig: true,
-      detail: `Hook saved in ${configPath}, but hooksConfig.enabled is false`,
+      detail: `Hook saved in ${configPath}, but hook/hooksConfig is disabled`,
     };
   }
 
@@ -563,6 +747,7 @@ export async function syncAllNativeHooksDryRun(options: {
   readonly claudeSettingsPath?: string;
   readonly codexHooksPath?: string;
   readonly geminiSettingsPath?: string;
+  readonly antigravityHooksPath?: string;
   readonly homeDir?: string;
   readonly env?: NodeJS.ProcessEnv;
 }): Promise<{
@@ -581,6 +766,10 @@ export async function syncAllNativeHooksDryRun(options: {
   });
   const geminiPath = resolveGeminiSettingsFilePath({
     ...(options.geminiSettingsPath ? { explicitPath: options.geminiSettingsPath } : {}),
+    homeDir,
+  });
+  const antigravityPath = resolveAntigravityHooksFilePath({
+    ...(options.antigravityHooksPath ? { explicitPath: options.antigravityHooksPath } : {}),
     homeDir,
   });
 
@@ -637,6 +826,28 @@ export async function syncAllNativeHooksDryRun(options: {
         const next = { ...parsed, hooks: { ...parsed.hooks, BeforeTool: synced.nextEntries } };
         await writeFileAtomic(geminiPath, JSON.stringify(next, null, 2) + "\n");
         updatedFiles.push(geminiPath);
+      }
+    }
+  } catch {
+    // Ignore absent or malformed user config during sync
+  }
+
+  // 4. Antigravity (~/.gemini/config/hooks.json -> tucana-guardian.PreToolUse)
+  try {
+    const raw = await NodeFSP.readFile(antigravityPath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (isPlainObject(parsed) && isPlainObject(parsed[ANTIGRAVITY_HOOK_KEY])) {
+      const group = parsed[ANTIGRAVITY_HOOK_KEY];
+      if (Array.isArray(group.PreToolUse)) {
+        const synced = syncHookMatcherArrayDryRun(group.PreToolUse, options.mode);
+        if (synced.modified) {
+          const next = {
+            ...parsed,
+            [ANTIGRAVITY_HOOK_KEY]: { ...group, PreToolUse: synced.nextEntries },
+          };
+          await writeFileAtomic(antigravityPath, JSON.stringify(next, null, 2) + "\n");
+          updatedFiles.push(antigravityPath);
+        }
       }
     }
   } catch {
@@ -815,4 +1026,327 @@ export async function handleGeminiBeforeToolHook(
     decision: "allow",
     reason,
   };
+}
+
+const ANTIGRAVITY_LOOP_WINDOW_MS = 120_000;
+const ANTIGRAVITY_LOOP_THRESHOLD = 3;
+
+export function resolveDefaultAntigravityStatePath(explicitTraceFilePath?: string): string {
+  const customEnv = process.env.TUCANA_ANTIGRAVITY_STATE_FILE?.trim();
+  if (customEnv && customEnv.length > 0) {
+    return customEnv;
+  }
+  if (explicitTraceFilePath && explicitTraceFilePath.trim().length > 0) {
+    const dir = NodePath.dirname(explicitTraceFilePath.trim());
+    return NodePath.basename(dir) === "traces"
+      ? NodePath.join(NodePath.dirname(dir), "antigravity-state.json")
+      : NodePath.join(dir, "antigravity-state.json");
+  }
+  return NodePath.join(resolveTucanaHome(), "antigravity-state.json");
+}
+
+function defaultAntigravityState(): AntigravitySessionStateFile {
+  return {
+    schemaVersion: "0.1.0",
+    updatedAt: new Date().toISOString(),
+    turnsObserved: 0,
+    loopsCaught: 0,
+    modelCounts: {},
+    terminationReasons: {},
+    recentByConversation: {},
+  };
+}
+
+export async function readAntigravitySessionState(
+  stateFilePath = resolveDefaultAntigravityStatePath(),
+): Promise<AntigravitySessionStateFile> {
+  try {
+    const raw = await NodeFSP.readFile(stateFilePath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return defaultAntigravityState();
+    const modelCounts: Record<string, number> = {};
+    if (isPlainObject(parsed.modelCounts)) {
+      for (const [k, v] of Object.entries(parsed.modelCounts)) {
+        if (typeof v === "number" && Number.isFinite(v) && v >= 0) modelCounts[k] = v;
+      }
+    }
+    const terminationReasons: Record<string, number> = {};
+    if (isPlainObject(parsed.terminationReasons)) {
+      for (const [k, v] of Object.entries(parsed.terminationReasons)) {
+        if (typeof v === "number" && Number.isFinite(v) && v >= 0) terminationReasons[k] = v;
+      }
+    }
+    const recentByConversation: Record<
+      string,
+      { readonly lastCommand: string; readonly repeatCount: number; readonly lastSeenMs: number }
+    > = {};
+    if (isPlainObject(parsed.recentByConversation)) {
+      for (const [k, v] of Object.entries(parsed.recentByConversation)) {
+        if (
+          isPlainObject(v) &&
+          typeof v.lastCommand === "string" &&
+          typeof v.repeatCount === "number" &&
+          typeof v.lastSeenMs === "number"
+        ) {
+          recentByConversation[k] = {
+            lastCommand: v.lastCommand,
+            repeatCount: v.repeatCount,
+            lastSeenMs: v.lastSeenMs,
+          };
+        }
+      }
+    }
+    return {
+      schemaVersion: "0.1.0",
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+      turnsObserved:
+        typeof parsed.turnsObserved === "number" && Number.isFinite(parsed.turnsObserved)
+          ? Math.max(0, parsed.turnsObserved)
+          : 0,
+      loopsCaught:
+        typeof parsed.loopsCaught === "number" && Number.isFinite(parsed.loopsCaught)
+          ? Math.max(0, parsed.loopsCaught)
+          : 0,
+      modelCounts,
+      terminationReasons,
+      recentByConversation,
+    };
+  } catch {
+    return defaultAntigravityState();
+  }
+}
+
+function pruneConversationMap<T>(record: Record<string, T>, maxEntries = 20): Record<string, T> {
+  const keys = Object.keys(record);
+  if (keys.length <= maxEntries) return record;
+  const trimmed: Record<string, T> = {};
+  for (const k of keys.slice(-maxEntries)) {
+    trimmed[k] = record[k]!;
+  }
+  return trimmed;
+}
+
+function normalizeModelName(rawModel: string | undefined): string | null {
+  if (!rawModel) return null;
+  const trimmed = rawModel.trim();
+  if (!trimmed || trimmed.toLowerCase() === "auto" || trimmed.toLowerCase() === "unknown") {
+    return null;
+  }
+  return trimmed.slice(0, 80);
+}
+
+export async function handleAntigravityPreToolHook(
+  rawStdin: string,
+  options?: {
+    readonly traceFilePath?: string;
+    readonly budgetFilePath?: string;
+    readonly policyFilePath?: string;
+    readonly configFilePath?: string;
+    readonly stateFilePath?: string;
+    readonly profile?: GuardianProfile;
+    readonly dryRun?: boolean;
+  },
+): Promise<AntigravityPreToolHookOutput> {
+  const trimmed = rawStdin.trim();
+  if (!trimmed) return { decision: "allow" };
+  let payload: AntigravityPreToolHookPayload;
+  try {
+    payload = JSON.parse(trimmed) as AntigravityPreToolHookPayload;
+  } catch {
+    return { decision: "allow" };
+  }
+
+  const toolName = payload.toolCall?.name?.trim();
+  const command = payload.toolCall?.args?.CommandLine;
+  if (toolName !== "run_command" || typeof command !== "string") {
+    return { decision: "allow" };
+  }
+
+  const traceFilePath = options?.traceFilePath ?? resolveDefaultTracePath();
+  const stateFilePath =
+    options?.stateFilePath ?? resolveDefaultAntigravityStatePath(options?.traceFilePath);
+  const convId = payload.conversationId?.trim() || "antigravity-default";
+  const normalizedCmd = command.trim().replace(/\s+/g, " ");
+  const modelName = normalizeModelName(payload.modelName);
+  const savedCfg = options?.dryRun === undefined ? await readTucanaConfigCached(options?.configFilePath) : undefined;
+  const effectiveDryRun = options?.dryRun ?? savedCfg?.system0 === "dry-run";
+
+  // Check for identical retry loop within the same Antigravity conversation
+  const nowMs = Date.now();
+  let repeatCount = 1;
+  try {
+    const state = await readAntigravitySessionState(stateFilePath);
+    const prev = state.recentByConversation[convId];
+    if (
+      prev &&
+      prev.lastCommand === normalizedCmd &&
+      nowMs - prev.lastSeenMs <= ANTIGRAVITY_LOOP_WINDOW_MS
+    ) {
+      repeatCount = prev.repeatCount + 1;
+    }
+    const isLoopBreak = repeatCount >= ANTIGRAVITY_LOOP_THRESHOLD;
+    const nextModels = { ...state.modelCounts };
+    if (modelName) {
+      nextModels[modelName] = (nextModels[modelName] ?? 0) + 1;
+    }
+    const nextConversations = pruneConversationMap({
+      ...state.recentByConversation,
+      [convId]: {
+        lastCommand: normalizedCmd,
+        repeatCount,
+        lastSeenMs: nowMs,
+      },
+    });
+    const nextState: AntigravitySessionStateFile = {
+      ...state,
+      updatedAt: new Date(nowMs).toISOString(),
+      loopsCaught: state.loopsCaught + (isLoopBreak ? 1 : 0),
+      modelCounts: nextModels,
+      recentByConversation: nextConversations,
+    };
+    await writeFileAtomic(stateFilePath, JSON.stringify(nextState, null, 2) + "\n");
+
+    if (isLoopBreak) {
+      const cmdHash = NodeCrypto.createHash("sha256").update(normalizedCmd, "utf8").digest("hex").slice(0, 12);
+      const loopTrace: DecisionTraceRecord = {
+        schema_version: DECISION_TRACE_SCHEMA_VERSION,
+        trace_id: `tucana-loop-${NodeCrypto.randomUUID()}`,
+        timestamp: new Date(nowMs).toISOString(),
+        source: "tucana-code",
+        model: "noul-loop-breaker",
+        model_mode: "local",
+        latency_ms: 0.2,
+        cost_usd: 0,
+        primitive: "noul",
+        schema_name: "loop_breaker",
+        input_state: {
+          action_fingerprint: `run_command:${cmdHash}`,
+          repeat_count: repeatCount,
+          command: normalizedCmd.slice(0, 240),
+        },
+        prediction: {
+          value: true,
+          probabilities: { stuck: 0.86, progressing: 0.14 },
+          confidence: 0.86,
+        },
+        human_feedback: null,
+        metadata: {
+          thread_id: convId,
+          action: "reorient",
+          loop_kind: "identical_command_retry",
+          reorientation_hint:
+            "Identical shell command repeated in this conversation; pause to inspect root cause and save subscription quota.",
+          tags: [
+            "efficiency",
+            "loop_breaker",
+            "reorient",
+            "identical_command_retry",
+            "agent:antigravity",
+            ...(effectiveDryRun ? ["dry_run"] : []),
+          ],
+        },
+      };
+      await appendDecisionTraceJsonl(traceFilePath, loopTrace);
+    }
+  } catch {
+    // State/loop persistence is best-effort and must never stall Antigravity
+  }
+
+  const result = await guardCommand({
+    command,
+    ...(payload.cwd ? { cwd: payload.cwd } : {}),
+    threadId: convId,
+    traceFilePath,
+    ...(options?.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
+    ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
+    ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
+    ...(options?.profile ? { profile: options.profile } : {}),
+    ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
+    extraTags: ["agent:antigravity", ...(modelName ? [`model:${modelName}`] : [])],
+  });
+
+  const loopWarned = repeatCount >= ANTIGRAVITY_LOOP_THRESHOLD;
+  if (result.dryRun) {
+    if (result.verdict === "block" || result.verdict === "escalate" || loopWarned) {
+      const actionLabel =
+        result.verdict === "block" ? "BLOCKED" : loopWarned ? "LOOP-GUARDED" : "ESCALATED";
+      process.stderr.write(`[tucana dry-run] Would have ${actionLabel}: ${result.reason}\n`);
+    }
+    return {
+      decision: "allow",
+      reason: loopWarned
+        ? `[dry-run] Loop Guard: identical command repeated ${repeatCount}x (${result.engine})`
+        : `[dry-run] ${result.verdict.toUpperCase()}: ${result.reason}`,
+    };
+  }
+
+  if (result.verdict === "block") {
+    return {
+      decision: "deny",
+      reason: `${result.reason} (${result.engine}, conf=${result.confidence})`,
+    };
+  }
+
+  if (loopWarned) {
+    return {
+      decision: "ask",
+      reason: `Tucana Loop Guard: same command repeated ${repeatCount} times in this session. Approve only if intentional to avoid wasting subscription turns.`,
+    };
+  }
+
+  if (result.verdict === "escalate") {
+    return {
+      decision: "ask",
+      reason: `${result.reason} (${result.engine}, conf=${result.confidence})`,
+    };
+  }
+
+  return {
+    decision: "allow",
+    reason: `${result.reason} (${result.engine}, conf=${result.confidence})`,
+  };
+}
+
+export async function handleAntigravityStopHook(
+  rawStdin: string,
+  options?: {
+    readonly stateFilePath?: string;
+    readonly traceFilePath?: string;
+  },
+): Promise<Record<string, never>> {
+  const trimmed = rawStdin.trim();
+  if (!trimmed) return {};
+  let payload: AntigravityStopHookPayload;
+  try {
+    payload = JSON.parse(trimmed) as AntigravityStopHookPayload;
+  } catch {
+    return {};
+  }
+
+  const stateFilePath =
+    options?.stateFilePath ?? resolveDefaultAntigravityStatePath(options?.traceFilePath);
+  try {
+    const state = await readAntigravitySessionState(stateFilePath);
+    const modelName = normalizeModelName(payload.modelName);
+    const nextModels = { ...state.modelCounts };
+    if (modelName) {
+      nextModels[modelName] = (nextModels[modelName] ?? 0) + 1;
+    }
+    const termReason = payload.terminationReason?.trim() || "UNKNOWN";
+    const nextReasons = {
+      ...state.terminationReasons,
+      [termReason]: (state.terminationReasons[termReason] ?? 0) + 1,
+    };
+    const nextState: AntigravitySessionStateFile = {
+      ...state,
+      updatedAt: new Date().toISOString(),
+      turnsObserved: state.turnsObserved + 1,
+      modelCounts: nextModels,
+      terminationReasons: nextReasons,
+    };
+    await writeFileAtomic(stateFilePath, JSON.stringify(nextState, null, 2) + "\n");
+  } catch {
+    // Stop hook never blocks turn completion
+  }
+  return {};
 }

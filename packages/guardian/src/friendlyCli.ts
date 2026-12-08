@@ -6,14 +6,16 @@ import {
   checkKillSwitch,
   formatLocalCurrency,
   isSupportedCurrency,
+  readBudgetState,
   resolveDefaultBudgetPath,
   resolveDefaultTracePath,
   usdToLocalAmount,
+  type BillingMode,
   type LocalCurrency,
 } from "./budget.ts";
 import { readTucanaConfig, resolveDefaultConfigPath, updateTucanaModeConfig } from "./config.ts";
 import { readControlTowerSnapshot, recordTraceFeedback } from "./controlTower.ts";
-import { detectInstalledAgentClis } from "./environmentDetect.ts";
+import { detectAntigravityApp, detectInstalledAgentClis } from "./environmentDetect.ts";
 import { guardCommand, type GuardCommandResult } from "./guardian.ts";
 import { inspectAgentHookStatus, syncAllNativeHooksDryRun } from "./hooks.ts";
 import { initTucana, resolveDefaultClaudeSettingsPath } from "./init.ts";
@@ -354,6 +356,7 @@ export async function runGuardExecCli(
 export interface TucanaCliStatusSummary {
   readonly mode: "active" | "strict" | "dry-run";
   readonly shieldLabel: string;
+  readonly billingMode: BillingMode;
   readonly currency: LocalCurrency;
   readonly todaySpendUsd: number;
   readonly dailyLimitUsd: number | null;
@@ -368,7 +371,7 @@ export interface TucanaCliStatusSummary {
     readonly label: string;
   };
   readonly agents: ReadonlyArray<{
-    readonly id: "claude" | "codex" | "gemini" | "grok";
+    readonly id: "antigravity" | "claude" | "codex" | "gemini" | "grok";
     readonly label: string;
     readonly installed: boolean;
     readonly integrationKind: "native_hook" | "shell_guard_byok";
@@ -382,6 +385,14 @@ export interface TucanaCliStatusSummary {
     readonly escalated: number;
     readonly killSwitchStops: number;
   };
+  readonly subscriptionShowcase: {
+    readonly antigravityChecks: number;
+    readonly antigravityTurns: number;
+    readonly loopsCaught: number;
+    readonly estimatedTokensSaved: number;
+    readonly formattedEstimatedApiValueSaved: string;
+    readonly dominantObservedModel: string | null;
+  };
 }
 
 export async function readFriendlyStatusSummary(options?: {
@@ -392,38 +403,56 @@ export async function readFriendlyStatusSummary(options?: {
   readonly claudeSettingsPath?: string;
   readonly codexHooksPath?: string;
   readonly geminiSettingsPath?: string;
+  readonly antigravityHooksPath?: string;
   readonly pathEnv?: string;
 }): Promise<TucanaCliStatusSummary> {
   const configFilePath = resolveDefaultConfigPath(options?.configFilePath);
   const budgetFilePath = options?.budgetFilePath ?? resolveDefaultBudgetPath();
   const traceFilePath = options?.traceFilePath ?? resolveDefaultTracePath();
 
-  const [config, budgetCheck, detectedAgents, claudeHook, codexHook, geminiHook] =
-    await Promise.all([
-      readTucanaConfig(configFilePath),
-      checkKillSwitch({
-        budgetFilePath,
-        ...(options?.currencyOverride ? { currencyOverride: options.currencyOverride } : {}),
-      }),
-      detectInstalledAgentClis({
-        ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
-        ...(options?.claudeSettingsPath ? { claudeSettingsPath: options.claudeSettingsPath } : {}),
-        ...(options?.codexHooksPath ? { codexHooksPath: options.codexHooksPath } : {}),
-        ...(options?.geminiSettingsPath ? { geminiSettingsPath: options.geminiSettingsPath } : {}),
-      }),
-      inspectAgentHookStatus({
-        agent: "claude",
-        ...(options?.claudeSettingsPath ? { configPath: options.claudeSettingsPath } : {}),
-      }),
-      inspectAgentHookStatus({
-        agent: "codex",
-        ...(options?.codexHooksPath ? { configPath: options.codexHooksPath } : {}),
-      }),
-      inspectAgentHookStatus({
-        agent: "gemini",
-        ...(options?.geminiSettingsPath ? { configPath: options.geminiSettingsPath } : {}),
-      }),
-    ]);
+  const [
+    config,
+    budgetState,
+    budgetCheck,
+    detectedAgents,
+    detectedAntigravity,
+    claudeHook,
+    codexHook,
+    geminiHook,
+    antigravityHook,
+  ] = await Promise.all([
+    readTucanaConfig(configFilePath),
+    readBudgetState(budgetFilePath),
+    checkKillSwitch({
+      budgetFilePath,
+      ...(options?.currencyOverride ? { currencyOverride: options.currencyOverride } : {}),
+    }),
+    detectInstalledAgentClis({
+      ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options?.claudeSettingsPath ? { claudeSettingsPath: options.claudeSettingsPath } : {}),
+      ...(options?.codexHooksPath ? { codexHooksPath: options.codexHooksPath } : {}),
+      ...(options?.geminiSettingsPath ? { geminiSettingsPath: options.geminiSettingsPath } : {}),
+    }),
+    detectAntigravityApp(
+      options?.antigravityHooksPath ? { hooksFilePath: options.antigravityHooksPath } : undefined,
+    ),
+    inspectAgentHookStatus({
+      agent: "claude",
+      ...(options?.claudeSettingsPath ? { configPath: options.claudeSettingsPath } : {}),
+    }),
+    inspectAgentHookStatus({
+      agent: "codex",
+      ...(options?.codexHooksPath ? { configPath: options.codexHooksPath } : {}),
+    }),
+    inspectAgentHookStatus({
+      agent: "gemini",
+      ...(options?.geminiSettingsPath ? { configPath: options.geminiSettingsPath } : {}),
+    }),
+    inspectAgentHookStatus({
+      agent: "antigravity",
+      ...(options?.antigravityHooksPath ? { configPath: options.antigravityHooksPath } : {}),
+    }),
+  ]);
 
   const snapshot = await readControlTowerSnapshot({
     traceFilePath,
@@ -451,29 +480,42 @@ export async function readFriendlyStatusSummary(options?: {
     gemini: geminiHook,
   };
   const xaiConfigured = Boolean(process.env.XAI_API_KEY?.trim());
-  const agents = detectedAgents.map((agent) => {
-    if (agent.id === "grok") {
+  const agents = [
+    {
+      id: "antigravity" as const,
+      label: detectedAntigravity.label,
+      installed: detectedAntigravity.installed,
+      integrationKind: "native_hook" as const,
+      status: antigravityHook.status,
+      detail: antigravityHook.detail,
+    },
+    ...detectedAgents.map((agent) => {
+      if (agent.id === "grok") {
+        return {
+          id: agent.id,
+          label: agent.label,
+          installed: agent.installed,
+          integrationKind: agent.integrationKind,
+          status: "shell_guard_byok",
+          detail: xaiConfigured
+            ? "Shell Guard (`tucana-code run`) + xAI BYOK ready"
+            : "Shell Guard (`tucana-code run`) + xAI rate cards ready",
+        };
+      }
+      const hook = hookByAgent[agent.id];
       return {
         id: agent.id,
         label: agent.label,
         installed: agent.installed,
         integrationKind: agent.integrationKind,
-        status: "shell_guard_byok",
-        detail: xaiConfigured
-          ? "Shell Guard (`tucana-code run`) + xAI BYOK ready"
-          : "Shell Guard (`tucana-code run`) + xAI rate cards ready",
+        status: hook.status,
+        detail: hook.detail,
       };
-    }
-    const hook = hookByAgent[agent.id];
-    return {
-      id: agent.id,
-      label: agent.label,
-      installed: agent.installed,
-      integrationKind: agent.integrationKind,
-      status: hook.status,
-      detail: hook.detail,
-    };
-  });
+    }),
+  ];
+
+  const billingMode: BillingMode =
+    budgetState.billingMode ?? (budgetState.dailyLimitUsd !== null ? "api" : "subscription");
 
   const s1 = config.system1;
   const system1Label = s1?.baseUrl
@@ -488,6 +530,7 @@ export async function readFriendlyStatusSummary(options?: {
   return {
     mode,
     shieldLabel,
+    billingMode,
     currency: budgetCheck.currency,
     todaySpendUsd: budgetCheck.dailyUsd,
     dailyLimitUsd: budgetCheck.dailyLimitUsd,
@@ -515,16 +558,26 @@ export async function readFriendlyStatusSummary(options?: {
       escalated: snapshot.traces.escalated,
       killSwitchStops: snapshot.traces.killSwitchStops,
     },
+    subscriptionShowcase: {
+      antigravityChecks: snapshot.subscriptionShowcase.antigravityChecks,
+      antigravityTurns: snapshot.subscriptionShowcase.antigravityTurns,
+      loopsCaught: snapshot.subscriptionShowcase.loopsCaught,
+      estimatedTokensSaved: snapshot.subscriptionShowcase.estimatedTokensSaved,
+      formattedEstimatedApiValueSaved: snapshot.subscriptionShowcase.formattedEstimatedApiValueSaved,
+      dominantObservedModel: snapshot.subscriptionShowcase.dominantObservedModel,
+    },
   };
 }
 
 export function formatFriendlyStatusOutput(summary: TucanaCliStatusSummary): string {
   const spendLine =
-    summary.formattedDailyLimit !== null
-      ? `${summary.formattedDailySpend} / ${summary.formattedDailyLimit}${
-          summary.utilizationPct !== null ? ` (${summary.utilizationPct}%)` : ""
-        }`
-      : `${summary.formattedDailySpend} (no cap set)`;
+    summary.billingMode === "subscription"
+      ? `Subscription Mode ($0 extra API) · Est. ~${summary.subscriptionShowcase.estimatedTokensSaved.toLocaleString("en-US")} tok saved (~${summary.subscriptionShowcase.formattedEstimatedApiValueSaved} API equiv.)`
+      : summary.formattedDailyLimit !== null
+        ? `${summary.formattedDailySpend} / ${summary.formattedDailyLimit}${
+            summary.utilizationPct !== null ? ` (${summary.utilizationPct}%)` : ""
+          }`
+        : `${summary.formattedDailySpend} (no cap set)`;
 
   const agentTags = summary.agents.map((agent) => {
     const shortStatus =
@@ -544,10 +597,10 @@ export function formatFriendlyStatusOutput(summary: TucanaCliStatusSummary): str
 
   return [
     `Tucana Shield:  ${summary.shieldLabel}`,
-    `Today's Spend:  ${spendLine} (${summary.currency})`,
-    `Big 4 Agents:   ${agentTags.join(" · ")}`,
+    `Cost & Savings: ${spendLine} (${summary.currency})`,
+    `Agents & IDE:   ${agentTags.join(" · ")}`,
     `Gray-Zone AI:   ${summary.system1.label}`,
-    `Activity:       ${summary.traces.total} checks (${summary.traces.allowed} allowed, ${summary.traces.blocked} blocked, ${summary.traces.escalated} asked, ${summary.traces.killSwitchStops} cap stops)`,
+    `Activity:       ${summary.traces.total} checks (${summary.traces.allowed} allowed, ${summary.traces.blocked} blocked, ${summary.traces.escalated} asked, ${summary.subscriptionShowcase.loopsCaught} loop cuts)`,
     "",
   ].join("\n");
 }
@@ -624,6 +677,7 @@ export async function runPauseResumeCli(
   const claudeSettingsPath = readFlagValue(args, "--settings-file");
   const codexHooksPath = readFlagValue(args, "--codex-hooks-file");
   const geminiSettingsPath = readFlagValue(args, "--gemini-settings-file");
+  const antigravityHooksPath = readFlagValue(args, "--antigravity-hooks-file");
   const asJson = hasFlag(args, "--json");
 
   const nextSystem0 = action === "pause" ? "dry-run" : "active";
@@ -664,6 +718,7 @@ export async function runPauseResumeCli(
     ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
     ...(codexHooksPath ? { codexHooksPath } : {}),
     ...(geminiSettingsPath ? { geminiSettingsPath } : {}),
+    ...(antigravityHooksPath ? { antigravityHooksPath } : {}),
   });
 
   if (asJson) {

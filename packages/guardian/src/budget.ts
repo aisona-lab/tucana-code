@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 export type LocalCurrency = "USD" | "MXN" | "COP" | "ARS" | "BRL" | "CLP" | "PEN" | "EUR";
+export type BillingMode = "subscription" | "api";
 
 export type UsageSource = "actual" | "estimated";
 export type TrackedUsageSource = UsageSource | "mixed";
@@ -91,6 +92,11 @@ const ALIAS_MODEL_RATE_PREFIXES: ReadonlyArray<readonly [string, ModelRateCard]>
   ["grok-3", { inputPer1M: 3.0, cachedInputPer1M: 0.75, outputPer1M: 15.0 }],
   ["claude-opus-4", { inputPer1M: 15.0, cachedInputPer1M: 1.5, outputPer1M: 75.0 }],
   ["claude-sonnet-4", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["gemini-3.5-pro", { inputPer1M: 2.0, cachedInputPer1M: 0.2, outputPer1M: 12.0 }],
+  ["gemini-3", { inputPer1M: 2.0, cachedInputPer1M: 0.2, outputPer1M: 12.0 }],
+  ["gemini-2.5-pro", { inputPer1M: 1.25, cachedInputPer1M: 0.31, outputPer1M: 10.0 }],
+  ["gemini-2.5-flash", { inputPer1M: 0.3, cachedInputPer1M: 0.075, outputPer1M: 2.5 }],
+  ["gemini-2.5", { inputPer1M: 1.25, cachedInputPer1M: 0.31, outputPer1M: 10.0 }],
   ["claude-3-7-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
   ["claude-3.7-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
   ["claude-3-5-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
@@ -167,6 +173,9 @@ export function normalizeSoftWarnPct(value: unknown): number | null | undefined 
 export interface BudgetState {
   readonly schemaVersion: "0.1.0";
   readonly currency: LocalCurrency;
+  readonly billingMode?: BillingMode;
+  readonly subscriptionMonthlyUsd?: number | null;
+  readonly subscriptionPlanLabel?: string;
   readonly fxRates: Record<LocalCurrency, number>;
   readonly threadLimitUsd: number | null;
   readonly dailyLimitUsd: number | null;
@@ -486,9 +495,28 @@ export async function readBudgetState(
       parsed.softWarnPct !== undefined ? parsed.softWarnPct : parsed.soft_warn_pct;
     const softWarnPct =
       rawSoftWarn === null ? null : (normalizeSoftWarnPct(rawSoftWarn) ?? DEFAULT_SOFT_WARN_PCT);
+    const billingMode: BillingMode | undefined =
+      parsed.billingMode === "subscription" || parsed.billingMode === "api"
+        ? parsed.billingMode
+        : undefined;
+    const subscriptionMonthlyUsd: number | null | undefined =
+      parsed.subscriptionMonthlyUsd === null
+        ? null
+        : typeof parsed.subscriptionMonthlyUsd === "number" &&
+            Number.isFinite(parsed.subscriptionMonthlyUsd) &&
+            parsed.subscriptionMonthlyUsd >= 0
+          ? parsed.subscriptionMonthlyUsd
+          : undefined;
+    const subscriptionPlanLabel =
+      typeof parsed.subscriptionPlanLabel === "string" && parsed.subscriptionPlanLabel.trim().length > 0
+        ? parsed.subscriptionPlanLabel.trim()
+        : undefined;
     return {
       schemaVersion: "0.1.0",
       currency,
+      ...(billingMode ? { billingMode } : {}),
+      ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
+      ...(subscriptionPlanLabel ? { subscriptionPlanLabel } : {}),
       fxRates: { ...DEFAULT_FX_RATES, ...(parsed.fxRates ?? {}) },
       threadLimitUsd: typeof parsed.threadLimitUsd === "number" ? parsed.threadLimitUsd : null,
       dailyLimitUsd: typeof parsed.dailyLimitUsd === "number" ? parsed.dailyLimitUsd : null,
@@ -517,6 +545,9 @@ export async function writeBudgetState(
 
 export async function setBudgetPolicy(input: {
   readonly currency?: LocalCurrency;
+  readonly billingMode?: BillingMode;
+  readonly subscriptionMonthlyUsd?: number | null;
+  readonly subscriptionPlanLabel?: string | null;
   readonly threadLimitUsd?: number | null;
   readonly dailyLimitUsd?: number | null;
   readonly softWarnPct?: number | null;
@@ -542,9 +573,24 @@ export async function setBudgetPolicy(input: {
       nextSoftWarnPct = normalized;
     }
   }
+  const billingMode = input.billingMode ?? current.billingMode;
+  const subscriptionMonthlyUsd =
+    input.subscriptionMonthlyUsd !== undefined
+      ? input.subscriptionMonthlyUsd
+      : current.subscriptionMonthlyUsd;
+  const nextPlan =
+    input.subscriptionPlanLabel === null
+      ? undefined
+      : input.subscriptionPlanLabel !== undefined
+        ? input.subscriptionPlanLabel.trim() || undefined
+        : current.subscriptionPlanLabel;
+  const { subscriptionPlanLabel: _removedPlan, ...restCurrent } = current;
   const next: BudgetState = {
-    ...current,
+    ...restCurrent,
     currency: input.currency ?? current.currency,
+    ...(billingMode ? { billingMode } : {}),
+    ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
+    ...(nextPlan ? { subscriptionPlanLabel: nextPlan } : {}),
     threadLimitUsd:
       input.threadLimitUsd !== undefined ? input.threadLimitUsd : current.threadLimitUsd,
     dailyLimitUsd: input.dailyLimitUsd !== undefined ? input.dailyLimitUsd : current.dailyLimitUsd,

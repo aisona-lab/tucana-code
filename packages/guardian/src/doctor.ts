@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
-import { constants as FSConstants } from "node:fs";
-import * as NodeFS from "node:fs/promises";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
@@ -62,6 +62,7 @@ export interface RunDoctorOptions {
   readonly policyFilePath?: string;
   readonly traceFilePath?: string;
   readonly configFilePath?: string;
+  readonly pathEnv?: string;
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -104,22 +105,25 @@ function extractCommandTokens(command: string): string[] {
 
 async function isExecutableFile(filePath: string): Promise<boolean> {
   try {
-    const stat = await NodeFS.stat(filePath);
+    const stat = await NodeFSP.stat(filePath);
     if (!stat.isFile()) return false;
-    await NodeFS.access(filePath, FSConstants.X_OK);
+    await NodeFSP.access(filePath, NodeFS.constants.X_OK);
     return true;
   } catch {
     return false;
   }
 }
 
-async function resolveExecutableBinary(binToken: string): Promise<string | null> {
+async function resolveExecutableBinary(
+  binToken: string,
+  pathEnvOverride?: string,
+): Promise<string | null> {
   if (!binToken) return null;
   if (binToken.includes("/") || binToken.includes("\\")) {
     const resolved = NodePath.resolve(binToken);
     return (await isExecutableFile(resolved)) ? resolved : null;
   }
-  const pathEnv = process.env.PATH ?? "";
+  const pathEnv = pathEnvOverride ?? process.env.PATH ?? "";
   for (const dir of pathEnv.split(NodePath.delimiter)) {
     if (!dir) continue;
     const candidate = NodePath.join(dir, binToken);
@@ -130,11 +134,14 @@ async function resolveExecutableBinary(binToken: string): Promise<string | null>
   return null;
 }
 
-async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> {
+async function checkClaudeHook(
+  settingsFilePath?: string,
+  pathEnvOverride?: string,
+): Promise<DoctorCheck> {
   const settingsPath = resolveDefaultClaudeSettingsPath(settingsFilePath);
   let raw: string;
   try {
-    raw = await NodeFS.readFile(settingsPath, "utf8");
+    raw = await NodeFSP.readFile(settingsPath, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
@@ -227,7 +234,7 @@ async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> 
     };
   }
 
-  const resolvedBin = await resolveExecutableBinary(binToken);
+  const resolvedBin = await resolveExecutableBinary(binToken, pathEnvOverride);
   if (!resolvedBin) {
     return {
       id: "claude_hook",
@@ -244,7 +251,7 @@ async function checkClaudeHook(settingsFilePath?: string): Promise<DoctorCheck> 
   ) {
     const scriptPath = NodePath.resolve(tokens[1]);
     try {
-      await NodeFS.access(scriptPath, FSConstants.R_OK);
+      await NodeFSP.access(scriptPath, NodeFS.constants.R_OK);
     } catch {
       return {
         id: "claude_hook",
@@ -376,7 +383,7 @@ async function validateBudgetFile(budgetPath: string): Promise<{
 }> {
   let raw: string;
   try {
-    raw = await NodeFS.readFile(budgetPath, "utf8");
+    raw = await NodeFSP.readFile(budgetPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return { ok: true, summary: `budget.json absent (${budgetPath})` };
@@ -440,7 +447,7 @@ async function validatePolicyFile(policyPath: string): Promise<{
 }> {
   let raw: string;
   try {
-    raw = await NodeFS.readFile(policyPath, "utf8");
+    raw = await NodeFSP.readFile(policyPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return { ok: true, summary: `policy-calibration.json absent (${policyPath})` };
@@ -520,7 +527,7 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
   const resolvedTrace = traceFilePath ?? resolveDefaultTracePath();
 
   try {
-    const stat = await NodeFS.stat(resolvedTrace);
+    const stat = await NodeFSP.stat(resolvedTrace);
     if (!stat.isFile()) {
       return {
         id: "trace_writable",
@@ -529,7 +536,7 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
         detail: `Trace path ${resolvedTrace} exists but is not a regular file.`,
       };
     }
-    await NodeFS.access(resolvedTrace, FSConstants.W_OK);
+    await NodeFSP.access(resolvedTrace, NodeFS.constants.W_OK);
     return {
       id: "trace_writable",
       name: "Trace append-only path",
@@ -551,7 +558,7 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
   let cursor = NodePath.dirname(resolvedTrace);
   while (true) {
     try {
-      const stat = await NodeFS.stat(cursor);
+      const stat = await NodeFSP.stat(cursor);
       if (!stat.isDirectory()) {
         return {
           id: "trace_writable",
@@ -560,7 +567,7 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
           detail: `Trace parent path ${cursor} is not a directory.`,
         };
       }
-      await NodeFS.access(cursor, FSConstants.W_OK | FSConstants.X_OK);
+      await NodeFSP.access(cursor, NodeFS.constants.W_OK | NodeFS.constants.X_OK);
       return {
         id: "trace_writable",
         name: "Trace append-only path",
@@ -596,13 +603,14 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
   const [checks, detectedAgents, claudeHookStatus, codexHookStatus, geminiHookStatus] =
     await Promise.all([
       Promise.all([
-        checkClaudeHook(options?.settingsFilePath),
+        checkClaudeHook(options?.settingsFilePath, options?.pathEnv),
         Promise.resolve(checkSystem0Latency()),
         checkSystem1Status(options),
         checkConfigFiles(options),
         checkTraceWritable(options?.traceFilePath),
       ]),
       detectInstalledAgentClis({
+        ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
         ...(options?.settingsFilePath ? { claudeSettingsPath: options.settingsFilePath } : {}),
         ...(options?.codexHooksFilePath ? { codexHooksPath: options.codexHooksFilePath } : {}),
         ...(options?.geminiSettingsFilePath
