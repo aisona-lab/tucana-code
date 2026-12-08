@@ -1,13 +1,13 @@
 # AGENTS.md — Reglas para Agentes de Desarrollo (`tucana-code`)
 
-Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first safety & cost layer for Claude Code, Codex, and OpenCode.*
+Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first safety shield, loop guard, subscription savings tracker, and spend cap for Antigravity App, Claude Code, Codex, Gemini CLI, and Grok.*
 
 ---
 
-## 1. Reglas de Alcance (Anti-Scope Creep)
+## 1. Reglas de Alcance
 
-1. **Contrato congelado (`v0.1`):** Antes de implementar o restaurar cualquier código, verifica que pertenezca a los **4 módulos IN** de [`SPEC.md`](./SPEC.md). Rechaza apps móviles, Electron, Telegram BYOB (diferido a `v0.2`), Auto-Router `Choice` (diferido a `v0.1.1`), y los 16 paquetes podados en Fase 2 (`cursor`/`fx`/`grok`/`kiro`/`muse`/`pi`, `jira`/`linear`, forjas distintas a GitHub, `1Password`).
-2. **Separación de dominios:** No agregues UI/workers de calibración ML (`ECE`, *Brier*, *Active Learning*) ni fine-tuning aquí; eso vive en [`tucana-lab`](../tucana-lab) (Opción B limpia) y se conecta exclusivamente por `decision-trace.jsonl`.
+1. **Separación de dominios:** No agregues UI/workers de calibración ML (`ECE`, *Brier*, *Active Learning*) ni fine-tuning aquí; eso vive en `tucana-lab` y se conecta exclusivamente mediante contratos JSONL versionados (`decision-trace.jsonl`, `feedback.jsonl`, `policy-calibration.json`).
+2. **Higiene del repositorio:** Mantén fuera del repositorio specs de sprints pasados, decisiones internas de arquitectura y rutas personales locales (`/Users/...`).
 
 ---
 
@@ -15,13 +15,13 @@ Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first sa
 
 1. **Invariante Sistema 0 → Sistema 1 (Nunca se niega a correr):**
    * Toda decisión de comando terminal pasa primero por **Sistema 0** determinista (`<1 ms`, `$0`, offline) en `@tucana/guardian`.
-   * **Sistema 1** (`kev` local / Ollama o `jev-latest` API) solo evalúa zona gris (`uncertain`). Si no está configurado o falla la red/timeout, `@tucana/guardian` hace fallback graceful a `escalate` (confirmación humana) y registra la traza igualmente.
+   * **Sistema 1** (`MLX`, `Ollama`, `LM Studio` o BYOK) solo evalúa zona gris (`uncertain`). Si no está configurado o falla la red/timeout, `@tucana/guardian` hace fallback graceful a `escalate` (confirmación humana) y registra la traza igualmente.
 2. **Cero Telemetría (Invariante Estricto):**
-   * Prohibido reintroducir PostHog, Axiom, Sentry o cualquier ingesta externa.
-   * `apps/server/src/telemetry/AnalyticsService.ts` y `apps/server/src/telemetry/Identify.ts` deben mantenerse como *no-ops* locales sin red niTimers.
+   * Prohibido introducir PostHog, Axiom, Sentry o cualquier ingesta externa.
+   * `apps/server/src/telemetry/AnalyticsService.ts` y `apps/server/src/telemetry/Identify.ts` deben mantenerse como *no-ops* locales sin red ni timers.
    * Las trazas de `@tucana/guardian` se escriben únicamente en disco local (`~/.tucana-code/traces/decision-trace.jsonl` o `TUCANA_TRACE_FILE`).
 3. **CLI Fast-Paths sin Effect pesado:**
-   * `@tucana/guardian` y `@tucana/jev-core` son **TypeScript/Node puro (cero dependencias de `effect`)** para que `apps/server/src/binMain.ts` despache `guard`, `hook`, `budget` y `trace` sin cargar el grafo de `binCli.ts`.
+   * `@tucana/guardian`, `@tucana/jev-core` y `packages/cli` son **TypeScript/Node puro (cero dependencias de `effect`)** para que la CLI y la Control Tower (`localhost:5733`) arranquen sin cargar el grafo de `apps/server`.
 4. **Higiene de Marca y Licencia (MIT):**
    * Conserva intacto [`LICENSE`](./LICENSE).
    * Todo el código, documentación y scopes de paquetes usan exclusivamente `@tucana/*` y `Tucana Code`.
@@ -30,10 +30,10 @@ Este repositorio (`tucana-code`) implementa **Tucana Code**: *the local-first sa
 
 ## 3. Arquitectura y Paquetes Clave
 
-* `packages/guardian` (`@tucana/guardian`): Sistema 0 (`src/system0.ts`), Sistema 1 con fallback offline (`src/system1.ts`), monitor multi-moneda + kill-switch (`src/budget.ts`), orquestador + trazas (`src/guardian.ts`) y CLI (`src/cli.ts`).
+* `packages/cli` (`tucana-code`): CLI pública y Control Tower Bento UI en `src/standaloneServer.ts` / `src/controlTowerHtml.ts`.
+* `packages/guardian` (`@tucana/guardian`): Sistema 0 (`src/system0.ts`), Sistema 1 con fail-safe (`src/system1.ts`), monitor multi-moneda + Subscription Mode (`src/budget.ts`), hooks nativos (`src/hooks.ts`) y orquestador (`src/guardian.ts`).
 * `packages/jev-core` (`@tucana/jev-core`): Tipos tipados (`Noul`, `Choice`, `Score`, `Box`) y escritor JSONL (`@tucana/jev-core/jsonl`).
-* `apps/server` (`@tucana/server`, bin `tucana-code`): Fast-path CLI en `src/binMain.ts` + Control plane Node/Effect-TS + SQLite + Git Worktrees (solo Claude, Codex, OpenCode y GitHub).
-* `apps/web` (`@tucana/web`): UI React 19 + Vite ligera para worktrees y diffs.
+* `apps/server` (`@tucana/server`) y `apps/web` (`@tucana/web`): Control plane opcional (`--workspace`) y UI ligera de worktrees.
 * `schemas/decision-trace.schema.json`: Contrato puente compartido (`schema_version: "0.1.0"`). **Debe permanecer idéntico byte-a-byte con `tucana-lab/schemas/decision-trace.schema.json`.**
 
 ---

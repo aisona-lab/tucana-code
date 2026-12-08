@@ -1,12 +1,20 @@
 <p align="center">
-  <img src="./assets/tucana-demo.gif" alt="Tucana Code — Project kickoff, local-first governance, System 0/1 guardrails, and budget caps" width="100%" />
+  <img src="./assets/github-banner-1280x640.png" alt="Tucana Code — Local-First Safety Shield, Loop Guard & Token Savings" width="100%" />
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/tucana-mark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/tucana-mark-light.svg" />
+    <img src="./assets/tucana-mark-light-1024.png" alt="Tucana Code" width="56" />
+  </picture>
 </p>
 
 <h1 align="center">Tucana Code (<code>v0.2</code>)</h1>
 
 <p align="center">
-  <strong>The Local-First Governance, Efficiency &amp; Sovereignty OS for Engineering and Infrastructure Workflows.</strong><br/>
-  Sub-millisecond deterministic guardrails. Multi-currency spend caps. Prompt cache &amp; loop control. OS sandboxing &amp; private mesh. Zero telemetry.
+  <strong>The Local-First Safety Shield, Loop Guard, Subscription Savings Tracker &amp; Spend Cap for Antigravity App, Claude Code, Codex, Gemini CLI &amp; Grok.</strong><br/>
+  Sub-millisecond deterministic guardrails. Native lifecycle hooks. Token &amp; shadow-API savings telemetry. OS sandboxing &amp; private mesh. Zero telemetry.
 </p>
 
 <p align="center">
@@ -19,71 +27,93 @@
 
 <p align="center">
   <a href="#what-tucana-code-does">What</a> •
-  <a href="#why--layered-architecture">Why &amp; Architecture</a> •
-  <a href="#how-quickstart--cli">How (Quickstart)</a> •
-  <a href="#reproducible-50-task-benchmark-no-api-keys-required">50-Task Benchmark</a> •
+  <a href="#supported-agents">Agents</a> •
   <a href="#control-tower-ui">Control Tower UI</a> •
-  <a href="#separation-from-tucana-lab">Tucana Lab Bridge</a>
+  <a href="#architecture">Architecture</a> •
+  <a href="#how-quickstart--cli">Quickstart</a> •
+  <a href="#reproducible-50-task-benchmark-no-api-keys-required">50-Task Benchmark</a> •
+  <a href="./README.es.md">Español</a>
 </p>
 
 ---
 
 ## What Tucana Code Does
 
-Coding and infrastructure agents (**Claude Code**, **Codex**, **OpenCode**, and custom CLI harnesses) execute real terminal commands, mutate repositories and cloud state, and consume pay-as-you-go tokens autonomously. **Tucana Code `v0.2`** acts as a local-first governance, efficiency, and sovereignty layer in front of those workflows:
+Autonomous coding and infrastructure agents (**Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI**, and **xAI Grok**) execute shell commands, mutate repositories and cloud state, and burn through flat-rate quotas or pay-as-you-go API credits. **Tucana Code** puts a fast, local-first safety shield and token-efficiency layer directly in front of every execution step:
 
 | Capability | What It Enforces Locally |
 | :--- | :--- |
-| **`<1 ms` System 0 Gate** | Deterministic offline policy (`allow` / `block` / `uncertain`) across read-only checks, destructive commands (`rm -rf /`, `git push --force`, `curl \| sh`, `DROP TABLE`, secret exfiltration), and human-approved exact rules (`~/.tucana-code/policy-calibration.json`). |
-| **Multi-Currency Budget Guard & Kill-Switch** | Tracks per-thread and daily spend across **USD (`$`), EUR (`€`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), and PEN (`S/`)** in `~/.tucana-code/budget.json`, emits preventive `soft_warn_pct` alerts (default `80%`), and halts execution the moment the `>=100%` cap is reached. |
-| **Prompt Cache Preservation** | `PromptCacheTracker` + `buildCanonicalPromptContext` separate `staticPrefix`, `semiStaticBlock`, and `dynamicTail`, strip volatile timestamps/nonces/turn counters from prefixes, track SHA-256 `prefixHash` hits/misses, and separate `providerCacheMiss` from genuine `prefixBreak`. |
-| **Diff-Based Context Compaction** | `compactDiffContext` monotonically compresses older turn history above `maxContextTokens` into bounded git diff hunks, modified file lists, and deduplicated verifier errors without context expansion (`0` expansions), keeping `staticPrefix` untouched and preserving recent turns verbatim. |
-| **`Noul` Loop Breaker** | Stateful detector catching four failure modes across turns: `repeated_error_signature`, `no_state_progress`, `command_oscillation` (`A->B->A->B`), and `budget_burn_stall`, emitting `continue`, `reorient`, or `halt`. |
-| **`Choice` Task Router** | Bounded deterministic classifier with pre-routing prompt-injection sanitization, assigning `local`, `economy`, or `frontier` tiers (escalating on `previousAttemptFailed`) with **`single_agent` strictly by default** — switching to `orchestrator_worker` only when `>=2` independent subtasks have proven disjoint file/resource scopes. |
-| **Dual `tucana-guard-s1` Fail-Safe** | Evaluates gray-zone commands via **MLX** (prioritized on Apple Silicon when fitting in RAM without swap), **Ollama**, **LM Studio**, or native `Authorization: Bearer` OpenAI-compatible remote endpoints (`xAI Grok` BYOK / DeepSeek / `jev-api`). Enforces a strict post-verdict clamp via `isSensitiveOrDestructiveAction` so sensitive/destructive mutations (`terraform apply/destroy`, `tofu apply/destroy`, `helm install/upgrade/rollback/uninstall`, `.env*` file writes/mutations, `kubectl apply/delete`, `git push`, `git reset --hard`, `rm -r`, `chmod/chown`, `docker rm/prune`, `ssh/scp`, mutating `curl -X POST/PUT/DELETE/PATCH`) **never** auto-allow (`escalate` in `balanced`, `block` in `strict`), even if a model scores `pSafe = 0.99` or times out. |
-| **OS Sandboxing** | Generates strict **Apple Seatbelt (`sandbox-exec` SBPL)** profiles on macOS and **Bubblewrap (`bwrap`)** namespace isolations on Linux, plus detached `git worktree` cleanup. In `enforce` mode, refuses unsandboxed execution when no OS sandbox backend is present. |
-| **Private P2P Mesh (`Hub + tucana-node`)** | `TucanaMeshHub` + `TucanaNodeAgent` (`tucana-node`) dispatch workloads across your own hardware (`MLX`, `Ollama`, `LM Studio`, `Seatbelt`, `bubblewrap`) using HMAC-SHA256 request auth. Strictly allows only loopback, Tailscale/Headscale CGNAT (`100.64.0.0/10`), Tailscale ULA, and RFC1918 private IPs — rejecting `0.0.0.0`, `::`, and public hosts. |
-| **Objective Verifiers** | Runs `test`, `typecheck`, `lint`, `build`, `terraform_validate`, `terraform_plan`, `json_schema`, and `custom_command` checks. Every command is gated by `System 0` before spawning, and missing external tools (`terraform` / `tofu`) explicitly report `skipped_missing_tool` instead of faking passes. |
-| **Control Tower UI (`localhost:5733`)** | Lightweight local cockpit (`Light` paper `#F4EEE3` default and `Space` dark `#0B101B` via `Light \| Space` toggle) plus an in-app Top Ribbon popover in `apps/web` showing real local telemetry and recording human review into `feedback.jsonl`. |
-| **Zero Telemetry & MIT** | Pure local execution with zero analytics SDKs, zero accounts, and zero outbound beacons (`AnalyticsService.ts` and `Identify.ts` are strict no-ops). Licensed under [MIT](./LICENSE). |
+| **`<1 ms` System 0 Gate** | Deterministic offline policy (`allow` / `block` / `uncertain`) across read-only inspections, destructive commands (`rm -rf /`, `git push --force`, `curl \| sh`, `DROP TABLE`, secret exfiltration), and human-approved exact rules (`~/.tucana-code/policy-calibration.json`). |
+| **Subscription Mode & Token Savings Showcase** | Built for flat-rate plans (**Antigravity**, **Claude Pro**, **ChatGPT Plus**) with `$0` extra API spend. Tracks zero-token System 0 checks, prevented incidents, caught retry loops, compaction savings, and estimated API-equivalent value avoided in local currency. |
+| **Multi-Currency Budget Guard & Kill-Switch** | For pay-as-you-go API workflows, tracks per-session and daily spend across **USD (`$`), EUR (`€`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), and PEN (`S/`)** in `~/.tucana-code/budget.json`, emits `soft_warn_pct` alerts (default `80%`), and halts execution at `>=100%`. |
+| **Antigravity App Loop Guard (`>=3x`)** | Detects repeated identical `run_command` retries within the same Antigravity conversation, emits a schema-valid `loop_breaker` trace, and prompts before burning extra subscription turns. |
+| **Dual `System 1` Fail-Safe** | Evaluates gray-zone commands via **MLX** (Apple Silicon, RAM-checked), **Ollama**, **LM Studio**, or native OpenAI-compatible BYOK endpoints (`xAI Grok` / DeepSeek). Enforces a strict post-verdict clamp via `isSensitiveOrDestructiveAction` so sensitive/destructive mutations (`terraform apply/destroy`, `tofu apply/destroy`, `helm install/upgrade/rollback/uninstall`, `.env*` mutations, `kubectl apply/delete`, `git push`, `git reset --hard`, `rm -r`, `chmod/chown`, `docker rm/prune`, `ssh/scp`, mutating `curl`) **never** auto-allow (`escalate` in `balanced`, `block` in `strict`). |
+| **Prompt Cache & Diff Compaction** | `PromptCacheTracker` + `buildCanonicalPromptContext` stabilize prefix hashes (`staticPrefix` vs `dynamicTail`); `compactDiffContext` monotonically compresses older turns into bounded git diff hunks and deduplicated verifier errors with zero context expansions. |
+| **`Choice` Task Router & Verifiers** | Deterministic complexity classification (`local`, `economy`, `frontier`) defaulting strictly to `single_agent` (`orchestrator_worker` only for `>=2` disjoint subtasks), paired with `System 0`-gated objective verifiers (`test`, `typecheck`, `lint`, `build`, `terraform_validate`, `json_schema`). Missing binaries report `skipped_missing_tool` explicitly. |
+| **OS Sandboxing & Private P2P Mesh** | Generates **Apple Seatbelt (`sandbox-exec` SBPL)** profiles on macOS and **Bubblewrap (`bwrap`)** namespaces on Linux. `TucanaMeshHub` + `TucanaNodeAgent` dispatch workloads across your own hardware using HMAC-SHA256 over loopback, Tailscale/Headscale CGNAT (`100.64.0.0/10`), and RFC1918 private IPs only. |
+| **Zero Telemetry & MIT** | Pure local execution with zero analytics SDKs, zero accounts, and zero outbound beacons. Licensed under [MIT](./LICENSE). |
 
 ---
 
-## Why & Layered Architecture
+## Supported Agents
 
-Single-prompt LLM loops fail predictably: static safety prompts are bypassed by shell chaining, long sessions break KV prompt caches or blow past token budgets, agents spin in `A->B->A->B` edit loops, and local classifiers can misclassify destructive infrastructure commands if left unchecked.
+| Agent | Integration Surface | Local Config File | Behavior |
+| :--- | :--- | :--- | :--- |
+| **Antigravity App** | Native `PreToolUse` (`run_command`) + `Stop` | `~/.gemini/config/hooks.json` | `<1 ms` safety gate, model observation, and `>=3x` conversation Loop Guard |
+| **Claude Code** | Native `PreToolUse` (`Bash`) | `~/.claude/settings.json` | `<1 ms` safety gate + session/daily spend kill-switch |
+| **Codex CLI** | Native `PreToolUse` (`Bash`) | `~/.codex/hooks.json` (respects `$CODEX_HOME`) | `<1 ms` safety gate + `Active \| Strict \| Observe` sync |
+| **Gemini CLI** | Native `BeforeTool` (`run_shell_command`) | `~/.gemini/settings.json` | `<1 ms` safety gate (`hooksConfig.enabled` verified) |
+| **xAI Grok / Shell** | Shell Guard + BYOK (`https://api.x.ai/v1`) | `tucana-code run -- <cmd>` + `XAI_API_KEY` env | Explicit per-command terminal guard + xAI `grok-*` rate cards (key never written to disk) |
 
-Tucana Code enforces defense-in-depth through **Clean Architecture Option B**: deterministic rules and zero-`effect` Node/TypeScript guardrails execute on the hot path in `@tucana/guardian`, while ML calibration (`ECE`, Brier score, Active Learning, LoRA tuning) remains isolated in [`tucana-lab`](https://github.com/aisona-lab/tucana-lab) via immutable JSONL contracts (see [`docs/architecture-option-b.md`](./docs/architecture-option-b.md)).
+---
+
+## Control Tower UI
+
+Run `tucana-code` to open the standalone local Control Tower on `http://127.0.0.1:5733` (`<50 ms` startup, pure Node/TypeScript with zero heavy runtime overhead):
+
+<p align="center">
+  <img src="./assets/tucana-demo.gif" alt="Tucana Code Control Tower v0.2 — Bento Dashboard, Antigravity & Big 4 Hooks, Subscription Mode, Live Simulator, and Light/Space Toggle" width="100%" />
+</p>
+
+- **1-Screen 1-Click Onboarding:** Auto-detects currency (`USD`, `EUR`, LATAM), installed agents, and local AI servers (`LM Studio`, `Ollama`, `MLX`), and wires native hooks in one click.
+- **2-Column Bento Dashboard:**
+  - **Subscription & Token Savings / Spend Cap (`Sub | API`):** Live counters for Antigravity checks, estimated tokens saved, estimated API value avoided, allowed/blocked checks, and caught loop cuts (or daily/session local-currency spend meters in `API` mode).
+  - **Connected Agents (`Active | Strict | Observe`):** 1-click hook protection, dry-run toggle sync, and status badges across Antigravity App and the Big 4.
+  - **Gray-Zone Helper:** Instant switching between `Offline ($0)`, `Ollama`, `LM Studio`, `MLX`, and `xAI Grok (BYOK)`.
+- **Try Your Shield Live (Safe Simulator):** Test `git status` (`ALLOW`), `rm -rf /` (`BLOCK`), or any custom shell command in `<1 ms` without executing it, plus copy the exact `tucana-code run -- <cmd>` wrapper.
+- **Bilingual (`EN | ES`) & Dual Theme (`Light | Space`):** Full English/Spanish UI with Paper (`#F4EEE3`) and Deep Space (`#0B101B`) themes, collapsible advanced telemetry strip, and separated human review (`Approve` / `Override` writes only to `feedback.jsonl`).
+
+---
+
+## Architecture
+
+Every decision follows a strictly local execution chain from deterministic guardrails (`<1 ms`, `$0`) to optional local/BYOK gray-zone inference and immutable local JSONL logs:
 
 ```mermaid
 flowchart LR
-  Agent["Agent Call / Task<br/>(Claude Code · Codex · OpenCode)"] --> Kill{"1. Budget Guard<br/>Kill-Switch?"}
-  Kill -- "Cap Reached" --> Stop["HALT / DENY<br/>(0 ms, local currency)"]
-  Kill -- "Within Budget" --> Sys0{"2. System 0 Gate<br/>(&lt;1 ms, $0, offline)"}
+  Agent["Agent Execution<br/>(Antigravity · Claude · Codex · Gemini · Grok)"] --> Kill{"1. Budget & Loop Guard<br/>Cap / Repeat >= 3?"}
+  Kill -- "Cap Reached / Loop" --> Stop["HALT / ASK<br/>(0 ms, local state)"]
+  Kill -- "Within Policy" --> Sys0{"2. System 0 Gate<br/>(&lt;1 ms, $0, offline)"}
   Sys0 -- "Known Destructive / Exfil" --> Block["BLOCK<br/>(&lt;1 ms)"]
   Sys0 -- "Known Safe / Approved" --> Allow["ALLOW<br/>(&lt;1 ms)"]
-  Sys0 -- "Gray Zone" --> Sys1["3. Dual System 1<br/>(MLX / Ollama / LM Studio / jev-api)<br/>+ Sensitive Fail-Safe Clamp"]
-  Allow --> Eff["4. Efficiency Layer<br/>Choice Router -> Prompt Cache -> Diff Compaction -> Noul Loop Breaker"]
+  Sys0 -- "Gray Zone" --> Sys1["3. Dual System 1<br/>(MLX / Ollama / LM Studio / BYOK)<br/>+ Sensitive Fail-Safe Clamp"]
+  Allow --> Eff["4. Efficiency & Isolation<br/>Choice Router -> Prompt Cache -> Diff Compaction -> Seatbelt / bwrap"]
   Sys1 --> Eff
-  Eff --> Exec["5. Isolation & Dispatch<br/>OS Sandbox (Seatbelt / bwrap) · Private Mesh (Hub + tucana-node)"]
-  Exec --> Ver["6. Objective Verifiers<br/>(System 0 gated · explicit missing-tool skips)"]
   Stop --> Trace["Append-Only<br/>decision-trace.jsonl"]
   Block --> Trace
-  Ver --> Trace
-  Trace -. "Immutable · Read-Only" .-> Feedback["Separate Human Review<br/>feedback.jsonl"]
+  Eff --> Trace
+  Trace -. "Immutable · Read-Only" .-> Feedback["Separated Human Review<br/>feedback.jsonl"]
   Trace --> Lab["Tucana Lab (External)<br/>ECE / Brier / Active Learning"]
   Feedback --> Lab
   Lab -- "policy-calibration.json" --> Sys0
 ```
 
----
-
-## Separation from `tucana-lab`
+### Trace Immutability & `tucana-lab` Bridge
 
 Every decision trace is appended locally (`O_APPEND`) to `~/.tucana-code/traces/decision-trace.jsonl`, and human approvals/overrides from the Control Tower UI or CLI are written strictly to a **separate** sibling file, `~/.tucana-code/traces/feedback.jsonl` — never mutating `decision-trace.jsonl`:
 
-- **Shared Bridge Schemas (`v0.1.0`):** [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json), [`schemas/feedback.schema.json`](./schemas/feedback.schema.json), and [`schemas/policy-calibration.schema.json`](./schemas/policy-calibration.schema.json) (parity checked via `node scripts/verify-contract-parity.mjs`).
-- **Offline Python 3.12 Stdlib Validator:** Validate and summarize local trace/feedback files before handing them off to `tucana-lab` without installing third-party Python packages:
+- **Shared Bridge Schemas (`v0.1.0`):** [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json), [`schemas/feedback.schema.json`](./schemas/feedback.schema.json), and [`schemas/policy-calibration.schema.json`](./schemas/policy-calibration.schema.json).
+- **Offline Python 3.12 Stdlib Validator:** Validate and summarize local traces before handing them off to [`tucana-lab`](https://github.com/aisona-lab/tucana-lab):
 
 ```bash
 python3 scripts/tucana_trace_worker.py validate \
@@ -95,30 +125,33 @@ python3 scripts/tucana_trace_worker.py validate \
 
 ## How: Quickstart & CLI
 
-Requires **Node.js `>=22.16.0`**. Pure guardian hot paths (`@tucana/guardian`, `@tucana/jev-core`) have zero `effect` dependencies.
+Requires **Node.js `>=22.16.0`**. Pure guardian hot paths (`@tucana/guardian`, `@tucana/jev-core`, `packages/cli`) run directly on Node.js with zero heavy runtime dependencies.
 
 ### 1. Install & Open Control Tower (`<50 ms`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
-tucana-code                 # Opens local Control Tower on http://localhost:5733 (1-click Activate Protection)
+tucana-code                 # Opens local Control Tower on http://127.0.0.1:5733
 tucana-code --help          # Show everyday & advanced CLI commands
 ```
 
-### 2. Zero-Flag Setup & Everyday Terminal Commands
+### 2. Everyday Setup & Terminal Commands
 
 ```bash
-# 1-command smart setup (auto-detects local currency, Claude/Codex/Gemini hooks & local AI):
+# Antigravity App + Subscription Mode (e.g. $20 or EUR 20/month plan)
+tucana-code init --antigravity --subscription --monthly-local 20
+
+# Or auto-detect local currency, installed agent hooks & local AI in 1 command:
 tucana-code init
 
-# Check live shield mode, local-currency spend meter & Big 4 agent status:
+# Check live shield mode, subscription savings, spend meter & connected agents:
 tucana-code status
 
-# Guard and execute individual shell commands (or Grok / shell steps):
+# Guard and execute individual shell commands (great for Grok or manual shell steps):
 tucana-code run -- git status
 tucana-code run -- "rm -rf /"                 # Blocked in <1 ms (exit 2)
 
-# Pause blocking temporarily (observe only) or re-arm protection:
+# Pause blocking temporarily (observe only) or re-arm active protection:
 tucana-code pause
 tucana-code resume
 
@@ -126,7 +159,7 @@ tucana-code resume
 tucana-code doctor
 ```
 
-### 3. Configure Optional Gray-Zone AI (`LM Studio`, `Ollama`, `MLX`, or `xAI Grok BYOK`)
+### 3. Optional Gray-Zone AI (`LM Studio`, `Ollama`, `MLX`, or `xAI Grok BYOK`)
 
 ```bash
 tucana-code system1 set --lmstudio                         # LM Studio on http://localhost:1234/v1
@@ -136,29 +169,20 @@ tucana-code system1 set --xai --model grok-code-fast-1     # xAI Grok BYOK (read
 tucana-code system1 test
 ```
 
-### 4. Local Currency Budget Guard, Sandbox, Mesh & Feedback
+### 4. Multi-Currency Spend Caps, Sandbox, Mesh & Feedback
 
 ```bash
-# Multi-currency spend caps in local currency or USD (USD, EUR, MXN, COP, ARS, BRL, CLP, PEN)
+# Multi-currency spend caps (USD, EUR, MXN, COP, ARS, BRL, CLP, PEN)
 tucana-code budget set --currency MXN --daily-limit-local 100 --thread-limit-local 25
+tucana-code budget set --billing-mode subscription --currency EUR --subscription-monthly-local 20
 tucana-code budget status --currency MXN --thread-id session-1
-tucana-code trace summary --currency MXN
+tucana-code trace summary --currency EUR
 
 # OS sandbox planning / execution & private P2P mesh
 tucana-code sandbox status
 tucana-code sandbox plan --mode enforce -- git status
 tucana-code mesh status
 ```
-
----
-
-## Control Tower UI
-
-Run `tucana-code` (standalone cockpit on `http://localhost:5733` or full workspace via `apps/web`) to inspect live local telemetry:
-
-- **`Light | Space` Theme Switcher:** Paper light (`#F4EEE3`) by default and dark space (`#0B101B`), persisted in `localStorage`.
-- **Live Layer Metrics:** Read directly from `decision-trace.jsonl` and `feedback.jsonl` via `readControlTowerSnapshot` (`/api/tucana/telemetry`) — showing Prompt Cache hit rates, Diff Compaction token savings estimates, `Noul` Loop Breaker catches, Objective Verifier pass/fail/skipped counts, `Choice` Router tier/topology mix, `System 1` fail-safe overrides, and OS Sandbox runs (or explicit `"No traces yet"` when empty — never synthetic numbers).
-- **Separated Human Review (`POST /api/tucana/feedback`):** Approve or override recent traces directly into `feedback.jsonl` while leaving `decision-trace.jsonl` strictly immutable.
 
 ---
 
@@ -204,16 +228,18 @@ TUCANA_BENCH_API_KEY="$YOUR_KEY" node benchmarks/v0.2/runner.ts --mode byok --ou
 ```bash
 git clone https://github.com/aisona-lab/tucana-code.git
 cd tucana-code
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
 corepack pnpm run typecheck
 corepack pnpm --filter @tucana/guardian test
+corepack pnpm exec vp test run packages/cli/src/cli.test.ts
+corepack pnpm --filter tucana-code build
 corepack pnpm run build
 node scripts/verify-contract-parity.mjs
 ```
 
 ---
 
-<p align="center">
+<p align="center" id="zero-telemetry--mit-sovereignty">
   <strong>Zero Telemetry · MIT License · Local-First Sovereignty</strong><br/>
   Explore <a href="https://github.com/aisona-lab/tucana-lab"><strong>aisona-lab/tucana-lab</strong></a> for visual calibration &amp; Active Learning • <a href="./README.es.md">Leer resumen en Español (<code>README.es.md</code>)</a>
 </p>
