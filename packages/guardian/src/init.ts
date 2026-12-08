@@ -7,10 +7,21 @@ import * as NodePath from "node:path";
 
 import {
   isSupportedCurrency,
+  localAmountToUsd,
+  readBudgetState,
+  resolveDefaultBudgetPath,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
   type LocalCurrency,
 } from "./budget.ts";
+import { readTucanaConfig, updateTucanaModeConfig } from "./config.ts";
+import {
+  detectInstalledAgentClis,
+  detectLocalSystem1Runtimes,
+  detectPreferredLocale,
+} from "./environmentDetect.ts";
+import { installCodexHook, installGeminiHook, type InstallHookResult } from "./hooks.ts";
+import type { GuardianProfile } from "./policy.ts";
 import { connectLocalSystem1, type ConnectLocalSystem1Result } from "./system1Cli.ts";
 
 export const DEFAULT_CLAUDE_HOOK_COMMAND = "tucana-code hook claude-pretool";
@@ -18,12 +29,24 @@ export const DEFAULT_CLAUDE_HOOK_COMMAND = "tucana-code hook claude-pretool";
 export interface InitTucanaOptions {
   readonly dryRun?: boolean;
   readonly currency?: LocalCurrency;
+  readonly dailyLimitUsd?: number | null;
+  readonly threadLimitUsd?: number | null;
+  readonly profile?: GuardianProfile;
+  readonly onboardingCompleted?: boolean;
+  readonly language?: "es" | "en";
+  readonly syncConfig?: boolean;
   readonly settingsFilePath?: string;
+  readonly codexHooksFilePath?: string;
+  readonly geminiSettingsFilePath?: string;
+  readonly installCodexHook?: boolean;
+  readonly installGeminiHook?: boolean;
   readonly budgetFilePath?: string;
   readonly configFilePath?: string;
   readonly hookCommand?: string;
   readonly skipClaudeHook?: boolean;
   readonly lmstudio?: boolean;
+  readonly ollama?: boolean;
+  readonly xai?: boolean;
   readonly localUrl?: string;
   readonly localModel?: string;
   readonly pathEnv?: string;
@@ -74,6 +97,36 @@ function isCompiledTucanaEntrypoint(filePath: string): boolean {
   return base === "bin.mjs" || base === "bin.js" || base === "bin.cjs" || base === "tucana-code";
 }
 
+export async function resolveHookCommandPrefix(options?: {
+  readonly pathEnv?: string;
+  readonly argv1?: string;
+}): Promise<string> {
+  const pathEnv = options?.pathEnv ?? process.env.PATH ?? "";
+  const inPath = await resolveExecutableInPath("tucana-code", pathEnv);
+  if (inPath) {
+    return "tucana-code";
+  }
+
+  const rawArgv1 = (options?.argv1 ?? process.argv[1] ?? "").trim();
+  if (rawArgv1.length > 0) {
+    const candidate = NodePath.resolve(rawArgv1);
+    if (isCompiledTucanaEntrypoint(candidate)) {
+      try {
+        const stat = await NodeFS.stat(candidate);
+        if (stat.isFile()) {
+          await NodeFS.access(candidate, FSConstants.R_OK);
+          const realPath = await NodeFS.realpath(candidate).catch(() => candidate);
+          return `node ${quoteShellArg(realPath)}`;
+        }
+      } catch {
+        // Fall back to direct `tucana-code` binary name.
+      }
+    }
+  }
+
+  return "tucana-code";
+}
+
 /**
  * Resolves a zero-npx, direct executable command for Claude Code `PreToolUse`.
  * 1) If `tucana-code` exists in PATH -> `tucana-code hook claude-pretool`
@@ -85,30 +138,8 @@ export async function resolveDefaultClaudeHookCommand(options?: {
   readonly pathEnv?: string;
   readonly argv1?: string;
 }): Promise<string> {
-  const pathEnv = options?.pathEnv ?? process.env.PATH ?? "";
-  const inPath = await resolveExecutableInPath("tucana-code", pathEnv);
-  let baseCommand: string | null = inPath ? DEFAULT_CLAUDE_HOOK_COMMAND : null;
-
-  if (!baseCommand) {
-    const rawArgv1 = (options?.argv1 ?? process.argv[1] ?? "").trim();
-    if (rawArgv1.length > 0) {
-      const candidate = NodePath.resolve(rawArgv1);
-      if (isCompiledTucanaEntrypoint(candidate)) {
-        try {
-          const stat = await NodeFS.stat(candidate);
-          if (stat.isFile()) {
-            await NodeFS.access(candidate, FSConstants.R_OK);
-            const realPath = await NodeFS.realpath(candidate).catch(() => candidate);
-            baseCommand = `node ${quoteShellArg(realPath)} hook claude-pretool`;
-          }
-        } catch {
-          // Fall back to direct `tucana-code` binary name.
-        }
-      }
-    }
-  }
-
-  const resolvedBase = baseCommand ?? DEFAULT_CLAUDE_HOOK_COMMAND;
+  const prefix = await resolveHookCommandPrefix(options);
+  const resolvedBase = `${prefix} hook claude-pretool`;
   return options?.dryRun ? `${resolvedBase} --dry-run` : resolvedBase;
 }
 
@@ -121,6 +152,8 @@ export interface InitTucanaResult {
   readonly currencyConfigured: LocalCurrency | null;
   readonly budgetFilePath: string | null;
   readonly system1?: ConnectLocalSystem1Result | null;
+  readonly codexHook?: InstallHookResult | null;
+  readonly geminiHook?: InstallHookResult | null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -139,7 +172,9 @@ export function isTucanaHookCommand(command: string, targetCommand?: string): bo
   if (targetCommand !== undefined && command === targetCommand) {
     return true;
   }
-  return /@tucana\/code\b|tucana-code\b|\bclaude-pretool\b/i.test(command);
+  return /@tucana\/code\b|tucana-code\b|\bclaude-pretool\b|\bcodex-pretool\b|\bgemini-beforetool\b/i.test(
+    command,
+  );
 }
 
 async function writeBackupSibling(settingsFilePath: string, rawContent: string): Promise<string> {
@@ -309,19 +344,78 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
 
   let currencyConfigured: LocalCurrency | null = null;
   let configuredBudgetPath: string | null = null;
-  if (options?.currency) {
-    await setBudgetPolicy({
-      currency: options.currency,
+  if (
+    options?.currency ||
+    options?.dailyLimitUsd !== undefined ||
+    options?.threadLimitUsd !== undefined
+  ) {
+    const savedBudget = await setBudgetPolicy({
+      ...(options.currency ? { currency: options.currency } : {}),
+      ...(options.dailyLimitUsd !== undefined ? { dailyLimitUsd: options.dailyLimitUsd } : {}),
+      ...(options.threadLimitUsd !== undefined ? { threadLimitUsd: options.threadLimitUsd } : {}),
       ...(options.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
     });
-    currencyConfigured = options.currency;
+    currencyConfigured = savedBudget.currency;
     configuredBudgetPath = options.budgetFilePath ?? null;
   }
 
+  if (
+    options?.syncConfig === true ||
+    options?.profile !== undefined ||
+    options?.onboardingCompleted !== undefined ||
+    options?.language !== undefined
+  ) {
+    await updateTucanaModeConfig(
+      {
+        system0: dryRun ? "dry-run" : "active",
+        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
+        ...(options?.onboardingCompleted !== undefined
+          ? { onboardingCompleted: options.onboardingCompleted }
+          : {}),
+        ...(options?.language !== undefined ? { language: options.language } : {}),
+      },
+      options?.configFilePath,
+    );
+  }
+
+  let codexHook: InstallHookResult | null = null;
+  if (options?.installCodexHook) {
+    codexHook = await installCodexHook({
+      dryRun,
+      ...(options.codexHooksFilePath ? { hooksFilePath: options.codexHooksFilePath } : {}),
+      ...(options.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options.argv1 !== undefined ? { argv1: options.argv1 } : {}),
+    });
+  }
+
+  let geminiHook: InstallHookResult | null = null;
+  if (options?.installGeminiHook) {
+    geminiHook = await installGeminiHook({
+      dryRun,
+      ...(options.geminiSettingsFilePath
+        ? { settingsFilePath: options.geminiSettingsFilePath }
+        : {}),
+      ...(options.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options.argv1 !== undefined ? { argv1: options.argv1 } : {}),
+    });
+  }
+
   let system1: ConnectLocalSystem1Result | null = null;
-  if (options?.lmstudio || options?.localUrl || options?.localModel) {
+  if (
+    options?.lmstudio ||
+    options?.ollama ||
+    options?.xai ||
+    options?.localUrl ||
+    options?.localModel
+  ) {
     system1 = await connectLocalSystem1({
-      ...(options.lmstudio ? { preset: "lmstudio" } : {}),
+      ...(options.xai
+        ? { preset: "xai" as const }
+        : options.lmstudio
+          ? { preset: "lmstudio" as const }
+          : options.ollama
+            ? { preset: "ollama" as const }
+            : {}),
       ...(options.localUrl ? { url: options.localUrl } : {}),
       ...(options.localModel ? { model: options.localModel } : {}),
       ...(options.configFilePath ? { configFilePath: options.configFilePath } : {}),
@@ -337,16 +431,30 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
     currencyConfigured,
     budgetFilePath: configuredBudgetPath,
     ...(system1 !== null ? { system1 } : {}),
+    ...(codexHook !== null ? { codexHook } : {}),
+    ...(geminiHook !== null ? { geminiHook } : {}),
   };
 }
 
 export function formatInitOutput(result: InitTucanaResult): string {
-  const modeLabel = result.dryRun ? "dry-run (observation)" : "active guard";
+  const modeLabel = result.dryRun ? "dry-run (observation)" : "active shield";
   const lines = [
     `Tucana initialized (${result.action}) [${modeLabel}]`,
-    ...(result.settingsFilePath ? [`  Settings: ${result.settingsFilePath}`] : []),
+    ...(result.settingsFilePath ? [`  Claude:   ${result.settingsFilePath}`] : []),
     ...(result.backupFilePath ? [`  Backup:   ${result.backupFilePath}`] : []),
     ...(result.hookCommand ? [`  Hook:     PreToolUse[Bash] -> ${result.hookCommand}`] : []),
+    ...(result.codexHook
+      ? [`  Codex:    PreToolUse[Bash] -> ${result.codexHook.configPath} (${result.codexHook.action})`]
+      : []),
+    ...(result.geminiHook
+      ? [
+          `  Gemini:   BeforeTool[run_shell_command] -> ${result.geminiHook.configPath} (${result.geminiHook.action})${
+            result.geminiHook.hooksDisabledInGeminiConfig
+              ? " [WARN: hooksConfig.enabled=false]"
+              : ""
+          }`,
+        ]
+      : []),
     ...(result.currencyConfigured ? [`  Currency: ${result.currencyConfigured}`] : []),
     ...(result.system1
       ? [
@@ -362,12 +470,17 @@ export function formatInitOutput(result: InitTucanaResult): string {
         ]
       : []),
     "",
-    "1-line wrappers for Codex, OpenCode, Gemini CLI, and local models:",
-    "  Codex / OpenCode / Gemini CLI / Local models: tucana-code guard check -- <cmd>",
+    "Everyday commands:",
+    "  tucana-code                Open the Control Tower UI (http://localhost:5733)",
+    "  tucana-code status         Check shield status & daily spend in local currency",
+    "  tucana-code run -- <cmd>   Guard and run a shell command (or Grok/shell step)",
+    "  tucana-code pause|resume   Pause blocking (observe only) or resume protection",
+    "",
+    "1-line wrappers for Codex, OpenCode, Gemini CLI, Grok, and local models:",
+    "  Guard-and-run:             tucana-code run -- <cmd>",
+    "  Check-only:                tucana-code guard check -- <cmd>",
     ...(result.dryRun
-      ? [
-          "  Observation mode (never blocks):               tucana-code guard check --dry-run -- <cmd>",
-        ]
+      ? ["  Observation mode active    Commands are logged without blocking."]
       : []),
   ];
   return lines.join("\n") + "\n";
@@ -396,10 +509,23 @@ function printInitUsage(): void {
       "Tucana Init CLI (@tucana/guardian)",
       "",
       "Usage:",
-      "  init [--dry-run] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN] [--lmstudio] [--local-url <url>] [--local-model <id>] [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
+      "  init                       Zero-flag smart setup (auto-detects currency, Claude/Codex/Gemini & local AI)",
+      "  init [--auto] [--dry-run] [--profile balanced|strict] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN]",
+      "       [--daily-limit-local <amt>] [--thread-limit-local <amt>] [--codex] [--gemini]",
+      "       [--lmstudio] [--ollama] [--xai] [--local-url <url>] [--local-model <id>]",
+      "       [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
       "",
     ].join("\n"),
   );
+}
+
+async function fileExistsAsync(filePath: string): Promise<boolean> {
+  try {
+    await NodeFS.access(filePath, FSConstants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
@@ -407,6 +533,9 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     printInitUsage();
     return;
   }
+
+  const autoMode = args.length === 0 || hasFlag(args, "--auto");
+  const preferredLocale = detectPreferredLocale();
 
   let currency: LocalCurrency | undefined;
   if (hasFlag(args, "--currency")) {
@@ -459,21 +588,109 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     return;
   }
 
+  let profile: GuardianProfile | undefined;
+  if (hasFlag(args, "--profile")) {
+    const rawProfile = readFlagValue(args, "--profile")?.trim().toLowerCase();
+    if (rawProfile !== "balanced" && rawProfile !== "strict") {
+      process.stderr.write(`Invalid --profile "${rawProfile ?? ""}". Expected "balanced" or "strict".\n`);
+      process.exitCode = 1;
+      return;
+    }
+    profile = rawProfile;
+  }
+
+  const resolvedBudgetPath = budgetFilePath ?? resolveDefaultBudgetPath();
+  const budgetExisted = await fileExistsAsync(resolvedBudgetPath);
+  const existingBudget = budgetExisted ? await readBudgetState(resolvedBudgetPath) : null;
+
+  let dailyLimitUsd: number | null | undefined;
+  let threadLimitUsd: number | null | undefined;
+  const rawDailyLocal = readFlagValue(args, "--daily-limit-local");
+  const rawThreadLocal = readFlagValue(args, "--thread-limit-local");
+  const effectiveCurrencyForLimits = currency ?? existingBudget?.currency ?? preferredLocale.currency;
+  if (rawDailyLocal !== undefined) {
+    const parsed = Number(rawDailyLocal);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      process.stderr.write(`Invalid --daily-limit-local "${rawDailyLocal}".\n`);
+      process.exitCode = 1;
+      return;
+    }
+    dailyLimitUsd = localAmountToUsd(parsed, effectiveCurrencyForLimits, existingBudget?.fxRates);
+  }
+  if (rawThreadLocal !== undefined) {
+    const parsed = Number(rawThreadLocal);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      process.stderr.write(`Invalid --thread-limit-local "${rawThreadLocal}".\n`);
+      process.exitCode = 1;
+      return;
+    }
+    threadLimitUsd = localAmountToUsd(parsed, effectiveCurrencyForLimits, existingBudget?.fxRates);
+  }
+
+  if (autoMode && !budgetExisted) {
+    currency = currency ?? preferredLocale.currency;
+    if (dailyLimitUsd === undefined) dailyLimitUsd = 5;
+    if (threadLimitUsd === undefined) threadLimitUsd = 1.25;
+  }
+
   const configFilePath = readFlagValue(args, "--config-file");
-  const lmstudio = hasFlag(args, "--lmstudio");
+  let lmstudio = hasFlag(args, "--lmstudio");
+  let ollama = hasFlag(args, "--ollama");
+  const xai = hasFlag(args, "--xai");
   const skipClaudeHook = hasFlag(args, "--skip-claude");
   const dryRun = hasFlag(args, "--dry-run");
+  let installCodex = hasFlag(args, "--codex");
+  let installGemini = hasFlag(args, "--gemini");
+
+  if (autoMode) {
+    const [detectedAgents, existingConfig] = await Promise.all([
+      detectInstalledAgentClis(),
+      readTucanaConfig(configFilePath),
+    ]);
+    const codexAgent = detectedAgents.find((a) => a.id === "codex");
+    const geminiAgent = detectedAgents.find((a) => a.id === "gemini");
+    if (!installCodex && codexAgent && (codexAgent.installed || (codexAgent.hookConfigPath && (await fileExistsAsync(codexAgent.hookConfigPath))))) {
+      installCodex = true;
+    }
+    if (!installGemini && geminiAgent && (geminiAgent.installed || (geminiAgent.hookConfigPath && (await fileExistsAsync(geminiAgent.hookConfigPath))))) {
+      installGemini = true;
+    }
+    if (!lmstudio && !ollama && !xai && !localUrl && !existingConfig.system1) {
+      const probe = await detectLocalSystem1Runtimes({ timeoutMs: 350 });
+      const reachableLm = probe.runtimes.find((r) => r.runtime === "lmstudio" && r.reachable);
+      const reachableOllama = probe.runtimes.find((r) => r.runtime === "ollama" && r.reachable);
+      if (reachableOllama && reachableOllama.models.length > 0) {
+        ollama = true;
+      } else if (reachableLm && reachableLm.models.length > 0) {
+        lmstudio = true;
+      } else if (reachableOllama) {
+        ollama = true;
+      } else if (reachableLm) {
+        lmstudio = true;
+      }
+    }
+  }
 
   try {
     const result = await initTucana({
       dryRun,
+      syncConfig: true,
+      onboardingCompleted: true,
+      language: preferredLocale.language,
+      ...(profile ? { profile } : {}),
       ...(currency ? { currency } : {}),
+      ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
+      ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
       ...(settingsFilePath ? { settingsFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
       ...(configFilePath ? { configFilePath } : {}),
       ...(hookCommand ? { hookCommand } : {}),
       ...(skipClaudeHook ? { skipClaudeHook: true } : {}),
+      ...(installCodex ? { installCodexHook: true } : {}),
+      ...(installGemini ? { installGeminiHook: true } : {}),
       ...(lmstudio ? { lmstudio: true } : {}),
+      ...(ollama ? { ollama: true } : {}),
+      ...(xai ? { xai: true } : {}),
       ...(localUrl ? { localUrl } : {}),
       ...(localModel ? { localModel } : {}),
     });

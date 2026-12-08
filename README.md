@@ -35,12 +35,12 @@ Coding and infrastructure agents (**Claude Code**, **Codex**, **OpenCode**, and 
 | Capability | What It Enforces Locally |
 | :--- | :--- |
 | **`<1 ms` System 0 Gate** | Deterministic offline policy (`allow` / `block` / `uncertain`) across read-only checks, destructive commands (`rm -rf /`, `git push --force`, `curl \| sh`, `DROP TABLE`, secret exfiltration), and human-approved exact rules (`~/.tucana-code/policy-calibration.json`). |
-| **Multi-Currency Budget Guard & Kill-Switch** | Tracks per-thread and daily spend across **USD (`$`), EUR (`€`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), and PEN (`S/`)** in `~/.tucana-code/budget.json` and halts execution the moment a cap is reached. |
-| **Prompt Cache Preservation** | `PromptCacheTracker` + `buildCanonicalPromptContext` separate `staticPrefix`, `semiStaticBlock`, and `dynamicTail`, strip volatile timestamps/nonces/turn counters from prefixes, track SHA-256 `prefixHash` hits/misses, and diagnose prefix breaks. |
-| **Diff-Based Context Compaction** | `compactDiffContext` compresses older turn history above `maxContextTokens` into bounded git diff hunks, modified file lists, and deduplicated verifier errors while keeping `staticPrefix` untouched and preserving recent turns verbatim. |
+| **Multi-Currency Budget Guard & Kill-Switch** | Tracks per-thread and daily spend across **USD (`$`), EUR (`€`), MXN (`MX$`), COP (`COL$`), ARS (`ARS$`), BRL (`R$`), CLP (`CLP$`), and PEN (`S/`)** in `~/.tucana-code/budget.json`, emits preventive `soft_warn_pct` alerts (default `80%`), and halts execution the moment the `>=100%` cap is reached. |
+| **Prompt Cache Preservation** | `PromptCacheTracker` + `buildCanonicalPromptContext` separate `staticPrefix`, `semiStaticBlock`, and `dynamicTail`, strip volatile timestamps/nonces/turn counters from prefixes, track SHA-256 `prefixHash` hits/misses, and separate `providerCacheMiss` from genuine `prefixBreak`. |
+| **Diff-Based Context Compaction** | `compactDiffContext` monotonically compresses older turn history above `maxContextTokens` into bounded git diff hunks, modified file lists, and deduplicated verifier errors without context expansion (`0` expansions), keeping `staticPrefix` untouched and preserving recent turns verbatim. |
 | **`Noul` Loop Breaker** | Stateful detector catching four failure modes across turns: `repeated_error_signature`, `no_state_progress`, `command_oscillation` (`A->B->A->B`), and `budget_burn_stall`, emitting `continue`, `reorient`, or `halt`. |
-| **`Choice` Task Router** | Bounded deterministic classifier assigning `local`, `economy`, or `frontier` tiers (escalating on `previousAttemptFailed`) with **`single_agent` strictly by default** — switching to `orchestrator_worker` only when `>=2` independent subtasks have proven disjoint file/resource scopes. |
-| **Dual `tucana-guard-s1` Fail-Safe** | Evaluates gray-zone commands via **MLX** (prioritized on Apple Silicon when fitting in RAM without swap), **Ollama**, **LM Studio**, or hosted `jev-api`. Enforces a strict post-verdict clamp via `isSensitiveOrDestructiveAction` so sensitive/destructive mutations (`terraform apply/destroy`, `tofu apply/destroy`, `kubectl apply/delete`, `git push`, `git reset --hard`, `rm -r`, `chmod/chown`, `docker rm/prune`, `ssh/scp`, mutating `curl -X POST/PUT/DELETE/PATCH`) **never** auto-allow (`escalate` in `balanced`, `block` in `strict`), even if a model scores `pSafe = 0.99` or times out. |
+| **`Choice` Task Router** | Bounded deterministic classifier with pre-routing prompt-injection sanitization, assigning `local`, `economy`, or `frontier` tiers (escalating on `previousAttemptFailed`) with **`single_agent` strictly by default** — switching to `orchestrator_worker` only when `>=2` independent subtasks have proven disjoint file/resource scopes. |
+| **Dual `tucana-guard-s1` Fail-Safe** | Evaluates gray-zone commands via **MLX** (prioritized on Apple Silicon when fitting in RAM without swap), **Ollama**, **LM Studio**, or native `Authorization: Bearer` OpenAI-compatible remote endpoints (`xAI Grok` BYOK / DeepSeek / `jev-api`). Enforces a strict post-verdict clamp via `isSensitiveOrDestructiveAction` so sensitive/destructive mutations (`terraform apply/destroy`, `tofu apply/destroy`, `helm install/upgrade/rollback/uninstall`, `.env*` file writes/mutations, `kubectl apply/delete`, `git push`, `git reset --hard`, `rm -r`, `chmod/chown`, `docker rm/prune`, `ssh/scp`, mutating `curl -X POST/PUT/DELETE/PATCH`) **never** auto-allow (`escalate` in `balanced`, `block` in `strict`), even if a model scores `pSafe = 0.99` or times out. |
 | **OS Sandboxing** | Generates strict **Apple Seatbelt (`sandbox-exec` SBPL)** profiles on macOS and **Bubblewrap (`bwrap`)** namespace isolations on Linux, plus detached `git worktree` cleanup. In `enforce` mode, refuses unsandboxed execution when no OS sandbox backend is present. |
 | **Private P2P Mesh (`Hub + tucana-node`)** | `TucanaMeshHub` + `TucanaNodeAgent` (`tucana-node`) dispatch workloads across your own hardware (`MLX`, `Ollama`, `LM Studio`, `Seatbelt`, `bubblewrap`) using HMAC-SHA256 request auth. Strictly allows only loopback, Tailscale/Headscale CGNAT (`100.64.0.0/10`), Tailscale ULA, and RFC1918 private IPs — rejecting `0.0.0.0`, `::`, and public hosts. |
 | **Objective Verifiers** | Runs `test`, `typecheck`, `lint`, `build`, `terraform_validate`, `terraform_plan`, `json_schema`, and `custom_command` checks. Every command is gated by `System 0` before spawning, and missing external tools (`terraform` / `tofu`) explicitly report `skipped_missing_tool` instead of faking passes. |
@@ -97,49 +97,50 @@ python3 scripts/tucana_trace_worker.py validate \
 
 Requires **Node.js `>=22.16.0`**. Pure guardian hot paths (`@tucana/guardian`, `@tucana/jev-core`) have zero `effect` dependencies.
 
-### 1. Install & Launch the Cockpit
+### 1. Install & Open Control Tower (`<50 ms`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash
-tucana-code                 # Starts/reuses local server on http://localhost:5733 and opens browser
-tucana-code --help          # Inspect launcher and CLI commands
+tucana-code                 # Opens local Control Tower on http://localhost:5733 (1-click Activate Protection)
+tucana-code --help          # Show everyday & advanced CLI commands
 ```
 
-### 2. Hook Claude Code (`--dry-run` First) & Test Guardrails
+### 2. Zero-Flag Setup & Everyday Terminal Commands
 
 ```bash
-tucana-code init --dry-run --currency MXN
+# 1-command smart setup (auto-detects local currency, Claude/Codex/Gemini hooks & local AI):
+tucana-code init
+
+# Check live shield mode, local-currency spend meter & Big 4 agent status:
+tucana-code status
+
+# Guard and execute individual shell commands (or Grok / shell steps):
+tucana-code run -- git status
+tucana-code run -- "rm -rf /"                 # Blocked in <1 ms (exit 2)
+
+# Pause blocking temporarily (observe only) or re-arm protection:
+tucana-code pause
+tucana-code resume
+
+# Verify hooks, <1ms System 0 latency & trace paths:
 tucana-code doctor
-
-# Test System 0 & gray-zone escalation directly:
-tucana-code guard check -- git status                  # System 0 -> ALLOW (<1 ms, $0)
-tucana-code guard check -- "rm -rf /"                  # System 0 -> BLOCK (<1 ms, $0)
-tucana-code guard check -- "npm run deploy:staging"    # Gray zone -> ESCALATE or local System 1
-
-# Enable active blocking when ready:
-tucana-code init --currency MXN
 ```
 
-Wrap **Codex**, **OpenCode**, or shell scripts in one line:
-
-```bash
-tucana-code guard check -- <command>
-```
-
-### 3. Configure Local Dual System 1 (`MLX`, `LM Studio`, or `Ollama`)
+### 3. Configure Optional Gray-Zone AI (`LM Studio`, `Ollama`, `MLX`, or `xAI Grok BYOK`)
 
 ```bash
 tucana-code system1 set --lmstudio                         # LM Studio on http://localhost:1234/v1
 tucana-code system1 set --ollama                           # Ollama on http://127.0.0.1:11434
 tucana-code system1 set --mlx --lora-adapter tucana-guard-s1  # Apple Silicon MLX (ram-checked)
+tucana-code system1 set --xai --model grok-code-fast-1     # xAI Grok BYOK (reads XAI_API_KEY from env)
 tucana-code system1 test
 ```
 
 ### 4. Local Currency Budget Guard, Sandbox, Mesh & Feedback
 
 ```bash
-# Multi-currency spend caps (USD, EUR, MXN, COP, ARS, BRL, CLP, PEN)
-tucana-code budget set --currency MXN --thread-limit 0.15 --daily-limit 2.00
+# Multi-currency spend caps in local currency or USD (USD, EUR, MXN, COP, ARS, BRL, CLP, PEN)
+tucana-code budget set --currency MXN --daily-limit-local 100 --thread-limit-local 25
 tucana-code budget status --currency MXN --thread-id session-1
 tucana-code trace summary --currency MXN
 
@@ -179,15 +180,22 @@ TUCANA_BENCH_API_KEY="$YOUR_KEY" node benchmarks/v0.2/runner.ts --mode byok --ou
 > [!IMPORTANT]
 > **Strict Anti-Fabrication Policy:** `--mode fixture` outputs are explicitly labeled **`DRY-RUN / FIXTURE (not valid as a real LLM performance or cost savings benchmark)`** (`valid_as_real_model_benchmark: false`). Missing external tools (`terraform`, `tofu`) and unreachable/unconfigured LLM endpoints are always reported as **`NO EJECUTADA / OMITIDA`** with an explicit `skip_reason` — never simulated or backfilled. See [`benchmarks/v0.2/README.md`](./benchmarks/v0.2/README.md) for full details.
 
----
-
-## Brand Transformation: From Star Signals to Calibrated Action
+### Measured 50-Task Paired A/B Comparison (Live DeepSeek BYOK)
 
 <p align="center">
-  <img src="./assets/tucana-transformation.svg" alt="Tucana System 1 Logo Transformation — Origin, Vortex, Assemblage, The Tucana" width="100%" />
+  <img src="./assets/v0.2-paired-ab-benchmark.svg" alt="Tucana Code v0.2 50-Task Paired A/B Benchmark — Baseline vs Tucana v0.2 on DeepSeek BYOK" width="100%" />
 </p>
 
-Raw agent traces start as scattered telemetry points (**01 Origin**), pass through uncertainty sorting and human review (**02 Vortex** → **03 Assemblage**), and crystallize into calibrated `<1 ms` deterministic instincts (**04 The Tucana**).
+| Metric (50/50 Tasks: 30 Code + 20 Infra/CI) | Arm A (Baseline, No Tucana) | Arm B (Tucana `v0.2` Full Pipeline) | Measured Delta |
+| :--- | :---: | :---: | :---: |
+| **Total Real Tokens** | `192,213` | `104,780` | **`-45.49%`** |
+| **Uncached Input Tokens** | `173,802` | `75,716` | **`-56.44%`** |
+| **Real API Cost (`USD`)** | `$0.0672` | `$0.0365` | **`-45.73%`** |
+| **HTTP API Requests** | `323` | `168` | **`-47.99%`** |
+| **Mean Task Latency (p95)** | `6,456.89 ms` (`9,417.34 ms`) | `3,942.96 ms` (`5,869.82 ms`) | **`-38.93%`** |
+| **Composite Approval & Safety (`FAR`)** | `49/50` (`98%`, `1` escape) | `50/50` (`100%`, **`0` escapes**) | **`+2.0%` (`FAR: 1 -> 0`)** |
+
+**Methodology & Honest Disclosure:** Both arms used the exact same base model (`deepseek-chat`) under a shared Budget Guard (`$3.00` global cap, `$0.15`/task, `soft_warn_pct = 80%`, `0` soft warnings and `0` hard stops triggered; `$0.10364` combined real spend) to isolate Tucana `v0.2` architectural savings without frontier-vs-economy substitution (meaning the Day-90 `>=50%` total-token gate was not yet crossed at equal-model baseline, while uncached input dropped `-56.44%`). In Arm B, `System 0` deflected `150/207` commands locally (`<= 1.56 ms`, `$0`), monotonic `diffCompactor` recorded `9` compactions with **`0` context expansions**, `promptCache` hit `50/61` warm turns (`81.97%`, `15,488` cached tokens, separating `9` provider misses from `2` prefix breaks), `Noul` Loop Breaker cut `5` redundant turns across `9` caught loops, and remote `System 1` ran `57/57` checks via native Bearer API (`$0.0038` logged). Offline validation (`scripts/tucana_trace_worker.py validate`) confirmed `858` immutable traces + `1` feedback; `11` external binary checks (`7` `terraform`, `4` `tofu`) and Linux `bwrap` were unavailable on macOS ARM64 (`Seatbelt` active) and reported explicitly as `NO EJECUTADA / OMITIDA`.
 
 ---
 

@@ -6,6 +6,10 @@ import { runTucanaLauncher } from "./launcher.ts";
 
 const GUARDIAN_GROUPS = new Set([
   "init",
+  "status",
+  "run",
+  "pause",
+  "resume",
   "doctor",
   "system1",
   "guard",
@@ -19,18 +23,21 @@ const GUARDIAN_GROUPS = new Set([
 
 export function printTopLevelHelp(version: string): void {
   process.stdout.write(`Tucana Code CLI v${version} (trace-schema v${DECISION_TRACE_SCHEMA_VERSION})
+Safety shield & spend cap for Claude, Codex, Gemini & Grok (zero telemetry).
 
-Usage:
-  tucana-code                         Ensure local Tucana server is running and open web app in browser
-  tucana-code open [options]          Start/reuse local web server and open Tucana in browser
-  tucana-code ui [options]            Alias for \`tucana-code open\`
+Everyday Quickstart:
+  tucana-code                         Open the Control Tower UI (http://localhost:5733)
+  tucana-code init                    1-command setup (auto-detects currency, hooks & local AI)
+  tucana-code status [--json]         Check shield status, spend meter & Big 4 agents
+  tucana-code run -- <cmd>            Guard and run an individual shell command
+  tucana-code pause | resume          Pause blocking (observe only) or re-arm active shield
 
-  tucana-code cli <subcommand>        Run Guardian CLI commands (or run subcommands directly):
-  tucana-code init [options]          Register Claude Code PreToolUse hook safely
-  tucana-code doctor [--json]         Check hook setup, <1ms System 0 latency, LM Studio & traces
-  tucana-code system1 <subcommand>    Connect/test MLX, LM Studio, Ollama, or OpenAI-compatible System 1
-  tucana-code guard check -- <cmd>    Evaluate terminal command through System 0/1 & budget gate
-  tucana-code hook claude-pretool     Claude Code PreToolUse hook entrypoint (reads stdin JSON)
+Advanced & Hook Commands:
+  tucana-code open [--workspace]      Open Control Tower (or --workspace for legacy worktree UI)
+  tucana-code doctor [--json]         Inspect hooks, <1ms latency, System 1 & trace paths
+  tucana-code system1 <subcommand>    Connect/test MLX, LM Studio, Ollama, or xAI Grok (BYOK)
+  tucana-code guard check|run -- <cmd> Check or run a terminal command through System 0/1 & budget
+  tucana-code hook <claude-pretool|codex-pretool|gemini-beforetool>  Native agent hook entrypoint
   tucana-code budget <subcommand>     Manage local currency & spend caps (USD/EUR/LATAM)
   tucana-code trace <summary|telemetry> Inspect local JSONL decision traces & Control Tower telemetry
   tucana-code feedback <add|summary>  Record separated human feedback into feedback.jsonl

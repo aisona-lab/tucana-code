@@ -79,8 +79,11 @@ def is_valid_iso_datetime(value: Any) -> bool:
         return False
     if "T" not in value and "t" not in value and " " not in value:
         return False
+    normalized = value.strip()
+    if normalized.endswith(("Z", "z")):
+        normalized = normalized[:-1] + "+00:00"
     try:
-        dt.datetime.fromisoformat(value)
+        dt.datetime.fromisoformat(normalized)
         return True
     except ValueError:
         return False

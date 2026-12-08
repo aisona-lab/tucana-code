@@ -10,16 +10,21 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   checkKillSwitch,
   DEFAULT_FX_RATES,
+  DEFAULT_SOFT_WARN_PCT,
+  evaluateKillSwitchFromState,
   formatLocalCurrency,
   isSupportedCurrency,
+  normalizeSoftWarnPct,
   readBudgetState,
   recordUsageSpend,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
   todayUtcDay,
+  type BudgetState,
   type LocalCurrency,
 } from "./budget.ts";
 import { runBudgetCli, runTraceCli } from "./budgetCli.ts";
+import { guardCommand } from "./guardian.ts";
 import { ingestUsageLogFile, parseUsageLogContent } from "./sessionUsage.ts";
 
 const tempDirs: string[] = [];
@@ -453,6 +458,254 @@ describe("budgetCli.ts subcommands and read-only trace summary", () => {
     const afterBytes = await NodeFS.readFile(traceFilePath);
     const afterHash = NodeCrypto.createHash("sha256").update(afterBytes).digest("hex");
     expect(afterHash).toBe(beforeHash);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("soft_warn_pct preventive warning & hard kill-switch preservation", () => {
+  it("normalizes percentages/ratios, triggers soft_warn in [soft_warn_pct, 100), and keeps hard halt at >= 100%", async () => {
+    expect(DEFAULT_SOFT_WARN_PCT).toBe(80);
+    expect(normalizeSoftWarnPct(0.8)).toBe(80);
+    expect(normalizeSoftWarnPct(80)).toBe(80);
+    expect(normalizeSoftWarnPct(0.75)).toBe(75);
+    expect(normalizeSoftWarnPct(null)).toBeNull();
+    expect(normalizeSoftWarnPct(0)).toBeUndefined();
+    expect(normalizeSoftWarnPct(100)).toBeUndefined();
+    expect(normalizeSoftWarnPct(-10)).toBeUndefined();
+
+    const day = "2026-12-07";
+    const now = new Date(`${day}T12:00:00.000Z`);
+    const baseState: BudgetState = {
+      schemaVersion: "0.1.0",
+      currency: "MXN",
+      fxRates: DEFAULT_FX_RATES,
+      threadLimitUsd: 1.0,
+      dailyLimitUsd: 10.0,
+      softWarnPct: DEFAULT_SOFT_WARN_PCT,
+      dailySpendUsd: { [day]: 2.0 },
+      threadSpendUsd: { "t-soft": 0.7995 },
+      dailySpendSource: { [day]: "actual" },
+      spendSourceByThread: { "t-soft": "actual" },
+    };
+
+    // Below 80% -> ok
+    const belowWarn = evaluateKillSwitchFromState(baseState, { threadId: "t-soft", now });
+    expect(belowWarn.halted).toBe(false);
+    expect(belowWarn.status).toBe("ok");
+    expect(belowWarn.softWarning).toBe(false);
+    expect(belowWarn.softWarningScope).toBeNull();
+    expect(belowWarn.softWarnPct).toBe(80);
+    expect(belowWarn.utilizationPct).toBeCloseTo(79.95, 2);
+
+    // Exact 80% including IEEE-754 float boundary (0.24 / 0.30 = 0.7999999999999999) -> soft_warn
+    const floatBoundary = evaluateKillSwitchFromState(
+      {
+        ...baseState,
+        threadLimitUsd: 0.3,
+        threadSpendUsd: { "t-soft": 0.24 },
+      },
+      { threadId: "t-soft", now },
+    );
+    expect(floatBoundary.halted).toBe(false);
+    expect(floatBoundary.status).toBe("soft_warn");
+    expect(floatBoundary.softWarning).toBe(true);
+    expect(floatBoundary.softWarningScope).toBe("thread");
+    expect(floatBoundary.reason).toContain("Soft budget warning");
+    expect(floatBoundary.reason).toContain("MX$");
+    expect(floatBoundary.formattedLimit).toBe(formatLocalCurrency(0.3, "MXN", DEFAULT_FX_RATES));
+
+    // Daily soft_warn when thread spend is low (82% of daily budget)
+    const dailyWarn = evaluateKillSwitchFromState(
+      {
+        ...baseState,
+        dailySpendUsd: { [day]: 8.2 },
+        threadSpendUsd: { "t-soft": 0.1 },
+      },
+      { threadId: "t-soft", now },
+    );
+    expect(dailyWarn.halted).toBe(false);
+    expect(dailyWarn.status).toBe("soft_warn");
+    expect(dailyWarn.softWarning).toBe(true);
+    expect(dailyWarn.softWarningScope).toBe("daily");
+    expect(dailyWarn.utilizationPct).toBe(82);
+    expect(dailyWarn.formattedLimit).toBe(formatLocalCurrency(10.0, "MXN", DEFAULT_FX_RATES));
+
+    // Hard kill-switch at 100% takes precedence over soft warning and preserves exact halt behavior
+    const exactHardHalt = evaluateKillSwitchFromState(
+      {
+        ...baseState,
+        threadSpendUsd: { "t-soft": 1.0 },
+      },
+      { threadId: "t-soft", now },
+    );
+    expect(exactHardHalt.halted).toBe(true);
+    expect(exactHardHalt.status).toBe("halted");
+    expect(exactHardHalt.scope).toBe("thread");
+    expect(exactHardHalt.softWarning).toBe(false);
+    expect(exactHardHalt.reason).toContain("Kill-switch [actual]:");
+
+    // Hard daily halt overrides thread soft warning
+    const dailyHardBeatsThreadSoft = evaluateKillSwitchFromState(
+      {
+        ...baseState,
+        dailySpendUsd: { [day]: 10.5 },
+        threadSpendUsd: { "t-soft": 0.85 },
+      },
+      { threadId: "t-soft", now },
+    );
+    expect(dailyHardBeatsThreadSoft.halted).toBe(true);
+    expect(dailyHardBeatsThreadSoft.scope).toBe("daily");
+    expect(dailyHardBeatsThreadSoft.softWarning).toBe(false);
+  });
+
+  it("persists softWarnPct / snake_case soft_warn_pct, integrates with budgetCli and guardCommand, and allows disabling", async () => {
+    const fetchSpy = spyZeroNetwork();
+    const dir = await makeTempDir();
+    const budgetFilePath = NodePath.join(dir, "budget.json");
+    const traceFilePath = NodePath.join(dir, "decision-trace.jsonl");
+
+    // Supports fractional softWarnPct (0.75 -> 75%) and invalid threshold rejection
+    await expect(
+      setBudgetPolicy({ threadLimitUsd: 1, softWarnPct: 100, budgetFilePath }),
+    ).rejects.toThrow();
+
+    const policy75 = await setBudgetPolicy({
+      currency: "USD",
+      threadLimitUsd: 1.0,
+      softWarnPct: 0.75,
+      budgetFilePath,
+    });
+    expect(policy75.softWarnPct).toBe(75);
+
+    // Supports reading legacy/snake_case `soft_warn_pct` in budget.json
+    const snakePath = NodePath.join(dir, "snake-budget.json");
+    await NodeFS.writeFile(
+      snakePath,
+      JSON.stringify({
+        schemaVersion: "0.1.0",
+        currency: "USD",
+        threadLimitUsd: 10,
+        soft_warn_pct: 65,
+        dailySpendUsd: {},
+        threadSpendUsd: { "t-snake": 6.6 },
+      }),
+      "utf8",
+    );
+    const snakeState = await readBudgetState(snakePath);
+    expect(snakeState.softWarnPct).toBe(65);
+    const snakeCheck = await checkKillSwitch({ threadId: "t-snake", budgetFilePath: snakePath });
+    expect(snakeCheck.halted).toBe(false);
+    expect(snakeCheck.softWarning).toBe(true);
+
+    // budgetCli set/record/status workflow around --soft-warn-pct 75
+    const cliSet = await captureCliOutput(() =>
+      runBudgetCli("set", [
+        "--currency",
+        "USD",
+        "--thread-limit",
+        "1.0",
+        "--soft-warn-pct",
+        "75",
+        "--budget-file",
+        budgetFilePath,
+      ]),
+    );
+    expect(cliSet.exitCode).toBeUndefined();
+    expect(JSON.parse(cliSet.stdout).softWarnPct).toBe(75);
+
+    const cliWarnRec = await captureCliOutput(() =>
+      runBudgetCli("record", [
+        "--model",
+        "claude-sonnet-5-5",
+        "--cost-usd",
+        "0.80",
+        "--thread-id",
+        "t-cli-soft",
+        "--budget-file",
+        budgetFilePath,
+      ]),
+    );
+    // Soft warn does NOT exit 2 (reserved strictly for hard kill-switch)
+    expect(cliWarnRec.exitCode).toBeUndefined();
+    const warnJson = JSON.parse(cliWarnRec.stdout);
+    expect(warnJson.halted).toBe(false);
+    expect(warnJson.status).toBe("soft_warn");
+    expect(warnJson.softWarning).toBe(true);
+    expect(warnJson.softWarningScope).toBe("thread");
+
+    // guardCommand exposes budget soft warning non-blockingly and tags trace
+    const guardSoft = await guardCommand({
+      command: "git status --short",
+      cwd: dir,
+      threadId: "t-cli-soft",
+      budgetFilePath,
+      traceFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    expect(guardSoft.verdict).toBe("allow");
+    expect(guardSoft.killSwitchHalted).toBe(false);
+    expect(guardSoft.budget.softWarning).toBe(true);
+    expect(guardSoft.budget.status).toBe("soft_warn");
+
+    const traceRaw = await NodeFS.readFile(traceFilePath, "utf8");
+    const traceRec = JSON.parse(traceRaw.trim()) as {
+      input_state: { budget_soft_warning?: boolean; budget_utilization_pct?: number };
+      metadata: { tags?: string[] };
+    };
+    expect(traceRec.input_state.budget_soft_warning).toBe(true);
+    expect(traceRec.input_state.budget_utilization_pct).toBe(80);
+    expect(traceRec.metadata.tags).toContain("budget_soft_warn");
+
+    // Crossing >= 100% triggers hard kill-switch and exit code 2
+    const cliHardRec = await captureCliOutput(() =>
+      runBudgetCli("record", [
+        "--model",
+        "claude-sonnet-5-5",
+        "--cost-usd",
+        "0.25",
+        "--thread-id",
+        "t-cli-soft",
+        "--budget-file",
+        budgetFilePath,
+      ]),
+    );
+    expect(cliHardRec.exitCode).toBe(2);
+    const hardJson = JSON.parse(cliHardRec.stdout);
+    expect(hardJson.halted).toBe(true);
+    expect(hardJson.status).toBe("halted");
+    expect(hardJson.softWarning).toBe(false);
+
+    // Explicitly disabling soft warnings via `--soft-warn-pct off`
+    const cliDisable = await captureCliOutput(() =>
+      runBudgetCli("set", [
+        "--thread-limit",
+        "2.0",
+        "--soft-warn-pct",
+        "off",
+        "--budget-file",
+        budgetFilePath,
+      ]),
+    );
+    expect(cliDisable.exitCode).toBeUndefined();
+    expect(JSON.parse(cliDisable.stdout).softWarnPct).toBeNull();
+
+    const disabledCheck = await checkKillSwitch({
+      threadId: "t-cli-soft",
+      budgetFilePath,
+    });
+    // 1.05 / 2.0 = 52.5%, even forcing to 90% with option=null must not soft-warn
+    expect(disabledCheck.softWarnPct).toBeNull();
+    expect(disabledCheck.softWarning).toBe(false);
+
+    await setBudgetPolicy({ threadLimitUsd: 1.1, softWarnPct: null, budgetFilePath });
+    const highSpendDisabled = await checkKillSwitch({
+      threadId: "t-cli-soft",
+      budgetFilePath,
+    });
+    expect(highSpendDisabled.halted).toBe(false);
+    expect(highSpendDisabled.status).toBe("ok");
+    expect(highSpendDisabled.softWarning).toBe(false);
+
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

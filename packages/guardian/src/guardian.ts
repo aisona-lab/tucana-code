@@ -15,7 +15,8 @@ import {
   type KillSwitchCheck,
   type LocalCurrency,
 } from "./budget.ts";
-import { loadPolicyCalibration, resolveGuardianProfile, type GuardianProfile } from "./policy.ts";
+import { readTucanaConfigCached } from "./config.ts";
+import { loadPolicyCalibration, type GuardianProfile } from "./policy.ts";
 import { evaluateSystem0Command } from "./system0.ts";
 import { evaluateSystem1Command, type System1Config } from "./system1.ts";
 
@@ -34,6 +35,7 @@ export interface GuardCommandInput {
   readonly system1Config?: System1Config;
   readonly skipTraceWrite?: boolean;
   readonly dryRun?: boolean;
+  readonly extraTags?: ReadonlyArray<string>;
 }
 
 export interface GuardCommandResult {
@@ -62,6 +64,25 @@ function newTraceId(prefix: string): string {
   return `${prefix}-${NodeCrypto.randomUUID()}`;
 }
 
+function mergeUniqueTags(
+  baseTags: ReadonlyArray<string>,
+  extraTags?: ReadonlyArray<string>,
+): string[] {
+  if (!extraTags || extraTags.length === 0) {
+    return [...baseTags];
+  }
+  const seen = new Set<string>(baseTags);
+  const merged = [...baseTags];
+  for (const raw of extraTags) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0 && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      merged.push(trimmed);
+    }
+  }
+  return merged;
+}
+
 /**
  * Evaluates a terminal command through:
  * 1) Local budget kill-switch
@@ -70,10 +91,21 @@ function newTraceId(prefix: string): string {
  * Emits a strict schema-valid DecisionTraceRecord (v0.1.0) strictly append-only to local JSONL.
  */
 export async function guardCommand(input: GuardCommandInput): Promise<GuardCommandResult> {
-  const dryRun = input.dryRun === true;
+  const shouldReadSavedConfig =
+    input.system1Config?.disableSavedConfig !== true &&
+    (input.profile === undefined || input.dryRun === undefined);
+  const savedConfig = shouldReadSavedConfig
+    ? await readTucanaConfigCached(input.configFilePath)
+    : undefined;
+  const envProfile = process.env.TUCANA_PROFILE?.trim().toLowerCase();
+  const profile: GuardianProfile =
+    input.profile ??
+    input.system1Config?.profile ??
+    (envProfile === "strict" || envProfile === "balanced" ? envProfile : undefined) ??
+    (savedConfig?.profile === "strict" ? "strict" : "balanced");
+  const dryRun = input.dryRun ?? savedConfig?.system0 === "dry-run";
   const traceFilePath = input.traceFilePath ?? resolveDefaultTracePath();
   const budgetFilePath = input.budgetFilePath ?? resolveDefaultBudgetPath();
-  const profile = resolveGuardianProfile(input.profile ?? input.system1Config?.profile);
   const policy = await loadPolicyCalibration(input.policyFilePath);
   const timestamp = new Date().toISOString();
 
@@ -113,12 +145,15 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
       human_feedback: null,
       metadata: {
         ...(input.threadId ? { thread_id: input.threadId } : {}),
-        tags: [
-          "kill_switch",
-          budget.scope ?? "budget",
-          `profile:${profile}`,
-          ...(dryRun ? ["dry_run"] : []),
-        ],
+        tags: mergeUniqueTags(
+          [
+            "kill_switch",
+            budget.scope ?? "budget",
+            `profile:${profile}`,
+            ...(dryRun ? ["dry_run"] : []),
+          ],
+          input.extraTags,
+        ),
       },
     };
     if (!input.skipTraceWrite) {
@@ -155,6 +190,8 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
   let latencyMs: number;
   let costUsd: number;
   let reason: string;
+  let failSafeOverride = false;
+  let sensitiveActionMatch: string | undefined;
 
   if (s0.verdict !== "uncertain") {
     verdict = s0.verdict;
@@ -188,6 +225,8 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     latencyMs = Number((s0.latencyMs + s1.latencyMs).toFixed(2));
     costUsd = s1.costUsd;
     reason = s1.reason;
+    failSafeOverride = s1.failSafeOverride === true;
+    sensitiveActionMatch = s1.sensitiveActionMatch;
     if (costUsd > 0) {
       await recordUsageSpend({
         costUsd,
@@ -215,6 +254,15 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
       system0_rule_id: s0.ruleId,
       engine,
       profile,
+      ...(failSafeOverride ? { fail_safe_override: true } : {}),
+      ...(sensitiveActionMatch ? { sensitive_action_match: sensitiveActionMatch } : {}),
+      ...(budget.softWarning
+        ? {
+            budget_soft_warning: true,
+            budget_soft_warning_scope: budget.softWarningScope,
+            budget_utilization_pct: budget.utilizationPct,
+          }
+        : {}),
     },
     prediction: {
       value: verdict === "allow",
@@ -227,7 +275,17 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     human_feedback: null,
     metadata: {
       ...(input.threadId ? { thread_id: input.threadId } : {}),
-      tags: [engine, verdict, `profile:${profile}`, ...(dryRun ? ["dry_run"] : [])],
+      tags: mergeUniqueTags(
+        [
+          engine,
+          verdict,
+          `profile:${profile}`,
+          ...(failSafeOverride ? ["fail_safe_override"] : []),
+          ...(budget.softWarning ? ["budget_soft_warn"] : []),
+          ...(dryRun ? ["dry_run"] : []),
+        ],
+        input.extraTags,
+      ),
     },
   };
 

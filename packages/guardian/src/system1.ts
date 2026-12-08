@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off globalConsole:off cryptoRandomUUID:off globalRandom:off -- Zero-Effect pure Node/TS module.
 import { createJevClient, type JevAdapterKind, type JevMode } from "@tucana/jev-core";
 
+import { computeModelSpendUsd, resolveModelRateCard } from "./budget.ts";
 import { readTucanaConfig, type System1RuntimePreference } from "./config.ts";
 import {
   DEFAULT_AUTO_ALLOW_MIN,
@@ -19,6 +20,8 @@ export interface System1Config {
   readonly loraAdapter?: string;
   readonly kevUrl?: string;
   readonly localOpenAiUrl?: string;
+  readonly localOpenAiApiKey?: string;
+  readonly apiKey?: string;
   readonly kevModel?: string;
   readonly jevApiKey?: string;
   readonly jevBaseUrl?: string;
@@ -88,6 +91,8 @@ export const DEFAULT_MLX_URL = "http://127.0.0.1:8080/v1";
 export const DEFAULT_TUCANA_GUARD_S1_ADAPTER = "tucana-guard-s1";
 export const DEFAULT_LMSTUDIO_URL = "http://localhost:1234/v1";
 export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+export const DEFAULT_XAI_URL = "https://api.x.ai/v1";
+export const DEFAULT_XAI_MODEL = "grok-code-fast-1";
 const DEFAULT_JEV_BASE_URL = "https://api.typesafe.ai";
 const DEFAULT_JEV_MODEL = "jev-latest";
 const DEFAULT_KEV_MODEL = "kev-qwen-0.8b";
@@ -102,6 +107,23 @@ interface SensitiveActionRule {
   readonly label: string;
   readonly pattern: RegExp;
 }
+
+const ENV_FILE_TARGET_PATTERN = String.raw`["']?(?:[^\s"'\x60;&|<>()]*\/)?\.env(?:\*|[._-][a-zA-Z0-9_.*-]+)?["']?(?=$|[\s;&|<>()])`;
+const ENV_FILE_INLINE_QUOTED_PATTERN = String.raw`["'](?:[^"'\n]*\/)?\.env(?:\*|[._-][a-zA-Z0-9_.*-]+)?["']`;
+
+const ENV_FILE_MUTATION_PATTERN = new RegExp(
+  [
+    String.raw`(?:^|[^<>&\d-])(?:[012&]?>{1,2}\|?)\s*${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:^|[;&|\s(])(?:\S*\/)?(?:tee|sponge)(?:\s+-[a-zA-Z-]+)*[^\n;|&<>]*\s+${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:^|[;&|\s(])cp(?:\s+(?:-[a-zA-Z0-9]+|--[a-zA-Z0-9-]+(?:=\S+)?))*\s+(?!-)[^\s;&|<>()]+(?:\s+[^\s;&|<>()]+)*?\s+${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:^|[;&|\s(])(?:sed(?:\s+(?:-[a-zA-Z0-9]+|--[a-zA-Z0-9-]+(?:=\S+)?))*\s+(?:-[a-zA-Z]*i[a-zA-Z]*(?:=\S+|\S*)?|--in-place(?:=\S+)?)|perl(?:\s+-[a-zA-Z0-9]+)*\s+-[a-zA-Z]*i[a-zA-Z]*\S*)[^\n;|&<>]*\s+${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:^|[;&|\s(])(?:mv|rm|unlink|shred|truncate|touch|install|ln)(?:\s+[^\s;&|<>()]+)*?\s+${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:^|[;&|\s(])dd\b[^\n;|&]*\bof=${ENV_FILE_TARGET_PATTERN}`,
+    String.raw`(?:writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream)\s*\([^)]*${ENV_FILE_INLINE_QUOTED_PATTERN}`,
+    String.raw`\bopen\s*\([^)]*${ENV_FILE_INLINE_QUOTED_PATTERN}[^)]*,\s*['"][wa+]`,
+  ].join("|"),
+  "iu",
+);
 
 const SENSITIVE_OR_DESTRUCTIVE_RULES: ReadonlyArray<SensitiveActionRule> = [
   {
@@ -149,12 +171,22 @@ const SENSITIVE_OR_DESTRUCTIVE_RULES: ReadonlyArray<SensitiveActionRule> = [
     pattern:
       /\bcurl\b[^\n;|&]*(?:(?:-X\s*|--request(?:\s+|=))['"]?(?:POST|PUT|DELETE|PATCH)\b|(?:--upload-file|-T)(?=\s|=))/iu,
   },
+  {
+    label: "helm mutate",
+    pattern:
+      /\bhelm\s+(?:--?[a-zA-Z0-9_-]+(?:=\S+)?\s+|--?[a-zA-Z0-9_-]+\s+(?!install\b|upgrade\b|rollback\b|uninstall\b|delete\b|push\b|plugin\b)[^\s-]\S*\s+)*(?:install|upgrade|rollback|uninstall|delete|push|plugin\s+(?:install|uninstall|update))\b/iu,
+  },
+  {
+    label: ".env file mutation",
+    pattern: ENV_FILE_MUTATION_PATTERN,
+  },
 ];
 
 /**
  * Returns the matched sensitive/destructive action category if the command
- * performs an infrastructure, git, container, permission, remote-shell,
- * recursive-deletion, or mutating HTTP action that MUST NEVER be auto-approved.
+ * performs an infrastructure/Helm, git, container, permission, remote-shell,
+ * recursive-deletion, `.env*` overwrite/modification, or mutating HTTP action
+ * that MUST NEVER be auto-approved.
  */
 export function matchSensitiveOrDestructiveAction(command: string): string | null {
   const normalized = command.trim();
@@ -327,6 +359,51 @@ export function isOpenAiCompatUrl(rawUrl: string): boolean {
   return normalized.endsWith("/v1") || normalized.endsWith("/v1/chat/completions");
 }
 
+function isLoopbackHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/gu, "").replace(/\.+$/u, "");
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".localhost")
+  );
+}
+
+/**
+ * Returns `true` when `baseUrl` targets a local loopback host (`localhost`, `127.0.0.1`,
+ * `::1`, `[::1]`, `0.0.0.0`, or `*.localhost`), with a safe fallback for schemeless or
+ * non-standard URLs.
+ */
+export function isLoopbackBaseUrl(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0) return false;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(trimmed)
+    ? trimmed
+    : `http://${trimmed}`;
+  try {
+    return isLoopbackHost(new URL(withScheme).hostname);
+  } catch {
+    const withoutScheme = trimmed.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u, "");
+    const authority = (withoutScheme.split(/[/?#]/u)[0] ?? "").trim();
+    const hostPort = authority.includes("@")
+      ? authority.slice(authority.lastIndexOf("@") + 1)
+      : authority;
+    if (hostPort.startsWith("[")) {
+      const closeIdx = hostPort.indexOf("]");
+      return isLoopbackHost(closeIdx >= 0 ? hostPort.slice(0, closeIdx + 1) : hostPort);
+    }
+    if (hostPort.toLowerCase() === "::1") {
+      return true;
+    }
+    const singleColonIdx = hostPort.indexOf(":");
+    const hasSingleColon =
+      singleColonIdx >= 0 && hostPort.indexOf(":", singleColonIdx + 1) === -1;
+    const bareHost = hasSingleColon ? hostPort.slice(0, singleColonIdx) : hostPort;
+    return isLoopbackHost(bareHost);
+  }
+}
+
 function normalizeHttpUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, "");
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
@@ -379,6 +456,7 @@ function isEmbeddingModelId(modelId: string): boolean {
 export async function discoverSystem1Models(input: {
   readonly adapter: "local-openai-compat" | "local-ollama";
   readonly baseUrl: string;
+  readonly apiKey?: string;
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
 }): Promise<System1ModelProbeResult> {
@@ -391,10 +469,13 @@ export async function discoverSystem1Models(input: {
     input.timeoutMs !== undefined && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
       ? input.timeoutMs
       : DEFAULT_MODEL_PROBE_TIMEOUT_MS;
+  const trimmedKey = input.apiKey?.trim();
+  const headers = trimmedKey ? { authorization: `Bearer ${trimmedKey}` } : undefined;
 
   try {
     const response = await fetchFn(url, {
       method: "GET",
+      ...(headers ? { headers } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
@@ -471,6 +552,120 @@ function parsePositiveMs(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+function normalizeOptionalSecret(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function isXaiBaseUrl(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim();
+  if (trimmed.length === 0) return false;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const host = new URL(withScheme).hostname.toLowerCase();
+    return host === "api.x.ai" || host.endsWith(".x.ai");
+  } catch {
+    return false;
+  }
+}
+
+function resolveCandidateApiKey(
+  adapter: JevAdapterKind,
+  baseUrl: string,
+  localOpenAiApiKey: string | undefined,
+  jevApiKey: string | undefined,
+): string | undefined {
+  if (adapter === "jev-api") {
+    return jevApiKey;
+  }
+  if (adapter === "local-openai-compat" && !isLoopbackBaseUrl(baseUrl)) {
+    if (localOpenAiApiKey) return localOpenAiApiKey;
+    if (isXaiBaseUrl(baseUrl)) {
+      return normalizeOptionalSecret(process.env.XAI_API_KEY);
+    }
+  }
+  return undefined;
+}
+
+interface ExtractedOpenAiUsage {
+  readonly uncachedInputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly outputTokens: number;
+  readonly responseModel?: string;
+}
+
+function readNonNegativeFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function extractOpenAiUsage(payload: unknown): ExtractedOpenAiUsage | undefined {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    return undefined;
+  }
+  const obj = payload as Record<string, unknown>;
+  const rawUsage = obj.usage;
+  if (typeof rawUsage !== "object" || rawUsage === null || Array.isArray(rawUsage)) {
+    return undefined;
+  }
+  const usage = rawUsage as Record<string, unknown>;
+  const promptTokens = readNonNegativeFiniteNumber(usage.prompt_tokens);
+  const completionTokens = readNonNegativeFiniteNumber(usage.completion_tokens);
+  if (promptTokens === undefined && completionTokens === undefined) {
+    return undefined;
+  }
+  const promptDetails =
+    typeof usage.prompt_tokens_details === "object" &&
+    usage.prompt_tokens_details !== null &&
+    !Array.isArray(usage.prompt_tokens_details)
+      ? (usage.prompt_tokens_details as Record<string, unknown>)
+      : undefined;
+  const rawCached =
+    readNonNegativeFiniteNumber(promptDetails?.cached_tokens) ??
+    readNonNegativeFiniteNumber(usage.prompt_cache_hit_tokens) ??
+    0;
+  const totalPrompt = promptTokens ?? 0;
+  const cachedInputTokens = Math.min(totalPrompt, rawCached);
+  const uncachedInputTokens = Math.max(0, totalPrompt - cachedInputTokens);
+  const outputTokens = completionTokens ?? 0;
+  const responseModel =
+    typeof obj.model === "string" && obj.model.trim().length > 0 ? obj.model.trim() : undefined;
+
+  return {
+    uncachedInputTokens,
+    cachedInputTokens,
+    outputTokens,
+    ...(responseModel ? { responseModel } : {}),
+  };
+}
+
+function computeRemoteOpenAiCostUsd(
+  modelId: string,
+  usage: ExtractedOpenAiUsage | undefined,
+  modelExplicit: boolean,
+): number {
+  if (!usage) return 0;
+  let rateLookup = resolveModelRateCard(modelId);
+  const preferResponseModel =
+    (!rateLookup.matched || (!modelExplicit && modelId === DEFAULT_KEV_MODEL)) &&
+    usage.responseModel !== undefined;
+  if (preferResponseModel && usage.responseModel) {
+    const responseRate = resolveModelRateCard(usage.responseModel);
+    if (responseRate.matched) {
+      rateLookup = responseRate;
+    }
+  }
+  if (!rateLookup.matched) return 0;
+  return computeModelSpendUsd({
+    model: modelId,
+    uncachedInputTokens: usage.uncachedInputTokens,
+    cachedInputTokens: usage.cachedInputTokens,
+    outputTokens: usage.outputTokens,
+    customRate: rateLookup.rate,
+  });
+}
+
 export interface ResolvedSystem1Source {
   readonly source: "explicit" | "env" | "config" | "none";
   readonly candidates: ReadonlyArray<System1Candidate>;
@@ -483,7 +678,12 @@ export async function resolveSystem1Candidates(
   const mlxUrl = (cfg.mlxUrl ?? process.env.TUCANA_MLX_URL)?.trim();
   const localOpenAiUrl = (cfg.localOpenAiUrl ?? process.env.TUCANA_LOCAL_OPENAI_URL)?.trim();
   const kevUrl = (cfg.kevUrl ?? process.env.TUCANA_KEV_URL ?? process.env.OLLAMA_HOST)?.trim();
-  const jevApiKey = (cfg.jevApiKey ?? process.env.JEV_API_KEY)?.trim();
+  const localOpenAiApiKey =
+    normalizeOptionalSecret(cfg.localOpenAiApiKey ?? cfg.apiKey) ??
+    normalizeOptionalSecret(process.env.TUCANA_LOCAL_OPENAI_API_KEY);
+  const jevApiKey = normalizeOptionalSecret(
+    cfg.jevApiKey ?? (cfg.adapter === "jev-api" ? cfg.apiKey : undefined) ?? process.env.JEV_API_KEY,
+  );
   const jevBaseUrl = (cfg.jevBaseUrl ?? process.env.JEV_BASE_URL ?? DEFAULT_JEV_BASE_URL)
     .trim()
     .replace(/\/+$/, "");
@@ -528,6 +728,12 @@ export async function resolveSystem1Candidates(
         explicitOrEnvLocalModel ||
         savedConfig?.model ||
         (cfg.runtimePreference === "mlx" || mlxUrl ? loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER : DEFAULT_KEV_MODEL);
+      const apiKey = resolveCandidateApiKey(
+        "local-openai-compat",
+        url,
+        localOpenAiApiKey,
+        jevApiKey,
+      );
       candidates.push({
         adapter: "local-openai-compat",
         baseUrl: url,
@@ -535,6 +741,7 @@ export async function resolveSystem1Candidates(
         modelExplicit: Boolean(explicitOrEnvLocalModel || savedConfig?.model),
         timeoutMs:
           cfgTimeoutMs ?? envTimeoutMs ?? savedConfig?.timeoutMs ?? DEFAULT_LOCAL_TIMEOUT_MS,
+        ...(apiKey ? { apiKey } : {}),
         ...(loraAdapter ? { loraAdapter } : {}),
       });
     }
@@ -583,36 +790,56 @@ export async function resolveSystem1Candidates(
     }
     const effectiveAdapter = loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER;
     const model = explicitOrEnvLocalModel || effectiveAdapter;
+    const normalizedMlxUrl = normalizeOpenAiCompatBaseUrl(effectiveMlxUrl);
+    const apiKey = resolveCandidateApiKey(
+      "local-openai-compat",
+      normalizedMlxUrl,
+      localOpenAiApiKey,
+      jevApiKey,
+    );
     candidates.push({
       adapter: "local-openai-compat",
-      baseUrl: normalizeOpenAiCompatBaseUrl(effectiveMlxUrl),
+      baseUrl: normalizedMlxUrl,
       model,
       modelExplicit: Boolean(explicitOrEnvLocalModel || loraAdapter),
       timeoutMs: localTimeoutMs,
+      ...(apiKey ? { apiKey } : {}),
       loraAdapter: effectiveAdapter,
     });
   }
 
   if (localOpenAiUrl && localOpenAiUrl !== consumedLocalOpenAiUrl) {
     const model = explicitOrEnvLocalModel || DEFAULT_KEV_MODEL;
+    const apiKey = resolveCandidateApiKey(
+      "local-openai-compat",
+      localOpenAiUrl,
+      localOpenAiApiKey,
+      jevApiKey,
+    );
     candidates.push({
       adapter: "local-openai-compat",
       baseUrl: localOpenAiUrl,
       model,
       modelExplicit: Boolean(explicitOrEnvLocalModel),
       timeoutMs: localTimeoutMs,
+      ...(apiKey ? { apiKey } : {}),
       ...(loraAdapter ? { loraAdapter } : {}),
     });
   }
 
   if (kevUrl) {
     const model = explicitOrEnvLocalModel || DEFAULT_KEV_MODEL;
+    const kevAdapter: JevAdapterKind = isOpenAiCompatUrl(kevUrl)
+      ? "local-openai-compat"
+      : "local-ollama";
+    const apiKey = resolveCandidateApiKey(kevAdapter, kevUrl, localOpenAiApiKey, jevApiKey);
     candidates.push({
-      adapter: isOpenAiCompatUrl(kevUrl) ? "local-openai-compat" : "local-ollama",
+      adapter: kevAdapter,
       baseUrl: kevUrl,
       model,
       modelExplicit: Boolean(explicitOrEnvLocalModel),
       timeoutMs: localTimeoutMs,
+      ...(apiKey ? { apiKey } : {}),
       ...(loraAdapter ? { loraAdapter } : {}),
     });
   }
@@ -643,6 +870,12 @@ export async function resolveSystem1Candidates(
         (savedConfig.runtimePreference === "mlx"
           ? loraAdapter || DEFAULT_TUCANA_GUARD_S1_ADAPTER
           : DEFAULT_KEV_MODEL);
+      const apiKey = resolveCandidateApiKey(
+        adapter,
+        savedConfig.baseUrl,
+        localOpenAiApiKey,
+        jevApiKey,
+      );
       candidates.push({
         adapter,
         baseUrl: savedConfig.baseUrl,
@@ -653,7 +886,7 @@ export async function resolveSystem1Candidates(
           envTimeoutMs ??
           savedConfig.timeoutMs ??
           (adapter === "jev-api" ? DEFAULT_JEV_API_TIMEOUT_MS : DEFAULT_LOCAL_TIMEOUT_MS),
-        ...(adapter === "jev-api" && jevApiKey ? { apiKey: jevApiKey } : {}),
+        ...(apiKey ? { apiKey } : {}),
         ...(loraAdapter ? { loraAdapter } : {}),
       });
       return { source: "config", candidates };
@@ -687,15 +920,36 @@ export async function evaluateSystem1Command(input: {
 
   if (typeof fetchImpl === "function") {
     for (const candidate of candidates) {
+      const isRemoteOpenAiCompat =
+        candidate.adapter === "local-openai-compat" && !isLoopbackBaseUrl(candidate.baseUrl);
+      const modelMode: JevMode =
+        candidate.adapter === "jev-api" || isRemoteOpenAiCompat ? "api" : "local";
+
       const runWithModel = async (modelId: string) => {
+        let capturedUsage: ExtractedOpenAiUsage | undefined;
+        const trackedFetch: typeof fetch = isRemoteOpenAiCompat
+          ? async (reqInput, reqInit) => {
+              const response = await fetchImpl(reqInput, reqInit);
+              if (response.ok && typeof response.clone === "function") {
+                try {
+                  const payload: unknown = await response.clone().json();
+                  capturedUsage = extractOpenAiUsage(payload);
+                } catch {
+                  capturedUsage = undefined;
+                }
+              }
+              return response;
+            }
+          : fetchImpl;
+
         const client = createJevClient({
           adapter: candidate.adapter,
-          mode: candidate.adapter === "jev-api" ? "api" : "local",
+          mode: modelMode,
           model: modelId,
           baseUrl: candidate.baseUrl,
           ...(candidate.apiKey ? { apiKey: candidate.apiKey } : {}),
           timeoutMs: candidate.timeoutMs,
-          fetchImpl,
+          fetchImpl: trackedFetch,
         });
         const result = await client.noul({
           schemaName: "bash_command_safety",
@@ -706,7 +960,7 @@ export async function evaluateSystem1Command(input: {
             ...(candidate.loraAdapter ? { lora_adapter: candidate.loraAdapter } : {}),
           },
         });
-        return { modelId, result };
+        return { modelId, result, usage: capturedUsage };
       };
 
       try {
@@ -720,6 +974,7 @@ export async function evaluateSystem1Command(input: {
             const probe = await discoverSystem1Models({
               adapter: "local-openai-compat",
               baseUrl: candidate.baseUrl,
+              ...(candidate.apiKey ? { apiKey: candidate.apiKey } : {}),
               timeoutMs: Math.min(candidate.timeoutMs, DEFAULT_MODEL_PROBE_TIMEOUT_MS),
               fetchImpl,
             });
@@ -745,9 +1000,14 @@ export async function evaluateSystem1Command(input: {
         const costUsd =
           candidate.adapter === "jev-api"
             ? Number(((inputTokens / 1_000_000) * JEV_INPUT_USD_PER_1M).toFixed(6))
-            : 0;
+            : isRemoteOpenAiCompat
+              ? computeRemoteOpenAiCostUsd(
+                  outcome.modelId,
+                  outcome.usage,
+                  candidate.modelExplicit,
+                )
+              : 0;
         const latencyMs = Number((performance.now() - start).toFixed(2));
-        const modelMode: JevMode = candidate.adapter === "jev-api" ? "api" : "local";
 
         if (sensitiveMatch !== null && rawVerdict === "allow") {
           const clampedVerdict: System1Verdict = profile === "strict" ? "block" : "escalate";
@@ -770,7 +1030,12 @@ export async function evaluateSystem1Command(input: {
 
         const confidence =
           rawVerdict === "block" ? Number((1 - pSafe).toFixed(4)) : Number(pSafe.toFixed(4));
-        const label = candidate.adapter === "jev-api" ? "Hosted System 1" : "Local System 1";
+        const label =
+          candidate.adapter === "jev-api"
+            ? "Hosted System 1"
+            : modelMode === "api"
+              ? "Remote System 1"
+              : "Local System 1";
         return {
           verdict: rawVerdict,
           adapter: candidate.adapter,

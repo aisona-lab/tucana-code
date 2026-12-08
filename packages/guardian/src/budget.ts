@@ -77,9 +77,18 @@ export const BUILTIN_MODEL_RATES: Readonly<Record<string, ModelRateCard>> = {
   "qwen-coder": { inputPer1M: 0.3, cachedInputPer1M: 0.3, outputPer1M: 1.5 },
   "jev-latest": { inputPer1M: 0.042, cachedInputPer1M: 0.042, outputPer1M: 0.0 },
   "kev-qwen-0.8b": { inputPer1M: 0.0, cachedInputPer1M: 0.0, outputPer1M: 0.0 },
+  "grok-4.7": { inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 6.0 },
+  "grok-4.3": { inputPer1M: 1.25, cachedInputPer1M: 0.31, outputPer1M: 2.5 },
+  "grok-code-fast-1": { inputPer1M: 1.0, cachedInputPer1M: 0.2, outputPer1M: 2.0 },
+  "grok-3": { inputPer1M: 3.0, cachedInputPer1M: 0.75, outputPer1M: 15.0 },
+  "grok-3-mini": { inputPer1M: 0.3, cachedInputPer1M: 0.075, outputPer1M: 0.5 },
 };
 
 const ALIAS_MODEL_RATE_PREFIXES: ReadonlyArray<readonly [string, ModelRateCard]> = [
+  ["grok-4", { inputPer1M: 2.0, cachedInputPer1M: 0.5, outputPer1M: 6.0 }],
+  ["grok-code-fast", { inputPer1M: 1.0, cachedInputPer1M: 0.2, outputPer1M: 2.0 }],
+  ["grok-3-mini", { inputPer1M: 0.3, cachedInputPer1M: 0.075, outputPer1M: 0.5 }],
+  ["grok-3", { inputPer1M: 3.0, cachedInputPer1M: 0.75, outputPer1M: 15.0 }],
   ["claude-opus-4", { inputPer1M: 15.0, cachedInputPer1M: 1.5, outputPer1M: 75.0 }],
   ["claude-sonnet-4", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
   ["claude-3-7-sonnet", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
@@ -135,12 +144,33 @@ export function resolveModelRateCard(model: string): {
   };
 }
 
+export const DEFAULT_SOFT_WARN_PCT = 80;
+
+export type BudgetStatus = "ok" | "soft_warn" | "halted";
+
+/**
+ * Normalizes a `soft_warn_pct` threshold into `(0, 100)` percentage units (accepting either
+ * fractional `0 < v < 1` ratios like `0.8` -> `80` or percentage values `1 <= v < 100`),
+ * `null` to explicitly disable soft warnings, or `undefined` when absent/invalid.
+ */
+export function normalizeSoftWarnPct(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  if (value <= 0 || value >= 100) return undefined;
+  if (value < 1) {
+    return Number((value * 100).toFixed(4));
+  }
+  return Number(value.toFixed(4));
+}
+
 export interface BudgetState {
   readonly schemaVersion: "0.1.0";
   readonly currency: LocalCurrency;
   readonly fxRates: Record<LocalCurrency, number>;
   readonly threadLimitUsd: number | null;
   readonly dailyLimitUsd: number | null;
+  readonly softWarnPct?: number | null;
   readonly dailySpendUsd: Record<string, number>;
   readonly threadSpendUsd: Record<string, number>;
   readonly dailySpendSource?: Record<string, TrackedUsageSource>;
@@ -150,7 +180,12 @@ export interface BudgetState {
 
 export interface KillSwitchCheck {
   readonly halted: boolean;
+  readonly status: BudgetStatus;
   readonly scope: "thread" | "daily" | null;
+  readonly softWarning: boolean;
+  readonly softWarningScope: "thread" | "daily" | null;
+  readonly softWarnPct: number | null;
+  readonly utilizationPct: number | null;
   readonly reason: string;
   readonly usageSource: KillSwitchUsageSource;
   readonly currency: LocalCurrency;
@@ -201,6 +236,148 @@ export function formatLocalCurrency(
   return `${prefix}${converted.toFixed(decimals)}`;
 }
 
+export const FRIENDLY_LOCAL_PRESETS: Readonly<
+  Record<LocalCurrency, readonly [number, number, number, number]>
+> = {
+  USD: [2, 5, 10, 25],
+  EUR: [2, 5, 10, 25],
+  MXN: [40, 100, 200, 500],
+  CLP: [2000, 5000, 10000, 25000],
+  COP: [10000, 20000, 50000, 100000],
+  ARS: [2000, 5000, 10000, 25000],
+  BRL: [10, 30, 60, 150],
+  PEN: [10, 20, 40, 100],
+};
+
+export interface FriendlyCurrencyPreset {
+  readonly localAmount: number;
+  readonly usdAmount: number;
+  readonly label: string;
+}
+
+export function localAmountToUsd(
+  localAmount: number,
+  currency: LocalCurrency,
+  fxRates: Readonly<Record<LocalCurrency, number>> = DEFAULT_FX_RATES,
+): number {
+  if (!Number.isFinite(localAmount) || localAmount <= 0) return 0;
+  const rawRate = fxRates[currency];
+  const rate = typeof rawRate === "number" && Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1.0;
+  return Number((localAmount / rate).toFixed(6));
+}
+
+export function usdToLocalAmount(
+  usdAmount: number,
+  currency: LocalCurrency,
+  fxRates: Readonly<Record<LocalCurrency, number>> = DEFAULT_FX_RATES,
+): number {
+  if (!Number.isFinite(usdAmount) || usdAmount <= 0) return 0;
+  const rawRate = fxRates[currency];
+  const rate = typeof rawRate === "number" && Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1.0;
+  const converted = usdAmount * rate;
+  if (currency === "COP" || currency === "ARS" || currency === "CLP") {
+    return Math.round(converted);
+  }
+  return Number(converted.toFixed(2));
+}
+
+export function formatFriendlyLocalAmount(
+  localAmount: number,
+  currency: LocalCurrency,
+): string {
+  const safe = Number.isFinite(localAmount) && localAmount >= 0 ? localAmount : 0;
+  const prefix = CURRENCY_PREFIX[currency];
+  const zeroDecimals = currency === "COP" || currency === "ARS" || currency === "CLP";
+  const formatted = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: zeroDecimals || Number.isInteger(safe) ? 0 : 2,
+    maximumFractionDigits: zeroDecimals ? 0 : 2,
+  }).format(zeroDecimals ? Math.round(safe) : safe);
+  return `${prefix}${formatted}`;
+}
+
+export function getFriendlyCurrencyPresets(
+  currency: LocalCurrency,
+  fxRates: Readonly<Record<LocalCurrency, number>> = DEFAULT_FX_RATES,
+): ReadonlyArray<FriendlyCurrencyPreset> {
+  const values = FRIENDLY_LOCAL_PRESETS[currency] ?? FRIENDLY_LOCAL_PRESETS.USD;
+  return values.map((localAmount) => ({
+    localAmount,
+    usdAmount: localAmountToUsd(localAmount, currency, fxRates),
+    label: formatFriendlyLocalAmount(localAmount, currency),
+  }));
+}
+
+const EURO_COUNTRY_CODES = new Set([
+  "ES",
+  "FR",
+  "DE",
+  "IT",
+  "PT",
+  "NL",
+  "BE",
+  "AT",
+  "IE",
+  "FI",
+  "GR",
+  "LU",
+  "MT",
+  "CY",
+  "EE",
+  "LV",
+  "LT",
+  "SK",
+  "SI",
+  "HR",
+]);
+
+const COUNTRY_TO_CURRENCY: Readonly<Record<string, LocalCurrency>> = {
+  MX: "MXN",
+  CL: "CLP",
+  CO: "COP",
+  AR: "ARS",
+  BR: "BRL",
+  PE: "PEN",
+  US: "USD",
+};
+
+export function detectLocaleCurrency(localeHint?: string): LocalCurrency {
+  const candidates: string[] = [];
+  if (localeHint && localeHint.trim().length > 0) {
+    for (const part of localeHint.split(",")) {
+      const cleaned = part.split(";")[0]?.trim();
+      if (cleaned) candidates.push(cleaned);
+    }
+  } else {
+    const envLocale = (process.env.LC_ALL ?? process.env.LC_MONETARY ?? process.env.LANG ?? "").trim();
+    if (envLocale && envLocale !== "C" && envLocale !== "POSIX") {
+      candidates.push(envLocale.split(".")[0] ?? envLocale);
+    }
+    try {
+      const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+      if (intlLocale) candidates.push(intlLocale);
+    } catch {
+      // Ignore Intl errors in constrained environments.
+    }
+  }
+
+  for (const tag of candidates) {
+    const normalized = tag.replace(/_/g, "-");
+    const segments = normalized.split("-").filter((s) => s.length > 0);
+    const lang = segments[0]?.toLowerCase() ?? "";
+    const region = segments.find((s, idx) => idx > 0 && /^[a-zA-Z]{2}$/.test(s))?.toUpperCase();
+
+    if (region) {
+      const direct = COUNTRY_TO_CURRENCY[region];
+      if (direct) return direct;
+      if (EURO_COUNTRY_CODES.has(region)) return "EUR";
+    }
+    if (lang === "fr" || lang === "de" || lang === "it" || lang === "nl") {
+      return "EUR";
+    }
+  }
+  return "USD";
+}
+
 export function computeModelSpendUsd(input: {
   readonly model: string;
   readonly uncachedInputTokens: number;
@@ -223,6 +400,7 @@ export function defaultBudgetState(): BudgetState {
     fxRates: { ...DEFAULT_FX_RATES },
     threadLimitUsd: null,
     dailyLimitUsd: null,
+    softWarnPct: DEFAULT_SOFT_WARN_PCT,
     dailySpendUsd: {},
     threadSpendUsd: {},
     dailySpendSource: {},
@@ -299,15 +477,22 @@ export async function readBudgetState(
 ): Promise<BudgetState> {
   try {
     const raw = await NodeFS.readFile(budgetFilePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<BudgetState>;
+    const parsed = JSON.parse(raw) as Partial<BudgetState> & {
+      readonly soft_warn_pct?: number | null;
+    };
     const currency =
       parsed.currency && isSupportedCurrency(parsed.currency) ? parsed.currency : "USD";
+    const rawSoftWarn =
+      parsed.softWarnPct !== undefined ? parsed.softWarnPct : parsed.soft_warn_pct;
+    const softWarnPct =
+      rawSoftWarn === null ? null : (normalizeSoftWarnPct(rawSoftWarn) ?? DEFAULT_SOFT_WARN_PCT);
     return {
       schemaVersion: "0.1.0",
       currency,
       fxRates: { ...DEFAULT_FX_RATES, ...(parsed.fxRates ?? {}) },
       threadLimitUsd: typeof parsed.threadLimitUsd === "number" ? parsed.threadLimitUsd : null,
       dailyLimitUsd: typeof parsed.dailyLimitUsd === "number" ? parsed.dailyLimitUsd : null,
+      softWarnPct,
       dailySpendUsd: normalizeNumberMap(parsed.dailySpendUsd),
       threadSpendUsd: normalizeNumberMap(parsed.threadSpendUsd),
       dailySpendSource: normalizeSourceMap(parsed.dailySpendSource),
@@ -334,16 +519,36 @@ export async function setBudgetPolicy(input: {
   readonly currency?: LocalCurrency;
   readonly threadLimitUsd?: number | null;
   readonly dailyLimitUsd?: number | null;
+  readonly softWarnPct?: number | null;
+  readonly soft_warn_pct?: number | null;
   readonly budgetFilePath?: string;
 }): Promise<BudgetState> {
   const path = input.budgetFilePath ?? resolveDefaultBudgetPath();
   const current = await readBudgetState(path);
+  const rawSoftWarn =
+    input.softWarnPct !== undefined ? input.softWarnPct : input.soft_warn_pct;
+  let nextSoftWarnPct: number | null | undefined =
+    current.softWarnPct === undefined ? DEFAULT_SOFT_WARN_PCT : current.softWarnPct;
+  if (rawSoftWarn !== undefined) {
+    if (rawSoftWarn === null) {
+      nextSoftWarnPct = null;
+    } else {
+      const normalized = normalizeSoftWarnPct(rawSoftWarn);
+      if (normalized === undefined) {
+        throw new RangeError(
+          `Invalid softWarnPct (${String(rawSoftWarn)}): expected a finite number in (0, 100) or null.`,
+        );
+      }
+      nextSoftWarnPct = normalized;
+    }
+  }
   const next: BudgetState = {
     ...current,
     currency: input.currency ?? current.currency,
     threadLimitUsd:
       input.threadLimitUsd !== undefined ? input.threadLimitUsd : current.threadLimitUsd,
     dailyLimitUsd: input.dailyLimitUsd !== undefined ? input.dailyLimitUsd : current.dailyLimitUsd,
+    softWarnPct: nextSoftWarnPct,
   };
   await writeBudgetState(next, path);
   return next;
@@ -478,12 +683,31 @@ export function evaluateKillSwitchFromState(
     readonly threadId?: string;
     readonly currencyOverride?: LocalCurrency;
     readonly now?: Date;
+    readonly softWarnPct?: number | null;
+    readonly soft_warn_pct?: number | null;
   },
 ): KillSwitchCheck {
   const currency = options?.currencyOverride ?? state.currency;
   const day = todayUtcDay(options?.now);
   const threadUsd = options?.threadId ? (state.threadSpendUsd[options.threadId] ?? 0) : 0;
   const dailyUsd = state.dailySpendUsd[day] ?? 0;
+
+  const rawStateSoftWarn =
+    state.softWarnPct !== undefined
+      ? state.softWarnPct
+      : (state as unknown as { readonly soft_warn_pct?: unknown }).soft_warn_pct;
+  const stateSoftWarnPct: number | null =
+    rawStateSoftWarn === null
+      ? null
+      : (normalizeSoftWarnPct(rawStateSoftWarn) ?? DEFAULT_SOFT_WARN_PCT);
+  const rawOptionSoftWarn =
+    options?.softWarnPct !== undefined ? options.softWarnPct : options?.soft_warn_pct;
+  const effectiveSoftWarnPct: number | null =
+    rawOptionSoftWarn === undefined
+      ? stateSoftWarnPct
+      : rawOptionSoftWarn === null
+        ? null
+        : (normalizeSoftWarnPct(rawOptionSoftWarn) ?? stateSoftWarnPct);
 
   const threadSource = options?.threadId
     ? resolveScopeUsageSource(state.spendSourceByThread?.[options.threadId], threadUsd)
@@ -496,9 +720,18 @@ export function evaluateKillSwitchFromState(
   if (state.threadLimitUsd !== null && options?.threadId && threadUsd >= state.threadLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.threadLimitUsd, currency, state.fxRates);
     const haltSource: KillSwitchUsageSource = threadSource === "none" ? "estimated" : threadSource;
+    const utilizationPct =
+      state.threadLimitUsd > 0
+        ? Number(((threadUsd / state.threadLimitUsd) * 100).toFixed(2))
+        : 100;
     return {
       halted: true,
+      status: "halted",
       scope: "thread",
+      softWarning: false,
+      softWarningScope: null,
+      softWarnPct: effectiveSoftWarnPct,
+      utilizationPct,
       reason: `Kill-switch [${haltSource}]: thread spend ${formattedThread} reached limit ${formattedLimit}`,
       usageSource: haltSource,
       currency,
@@ -515,9 +748,16 @@ export function evaluateKillSwitchFromState(
   if (state.dailyLimitUsd !== null && dailyUsd >= state.dailyLimitUsd) {
     const formattedLimit = formatLocalCurrency(state.dailyLimitUsd, currency, state.fxRates);
     const haltSource: KillSwitchUsageSource = dailySource === "none" ? "estimated" : dailySource;
+    const utilizationPct =
+      state.dailyLimitUsd > 0 ? Number(((dailyUsd / state.dailyLimitUsd) * 100).toFixed(2)) : 100;
     return {
       halted: true,
+      status: "halted",
       scope: "daily",
+      softWarning: false,
+      softWarningScope: null,
+      softWarnPct: effectiveSoftWarnPct,
+      utilizationPct,
       reason: `Kill-switch [${haltSource}]: daily spend ${formattedDaily} reached limit ${formattedLimit}`,
       usageSource: haltSource,
       currency,
@@ -529,6 +769,67 @@ export function evaluateKillSwitchFromState(
       formattedDaily,
       formattedLimit,
     };
+  }
+
+  const threadUtilPct =
+    state.threadLimitUsd !== null && state.threadLimitUsd > 0 && options?.threadId
+      ? Number(((threadUsd / state.threadLimitUsd) * 100).toFixed(6))
+      : null;
+  const dailyUtilPct =
+    state.dailyLimitUsd !== null && state.dailyLimitUsd > 0
+      ? Number(((dailyUsd / state.dailyLimitUsd) * 100).toFixed(6))
+      : null;
+
+  if (effectiveSoftWarnPct !== null) {
+    if (threadUtilPct !== null && state.threadLimitUsd !== null && threadUtilPct >= effectiveSoftWarnPct) {
+      const formattedLimit = formatLocalCurrency(state.threadLimitUsd, currency, state.fxRates);
+      const warnSource: KillSwitchUsageSource = threadSource === "none" ? "estimated" : threadSource;
+      const utilizationPct = Number(threadUtilPct.toFixed(2));
+      return {
+        halted: false,
+        status: "soft_warn",
+        scope: null,
+        softWarning: true,
+        softWarningScope: "thread",
+        softWarnPct: effectiveSoftWarnPct,
+        utilizationPct,
+        reason: `Soft budget warning [${warnSource}]: thread spend ${formattedThread} reached ${Number(threadUtilPct.toFixed(1))}% of limit ${formattedLimit} (threshold ${effectiveSoftWarnPct}%)`,
+        usageSource: warnSource,
+        currency,
+        threadUsd,
+        dailyUsd,
+        threadLimitUsd: state.threadLimitUsd,
+        dailyLimitUsd: state.dailyLimitUsd,
+        formattedThread,
+        formattedDaily,
+        formattedLimit,
+      };
+    }
+
+    if (dailyUtilPct !== null && state.dailyLimitUsd !== null && dailyUtilPct >= effectiveSoftWarnPct) {
+      const formattedLimit = formatLocalCurrency(state.dailyLimitUsd, currency, state.fxRates);
+      const warnSource: KillSwitchUsageSource = dailySource === "none" ? "estimated" : dailySource;
+      const utilizationPct = Number(dailyUtilPct.toFixed(2));
+      return {
+        halted: false,
+        status: "soft_warn",
+        scope: null,
+        softWarning: true,
+        softWarningScope: "daily",
+        softWarnPct: effectiveSoftWarnPct,
+        utilizationPct,
+        reason: `Soft budget warning [${warnSource}]: daily spend ${formattedDaily} reached ${Number(dailyUtilPct.toFixed(1))}% of limit ${formattedLimit} (threshold ${effectiveSoftWarnPct}%)`,
+        usageSource: warnSource,
+        currency,
+        threadUsd,
+        dailyUsd,
+        threadLimitUsd: state.threadLimitUsd,
+        dailyLimitUsd: state.dailyLimitUsd,
+        formattedThread,
+        formattedDaily,
+        formattedLimit,
+      };
+    }
   }
 
   const minActiveLimit =
@@ -544,9 +845,17 @@ export function evaluateKillSwitchFromState(
     activeUsageSource = dailySource;
   }
 
+  const maxUtil = Math.max(threadUtilPct ?? -1, dailyUtilPct ?? -1);
+  const utilizationPct = maxUtil >= 0 ? Number(maxUtil.toFixed(2)) : null;
+
   return {
     halted: false,
+    status: "ok",
     scope: null,
+    softWarning: false,
+    softWarningScope: null,
+    softWarnPct: effectiveSoftWarnPct,
+    utilizationPct,
     reason: "Within configured budget",
     usageSource: activeUsageSource,
     currency,
@@ -566,6 +875,8 @@ export async function checkKillSwitch(options?: {
   readonly currencyOverride?: LocalCurrency;
   readonly budgetFilePath?: string;
   readonly now?: Date;
+  readonly softWarnPct?: number | null;
+  readonly soft_warn_pct?: number | null;
 }): Promise<KillSwitchCheck> {
   const state = await readBudgetState(options?.budgetFilePath);
   return evaluateKillSwitchFromState(state, options);

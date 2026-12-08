@@ -372,27 +372,29 @@ export function compactDiffContextSync(input: DiffCompactionInput): DiffCompacti
     turns,
   );
 
-  if (beforeTokensEstimate <= maxContextTokens) {
-    return {
-      triggered: false,
-      beforeTokensEstimate,
-      afterTokensEstimate: beforeTokensEstimate,
-      savedTokensEstimate: 0,
-      compressionRatio: 1,
-      compactedContext: uncompactedContext,
-      staticPrefix,
-      staticPrefixHash,
-      staticPrefixPreserved: true,
-      semiStaticBlock,
-      keptRecentTurns: turns,
-      compactedTurnsCount: 0,
-      keptRecentTurnsCount: turns.length,
-      modifiedFiles: Array.from(new Set(input.modifiedFiles ?? [])),
-      deduplicatedErrors: deduplicateVerifierErrors(input.verifierErrors ?? [], input.maxErrorCount),
-      boundedDiffHunks: rawGitDiff,
-      diffHunksIncluded: 0,
-      diffHunksTotal: 0,
-    };
+  const buildPassthroughResult = (): DiffCompactionResult => ({
+    triggered: false,
+    beforeTokensEstimate,
+    afterTokensEstimate: beforeTokensEstimate,
+    savedTokensEstimate: 0,
+    compressionRatio: 1,
+    compactedContext: uncompactedContext,
+    staticPrefix,
+    staticPrefixHash,
+    staticPrefixPreserved: true,
+    semiStaticBlock,
+    keptRecentTurns: turns,
+    compactedTurnsCount: 0,
+    keptRecentTurnsCount: turns.length,
+    modifiedFiles: Array.from(new Set(input.modifiedFiles ?? [])),
+    deduplicatedErrors: deduplicateVerifierErrors(input.verifierErrors ?? [], input.maxErrorCount),
+    boundedDiffHunks: rawGitDiff,
+    diffHunksIncluded: 0,
+    diffHunksTotal: 0,
+  });
+
+  if (beforeTokensEstimate <= maxContextTokens || (olderTurns.length === 0 && rawDiffTokens === 0)) {
+    return buildPassthroughResult();
   }
 
   // Merge diffs, modified files, and verifier errors from older turns + top-level inputs.
@@ -480,6 +482,9 @@ export function compactDiffContextSync(input: DiffCompactionInput): DiffCompacti
   // Measure compacted tokens consistently with beforeTokensEstimate (prefix + summary + recent turns).
   const summaryTokens = estimateTextTokens(summaryLines.join("\n"));
   const afterTokensEstimate = rawPrefixTokens + summaryTokens + recentTokensEstimate;
+  if (afterTokensEstimate >= beforeTokensEstimate) {
+    return buildPassthroughResult();
+  }
   const savedTokensEstimate = Math.max(0, beforeTokensEstimate - afterTokensEstimate);
   const compressionRatio =
     beforeTokensEstimate > 0 ? round4(afterTokensEstimate / beforeTokensEstimate) : 1;

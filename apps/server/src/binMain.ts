@@ -9,8 +9,15 @@ export async function runCliCommand() {
     await runGuardianCli(process.argv.slice(3));
     return;
   }
+  const hasBaseDirFlag = process.argv.some(
+    (arg) => arg === "--base-dir" || arg.startsWith("--base-dir="),
+  );
   if (
     command === "init" ||
+    command === "run" ||
+    command === "pause" ||
+    command === "resume" ||
+    (command === "status" && !hasBaseDirFlag) ||
     command === "doctor" ||
     command === "system1" ||
     command === "guard" ||

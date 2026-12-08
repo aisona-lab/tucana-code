@@ -46,6 +46,17 @@ jobs:
       - name: Run CLI launcher tests (tucana-code)
         run: pnpm exec vp test run packages/cli/src/cli.test.ts
 
+      - name: Run zero-telemetry & server status tests
+        run: pnpm --filter @tucana/server exec vp test run src/tucanaStatus.test.ts src/telemetry/AnalyticsService.test.ts src/telemetry/Identify.test.ts
+
+      - name: Run zero-dependency Node test suite & 50-task benchmark tests
+        run: node scripts/run-guardian-node-tests.mjs
+
+      - name: Verify offline Python trace validator
+        run: |
+          python3 -m py_compile scripts/tucana_trace_worker.py
+          python3 scripts/tucana_trace_worker.py --help > /dev/null
+
       - name: Build CLI package (tucana-code)
         run: pnpm --filter tucana-code build
 

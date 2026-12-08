@@ -21,6 +21,8 @@ export interface SavedSystem1Config {
 export interface TucanaConfigFile {
   readonly system0?: "active" | "dry-run";
   readonly profile?: GuardianProfile;
+  readonly onboardingCompleted?: boolean;
+  readonly language?: "es" | "en";
   readonly system1?: SavedSystem1Config;
   readonly [key: string]: unknown;
 }
@@ -114,10 +116,42 @@ export async function readTucanaConfig(configFilePath?: string): Promise<TucanaC
     return {};
   }
   const system1 = normalizeSavedSystem1(parsed.system1);
-  return {
+  const config: TucanaConfigFile = {
     ...parsed,
     ...(system1 ? { system1 } : {}),
   };
+  try {
+    const stat = await NodeFSP.stat(path);
+    configCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, config });
+  } catch {
+    // Best-effort cache population
+  }
+  return config;
+}
+
+const configCache = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly config: TucanaConfigFile }
+>();
+
+/**
+ * Stat-validated config reader for the System 0 hot path so unchanged config files
+ * avoid repeated JSON parsing while still picking up external edits immediately.
+ */
+export async function readTucanaConfigCached(configFilePath?: string): Promise<TucanaConfigFile> {
+  const path = resolveDefaultConfigPath(configFilePath);
+  let stat: { readonly mtimeMs: number; readonly size: number };
+  try {
+    stat = await NodeFSP.stat(path);
+  } catch {
+    configCache.delete(path);
+    return {};
+  }
+  const cached = configCache.get(path);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.config;
+  }
+  return readTucanaConfig(path);
 }
 
 async function writeFileAtomic(filePath: string, content: string): Promise<void> {
@@ -152,6 +186,39 @@ export async function updateTucanaSystem1Config(
   }
 
   await writeFileAtomic(filePath, JSON.stringify(next, null, 2) + "\n");
+  configCache.delete(filePath);
+  return {
+    filePath,
+    config: next as TucanaConfigFile,
+  };
+}
+
+/**
+ * Atomically persists `system0`, `profile`, `onboardingCompleted`, and/or `language`
+ * to `~/.tucana-code/config.json` while preserving unrelated keys.
+ */
+export async function updateTucanaModeConfig(
+  patch: {
+    readonly system0?: "active" | "dry-run";
+    readonly profile?: GuardianProfile;
+    readonly onboardingCompleted?: boolean;
+    readonly language?: "es" | "en";
+  },
+  configFilePath?: string,
+): Promise<{ readonly filePath: string; readonly config: TucanaConfigFile }> {
+  const filePath = resolveDefaultConfigPath(configFilePath);
+  const existing = await readTucanaConfig(filePath);
+  const next: Record<string, unknown> = {
+    ...existing,
+    ...(patch.system0 !== undefined ? { system0: patch.system0 } : {}),
+    ...(patch.profile !== undefined ? { profile: patch.profile } : {}),
+    ...(patch.onboardingCompleted !== undefined
+      ? { onboardingCompleted: patch.onboardingCompleted }
+      : {}),
+    ...(patch.language !== undefined ? { language: patch.language } : {}),
+  };
+  await writeFileAtomic(filePath, JSON.stringify(next, null, 2) + "\n");
+  configCache.delete(filePath);
   return {
     filePath,
     config: next as TucanaConfigFile,

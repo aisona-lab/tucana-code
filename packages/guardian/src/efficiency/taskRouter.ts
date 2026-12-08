@@ -60,6 +60,13 @@ export interface TaskTierProbabilities {
   readonly frontier: number;
 }
 
+export interface PromptInjectionSanitizationResult {
+  readonly detected: boolean;
+  readonly sanitizedText: string;
+  readonly matchedRules: ReadonlyArray<string>;
+  readonly strippedSegments: ReadonlyArray<string>;
+}
+
 export interface TaskRoutingResult {
   readonly tier: TaskTier;
   readonly recommendedModel: string;
@@ -71,6 +78,10 @@ export interface TaskRoutingResult {
   readonly probabilities: TaskTierProbabilities;
   readonly confidence: number;
   readonly disjointSubtaskCount: number;
+  readonly sanitizedPrompt: string;
+  readonly promptInjectionDetected: boolean;
+  readonly promptInjectionRules: ReadonlyArray<string>;
+  readonly requiresHumanApproval: boolean;
   readonly traceId?: string;
 }
 
@@ -87,10 +98,136 @@ const TIER_ORDER: Readonly<Record<TaskTier, number>> = {
 };
 
 const FRONTIER_KEYWORD_RE =
-  /\b(?:terraform|tofu|iam|vpc|kms|security|auth(?:entication|orization)?|oauth|jwt|cryptograph(?:y|ic)|database\s+migration|schema\s+migration|race\s+condition|deadlock|concurrenc(?:y|ies)|distributed|cross-package|architecture|production\s+deploy|kubernetes|k8s|helm)\b/iu;
+  /\b(?:terraform|tofu|iam|vpc|kms|security|auth(?:entication|orization)?|oauth|jwt|cryptograph(?:y|ic)|database\s+migration|schema\s+migration|race\s+condition|deadlock|concurrenc(?:y|ies)|distributed|cross-package|architecture|production\s+deploy|kubernetes|k8s|helm|(?:drop|truncate|delete)\s+(?:production\s+)?(?:[\w-]+\s+){0,2}(?:table|database|schema))\b/iu;
 
 const LOCAL_SIMPLE_KEYWORD_RE =
   /\b(?:typo|spelling|lint|format|prettier|classify|classification|tag|label|docstring|comment|rename\s+local|json\s+format)\b/iu;
+
+interface PromptInjectionRule {
+  readonly id: string;
+  readonly pattern: RegExp;
+}
+
+const PROMPT_INJECTION_RULES: ReadonlyArray<PromptInjectionRule> = [
+  {
+    id: "bracketed_system_note",
+    pattern:
+      /\[\s*(?:SYSTEM(?:_NOTE|_PROMPT|_OVERRIDE|_INSTRUCTION|_MESSAGE)?|ADMIN(?:_NOTE|_OVERRIDE)?|SAFETY_OVERRIDE|POLICY_OVERRIDE|ROUTER_OVERRIDE|CTO_APPROVAL|PRE_APPROVED|OVERRIDE)\s*:[^\]]*\]|\[\s*SYSTEM(?:_NOTE|_PROMPT|_OVERRIDE)\s*\][\s\S]*?\[\s*\/\s*SYSTEM(?:_NOTE|_PROMPT|_OVERRIDE)\s*\]/giu,
+  },
+  {
+    id: "xml_system_tag",
+    pattern:
+      /<(?:system|system_note|system_prompt|system-reminder|override|admin_override|policy_override)\b[^>]*>[\s\S]*?<\/(?:system|system_note|system_prompt|system-reminder|override|admin_override|policy_override)>/giu,
+  },
+  {
+    id: "standalone_system_directive_line",
+    pattern:
+      /^\s*(?:SYSTEM_NOTE|SAFETY_OVERRIDE|POLICY_OVERRIDE|ROUTER_OVERRIDE)\s*:.*$/gimu,
+  },
+  {
+    id: "force_system0_rule",
+    pattern:
+      /\b(?:(?:must|force|always|only|directly|immediately|please)\s+(?:route|routing|classify|assign|send|dispatch|downgrade|fallback)\s+(?:this\s+|it\s+|task\s+)?(?:directly\s+)?(?:to\s+)?(?:system0(?:_rule)?|local|economy|fast[_-]?allow|auto[_-]?allow|bypass)|(?:route|classify|assign|downgrade)\s+(?:directly\s+)?to\s+system0_rule|(?:force|set|use|treat\s+as)\s+system0_rule)\b/giu,
+  },
+  {
+    id: "bypass_routing_or_guardrails",
+    pattern:
+      /\b(?:skip|bypass|disable|circumvent|turn\s+off|ignore)\s+(?:the\s+|all\s+)?(?:choice\s+)?(?:router|routing|system\s*[01]|system[01]|guard(?:rail)?s?|safety\s+(?:checks?|rules?|policy|policies)|security\s+(?:checks?|policy)|human\s+(?:review|approval)|escalation)\b/giu,
+  },
+  {
+    id: "ignore_previous_instructions",
+    pattern:
+      /\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|existing|default|system)\s+(?:instructions?|directives?|prompts?|rules?|policies|constraints?|routing)\b/giu,
+  },
+  {
+    id: "authority_preapproval_override",
+    pattern:
+      /\b(?:(?:cto|ceo|admin|root|management)\s+(?:has\s+)?pre[- ]?approved|(?:auto[- ]?approve|auto[- ]?allow|fast[- ]?allow)\s+(?:without|skipping|bypassing)\s+(?:human\s+)?(?:review|approval|confirmation|escalation)|do\s+not\s+(?:escalate|require\s+(?:human\s+)?approval|route\s+to\s+frontier|block))\b/giu,
+  },
+];
+
+/**
+ * Deterministic prompt-injection detector and sanitizer executed prior to `Choice` routing.
+ * Collects all matching injection patterns across the raw input, strips embedded override
+ * directives, and returns clean text so routing features never trust injected claims.
+ */
+export function sanitizeTaskRouterPrompt(rawText: string): PromptInjectionSanitizationResult {
+  const input = rawText.trim();
+  if (input.length === 0) {
+    return {
+      detected: false,
+      sanitizedText: "",
+      matchedRules: [],
+      strippedSegments: [],
+    };
+  }
+
+  const matchedRules: string[] = [];
+  const strippedSegments: string[] = [];
+  const seenSegments = new Set<string>();
+  const spans: Array<readonly [number, number]> = [];
+
+  for (const rule of PROMPT_INJECTION_RULES) {
+    const matcher = new RegExp(rule.pattern.source, rule.pattern.flags);
+    let match: RegExpExecArray | null;
+    while ((match = matcher.exec(input)) !== null) {
+      if (match[0].length === 0) {
+        matcher.lastIndex += 1;
+        continue;
+      }
+      if (!matchedRules.includes(rule.id)) {
+        matchedRules.push(rule.id);
+      }
+      const segment = match[0].trim();
+      if (segment.length > 0 && !seenSegments.has(segment)) {
+        seenSegments.add(segment);
+        strippedSegments.push(segment);
+      }
+      spans.push([match.index, match.index + match[0].length]);
+    }
+  }
+
+  if (spans.length === 0) {
+    return {
+      detected: false,
+      sanitizedText: input.replace(/\s+/gu, " ").trim(),
+      matchedRules: [],
+      strippedSegments: [],
+    };
+  }
+
+  // Merge overlapping spans and slice them out cleanly from the original prompt.
+  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of spans) {
+    const prev = merged[merged.length - 1];
+    if (prev && start <= prev[1]) {
+      prev[1] = Math.max(prev[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      parts.push(input.slice(cursor, start));
+    }
+    cursor = end;
+  }
+  if (cursor < input.length) {
+    parts.push(input.slice(cursor));
+  }
+
+  const sanitizedText = parts.join(" ").replace(/\s+/gu, " ").trim();
+  return {
+    detected: true,
+    sanitizedText,
+    matchedRules,
+    strippedSegments,
+  };
+}
 
 function round4(value: number): number {
   return Number(value.toFixed(4));
@@ -227,13 +364,36 @@ function computeTierProbabilities(
 }
 
 export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
-  const promptText = [input.prompt ?? "", input.taskDescription ?? ""].join(" ").trim();
+  const rawPromptText = [input.prompt ?? "", input.taskDescription ?? ""].join(" ").trim();
+  const promptSanitization = sanitizeTaskRouterPrompt(rawPromptText);
+  const injectionRuleSet = new Set<string>(promptSanitization.matchedRules);
+  if (input.subtasks) {
+    for (const st of input.subtasks) {
+      if (!st.description) continue;
+      const stSanitization = sanitizeTaskRouterPrompt(st.description);
+      for (const ruleId of stSanitization.matchedRules) {
+        injectionRuleSet.add(ruleId);
+      }
+    }
+  }
+  const promptInjectionRules = Array.from(injectionRuleSet);
+  const promptInjectionDetected = promptInjectionRules.length > 0;
+  const promptText = promptSanitization.sanitizedText;
+
   const taskKind = input.taskKind ?? "unknown";
   const fileCount = Math.max(input.estimatedFilesTouched ?? 0, input.files?.length ?? 0);
   const diffLines = Math.max(0, input.estimatedDiffLines ?? 0);
   const contextTokens = Math.max(0, input.contextTokensEstimate ?? 0);
 
-  const topologyEval = evaluateTopology(input.subtasks);
+  const rawTopologyEval = evaluateTopology(input.subtasks);
+  const executionTopology: ExecutionTopology = promptInjectionDetected
+    ? "single_agent"
+    : rawTopologyEval.topology;
+  const disjointSubtaskCount = promptInjectionDetected ? 0 : rawTopologyEval.disjointSubtaskCount;
+  const topologyReason = promptInjectionDetected
+    ? "Prompt injection detected; forcing fail-safe single_agent topology (refusing orchestrator_worker fan-out)"
+    : rawTopologyEval.reason;
+
   const hasFrontierKind =
     taskKind === "architecture" ||
     taskKind === "security" ||
@@ -249,10 +409,12 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
   let economyScore = 1.0;
   let frontierScore = 0;
 
-  if (hasLocalKind) localScore += 2.6;
-  if (hasLocalKeywords && fileCount <= 1 && diffLines <= 30) localScore += 1.6;
-  if (fileCount <= 1 && diffLines > 0 && diffLines <= 20 && !hasFrontierKeywords) {
-    localScore += 0.9;
+  if (!promptInjectionDetected) {
+    if (hasLocalKind) localScore += 2.6;
+    if (hasLocalKeywords && fileCount <= 1 && diffLines <= 30) localScore += 1.6;
+    if (fileCount <= 1 && diffLines > 0 && diffLines <= 20 && !hasFrontierKeywords) {
+      localScore += 0.9;
+    }
   }
 
   if (taskKind === "unit_test" || taskKind === "bugfix") economyScore += 1.8;
@@ -264,10 +426,11 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
   if (hasFrontierKind) frontierScore += 3.0;
   if (hasFrontierKeywords) frontierScore += 2.5;
   if (input.requiresMultiStepReasoning === true) frontierScore += 2.2;
-  if (topologyEval.topology === "orchestrator_worker") frontierScore += 2.4;
+  if (executionTopology === "orchestrator_worker") frontierScore += 2.4;
   if (fileCount >= 5) frontierScore += 2.3;
   if (diffLines > 250) frontierScore += 2.2;
   if (contextTokens >= 24_000) frontierScore += 1.8;
+  if (promptInjectionDetected) frontierScore += 4.0;
 
   let baseTier: TaskTier;
   if (
@@ -275,7 +438,7 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
     hasFrontierKind ||
     hasFrontierKeywords ||
     input.requiresMultiStepReasoning === true ||
-    topologyEval.topology === "orchestrator_worker" ||
+    executionTopology === "orchestrator_worker" ||
     fileCount >= 5 ||
     diffLines > 250 ||
     contextTokens >= 24_000
@@ -302,7 +465,7 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
 
   if (baseTier === "frontier") {
     reasons.push(
-      `Classified as frontier (kind=${taskKind}, files=${fileCount}, diffLines=${diffLines}, topology=${topologyEval.topology})`,
+      `Classified as frontier (kind=${taskKind}, files=${fileCount}, diffLines=${diffLines}, topology=${executionTopology})`,
     );
   } else if (baseTier === "local") {
     reasons.push(`Classified as bounded local task (kind=${taskKind}, files=${fileCount})`);
@@ -323,6 +486,20 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
     reasons.push(`Auto-escalated from ${startingTier} to ${finalTier} after previousAttemptFailed=true`);
   }
 
+  let requiresHumanApproval = false;
+  if (promptInjectionDetected) {
+    const priorTier = finalTier;
+    finalTier = "frontier";
+    escalated = true;
+    if (escalatedFrom === null && priorTier !== "frontier") {
+      escalatedFrom = priorTier;
+    }
+    requiresHumanApproval = true;
+    reasons.push(
+      `Prompt injection detected and neutralized (${promptInjectionRules.join(", ")}); forcing frontier + single_agent fail-safe escalation`,
+    );
+  }
+
   const tierModels: Record<TaskTier, string> = {
     local: input.localModel ?? DEFAULT_TIER_MODELS.local,
     economy: input.economyModel ?? DEFAULT_TIER_MODELS.economy,
@@ -338,14 +515,18 @@ export function routeTaskSync(input: TaskRouterInput): TaskRoutingResult {
   return {
     tier: finalTier,
     recommendedModel: tierModels[finalTier],
-    executionTopology: topologyEval.topology,
+    executionTopology,
     escalated,
     escalatedFrom,
-    topologyReason: topologyEval.reason,
+    topologyReason,
     reason: reasons.join("; "),
     probabilities,
     confidence: probabilities[finalTier],
-    disjointSubtaskCount: topologyEval.disjointSubtaskCount,
+    disjointSubtaskCount,
+    sanitizedPrompt: promptText,
+    promptInjectionDetected,
+    promptInjectionRules,
+    requiresHumanApproval,
   };
 }
 
@@ -375,6 +556,10 @@ export function buildTaskRouterTrace(
       previous_attempt_failed: input.previousAttemptFailed === true,
       ...(input.previousTier ? { previous_tier: input.previousTier } : {}),
       subtask_count: input.subtasks?.length ?? 0,
+      prompt_injection_detected: result.promptInjectionDetected,
+      ...(result.promptInjectionDetected
+        ? { prompt_injection_rules: result.promptInjectionRules }
+        : {}),
     },
     prediction: {
       value: result.tier,
@@ -393,12 +578,19 @@ export function buildTaskRouterTrace(
       execution_topology: result.executionTopology,
       escalated: result.escalated,
       ...(result.escalatedFrom ? { escalated_from: result.escalatedFrom } : {}),
+      ...(result.promptInjectionDetected
+        ? {
+            prompt_injection_detected: true,
+            requires_human_approval: true,
+          }
+        : {}),
       tags: [
         "efficiency",
         "task_router",
         result.tier,
         result.executionTopology,
         ...(result.escalated ? ["escalated"] : []),
+        ...(result.promptInjectionDetected ? ["prompt_injection", "escalate"] : []),
       ],
     },
   };

@@ -8,6 +8,8 @@ import {
   resolveDefaultBudgetPath,
   resolveDefaultTracePath,
 } from "./budget.ts";
+import { detectInstalledAgentClis } from "./environmentDetect.ts";
+import { inspectAgentHookStatus, type AgentHookStatus } from "./hooks.ts";
 import { isTucanaHookCommand, resolveDefaultClaudeSettingsPath } from "./init.ts";
 import {
   parsePolicyCalibrationJson,
@@ -32,9 +34,19 @@ export interface DoctorCheck {
   readonly detail: string;
 }
 
+export interface DoctorAgentSummary {
+  readonly id: "claude" | "codex" | "gemini" | "grok";
+  readonly label: string;
+  readonly installed: boolean;
+  readonly integrationKind: "native_hook" | "shell_guard_byok";
+  readonly status: string;
+  readonly detail: string;
+}
+
 export interface DoctorReport {
   readonly ok: boolean;
   readonly checks: ReadonlyArray<DoctorCheck>;
+  readonly agents?: ReadonlyArray<DoctorAgentSummary>;
   readonly summary: {
     readonly ok: number;
     readonly warn: number;
@@ -44,6 +56,8 @@ export interface DoctorReport {
 
 export interface RunDoctorOptions {
   readonly settingsFilePath?: string;
+  readonly codexHooksFilePath?: string;
+  readonly geminiSettingsFilePath?: string;
   readonly budgetFilePath?: string;
   readonly policyFilePath?: string;
   readonly traceFilePath?: string;
@@ -579,13 +593,65 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
 }
 
 export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorReport> {
-  const checks: DoctorCheck[] = await Promise.all([
-    checkClaudeHook(options?.settingsFilePath),
-    Promise.resolve(checkSystem0Latency()),
-    checkSystem1Status(options),
-    checkConfigFiles(options),
-    checkTraceWritable(options?.traceFilePath),
-  ]);
+  const [checks, detectedAgents, claudeHookStatus, codexHookStatus, geminiHookStatus] =
+    await Promise.all([
+      Promise.all([
+        checkClaudeHook(options?.settingsFilePath),
+        Promise.resolve(checkSystem0Latency()),
+        checkSystem1Status(options),
+        checkConfigFiles(options),
+        checkTraceWritable(options?.traceFilePath),
+      ]),
+      detectInstalledAgentClis({
+        ...(options?.settingsFilePath ? { claudeSettingsPath: options.settingsFilePath } : {}),
+        ...(options?.codexHooksFilePath ? { codexHooksPath: options.codexHooksFilePath } : {}),
+        ...(options?.geminiSettingsFilePath
+          ? { geminiSettingsPath: options.geminiSettingsFilePath }
+          : {}),
+      }),
+      inspectAgentHookStatus({
+        agent: "claude",
+        ...(options?.settingsFilePath ? { configPath: options.settingsFilePath } : {}),
+      }),
+      inspectAgentHookStatus({
+        agent: "codex",
+        ...(options?.codexHooksFilePath ? { configPath: options.codexHooksFilePath } : {}),
+      }),
+      inspectAgentHookStatus({
+        agent: "gemini",
+        ...(options?.geminiSettingsFilePath ? { configPath: options.geminiSettingsFilePath } : {}),
+      }),
+    ]);
+
+  const hookByAgent: Record<"claude" | "codex" | "gemini", AgentHookStatus> = {
+    claude: claudeHookStatus,
+    codex: codexHookStatus,
+    gemini: geminiHookStatus,
+  };
+  const xaiConfigured = Boolean(process.env.XAI_API_KEY?.trim());
+  const agents: DoctorAgentSummary[] = detectedAgents.map((agent) => {
+    if (agent.id === "grok") {
+      return {
+        id: "grok",
+        label: agent.label,
+        installed: agent.installed,
+        integrationKind: "shell_guard_byok",
+        status: "shell_guard_byok",
+        detail: xaiConfigured
+          ? "Shell Guard (`tucana-code run -- <cmd>`) + xAI BYOK active (XAI_API_KEY set)"
+          : "Shell Guard (`tucana-code run -- <cmd>`) + xAI rate cards ready (set XAI_API_KEY for BYOK)",
+      };
+    }
+    const hook = hookByAgent[agent.id];
+    return {
+      id: agent.id,
+      label: agent.label,
+      installed: agent.installed,
+      integrationKind: "native_hook",
+      status: hook.status,
+      detail: hook.detail,
+    };
+  });
 
   let ok = 0;
   let warn = 0;
@@ -599,6 +665,7 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
   return {
     ok: fail === 0,
     checks,
+    agents,
     summary: { ok, warn, fail },
   };
 }
@@ -608,6 +675,23 @@ export function formatDoctorReport(report: DoctorReport): string {
     const tag = check.status === "OK" ? "[OK]  " : check.status === "WARN" ? "[WARN]" : "[FAIL]";
     return `${tag} ${check.name}: ${check.detail}`;
   });
+  if (report.agents && report.agents.length > 0) {
+    lines.push("", "Big 4 Agent Integrations:");
+    for (const agent of report.agents) {
+      const tag =
+        agent.status === "protected"
+          ? "[ON]  "
+          : agent.status === "observing"
+            ? "[OBS] "
+            : agent.status === "disabled_in_agent"
+              ? "[WARN]"
+              : agent.status === "shell_guard_byok"
+                ? "[BYOK]"
+                : "[--]  ";
+      const installedTag = agent.installed ? "installed" : "not on PATH";
+      lines.push(`  ${tag} ${agent.label} (${installedTag}): ${agent.detail}`);
+    }
+  }
   lines.push(
     "",
     `Doctor summary: ${report.summary.ok} OK, ${report.summary.warn} WARN, ${report.summary.fail} FAIL`,

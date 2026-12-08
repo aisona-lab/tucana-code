@@ -7,6 +7,9 @@ import {
   computeModelSpendUsd,
   formatLocalCurrency,
   isSupportedCurrency,
+  localAmountToUsd,
+  normalizeSoftWarnPct,
+  readBudgetState,
   recordUsageSpend,
   resolveDefaultBudgetPath,
   resolveDefaultTracePath,
@@ -90,7 +93,7 @@ function printBudgetUsage(): void {
       "",
       "Commands:",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
-      "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--budget-file <path>]",
+      "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  budget ingest <log-path> [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "",
@@ -147,11 +150,46 @@ export async function runBudgetCli(
       return n;
     };
 
+    const parseSoftWarn = (raw: string | undefined): number | null | undefined => {
+      if (raw === undefined) return undefined;
+      if (raw === "none" || raw === "off" || raw === "null") return null;
+      const n = Number(raw);
+      const normalized = normalizeSoftWarnPct(n);
+      if (normalized === undefined) {
+        throw new Error(
+          `Invalid --soft-warn-pct "${raw}". Expected a percentage in (0, 100) or "none"/"off".`,
+        );
+      }
+      return normalized;
+    };
+
     let threadLimitUsd: number | null | undefined;
     let dailyLimitUsd: number | null | undefined;
+    let softWarnPct: number | null | undefined;
     try {
       threadLimitUsd = parseLimit(readFlagValue(rest, "--thread-limit"), "--thread-limit");
       dailyLimitUsd = parseLimit(readFlagValue(rest, "--daily-limit"), "--daily-limit");
+      const rawThreadLocal = readFlagValue(rest, "--thread-limit-local");
+      const rawDailyLocal = readFlagValue(rest, "--daily-limit-local");
+      if (rawThreadLocal !== undefined || rawDailyLocal !== undefined) {
+        const currentState = await readBudgetState(budgetFilePath);
+        const effectiveCurrency = currency ?? currentState.currency;
+        const parsedThreadLocal = parseLimit(rawThreadLocal, "--thread-limit-local");
+        const parsedDailyLocal = parseLimit(rawDailyLocal, "--daily-limit-local");
+        if (parsedThreadLocal !== undefined) {
+          threadLimitUsd =
+            parsedThreadLocal === null
+              ? null
+              : localAmountToUsd(parsedThreadLocal, effectiveCurrency, currentState.fxRates);
+        }
+        if (parsedDailyLocal !== undefined) {
+          dailyLimitUsd =
+            parsedDailyLocal === null
+              ? null
+              : localAmountToUsd(parsedDailyLocal, effectiveCurrency, currentState.fxRates);
+        }
+      }
+      softWarnPct = parseSoftWarn(readFlagValue(rest, "--soft-warn-pct"));
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;
@@ -162,6 +200,7 @@ export async function runBudgetCli(
       ...(currency ? { currency } : {}),
       ...(threadLimitUsd !== undefined ? { threadLimitUsd } : {}),
       ...(dailyLimitUsd !== undefined ? { dailyLimitUsd } : {}),
+      ...(softWarnPct !== undefined ? { softWarnPct } : {}),
       budgetFilePath,
     });
     process.stdout.write(JSON.stringify(updated, null, 2) + "\n");

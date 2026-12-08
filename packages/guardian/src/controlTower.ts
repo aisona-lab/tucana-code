@@ -99,6 +99,7 @@ export interface ControlTowerRecentTrace {
   readonly summary: string;
   readonly latencyMs: number;
   readonly costUsd: number;
+  readonly tags?: ReadonlyArray<string>;
 }
 
 export interface ControlTowerSnapshot {
@@ -374,6 +375,7 @@ function summarizeRecentTrace(
       (node === "none" ? "no capable mesh node" : `node=${node}`);
   }
 
+  const tagList = Array.from(tags);
   return {
     traceId: rec.trace_id,
     timestamp: typeof rec.timestamp === "string" ? rec.timestamp : "",
@@ -384,6 +386,7 @@ function summarizeRecentTrace(
     summary,
     latencyMs: readNonNegativeNumber(rec.latency_ms) ?? 0,
     costUsd: readNonNegativeNumber(rec.cost_usd) ?? 0,
+    ...(tagList.length > 0 ? { tags: tagList } : {}),
   };
 }
 

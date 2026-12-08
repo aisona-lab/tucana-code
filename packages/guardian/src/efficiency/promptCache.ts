@@ -81,6 +81,8 @@ export interface PromptCacheTurnResult {
   readonly prefixBreak: boolean;
   readonly semiStaticBreak: boolean;
   readonly breakReason: string | null;
+  readonly providerCacheMiss: boolean;
+  readonly missReason: string | null;
   readonly cachedTokens: number;
   readonly uncachedTokens: number;
   readonly source: TokenAccountingSource;
@@ -94,6 +96,7 @@ export interface PromptCacheStats {
   readonly hits: number;
   readonly misses: number;
   readonly prefixBreaks: number;
+  readonly providerCacheMisses: number;
   readonly hitRate: number;
   readonly warmHitRate: number;
   readonly cachedTokensTotal: number;
@@ -507,6 +510,7 @@ export class PromptCacheTracker {
   private hits = 0;
   private misses = 0;
   private prefixBreaks = 0;
+  private providerCacheMisses = 0;
   private warmHits = 0;
   private cachedTokensTotal = 0;
   private uncachedTokensTotal = 0;
@@ -529,6 +533,7 @@ export class PromptCacheTracker {
     this.hits = 0;
     this.misses = 0;
     this.prefixBreaks = 0;
+    this.providerCacheMisses = 0;
     this.warmHits = 0;
     this.cachedTokensTotal = 0;
     this.uncachedTokensTotal = 0;
@@ -566,6 +571,8 @@ export class PromptCacheTracker {
     let prefixBreak = false;
     let semiStaticBreak = false;
     let breakReason: string | null = null;
+    let providerCacheMiss = false;
+    let missReason: string | null = null;
     let cacheHit = false;
 
     if (turnIndex === 1) {
@@ -618,8 +625,8 @@ export class PromptCacheTracker {
           cacheHit = false;
           staticPrefixHit = false;
           semiStaticHit = false;
-          prefixBreak = true;
-          breakReason = "provider_reported_zero_cached_tokens";
+          providerCacheMiss = true;
+          missReason = "provider_reported_zero_cached_tokens";
         } else {
           cacheHit = true;
         }
@@ -653,6 +660,9 @@ export class PromptCacheTracker {
     if (prefixBreak) {
       this.prefixBreaks += 1;
     }
+    if (providerCacheMiss) {
+      this.providerCacheMisses += 1;
+    }
 
     this.cachedTokensTotal += cachedTokens;
     this.uncachedTokensTotal += uncachedTokens;
@@ -684,6 +694,8 @@ export class PromptCacheTracker {
       prefixBreak,
       semiStaticBreak,
       breakReason,
+      providerCacheMiss,
+      missReason,
       cachedTokens,
       uncachedTokens,
       source,
@@ -741,6 +753,9 @@ export class PromptCacheTracker {
         prefix_break: result.prefixBreak,
         semi_static_break: result.semiStaticBreak,
         ...(result.breakReason ? { break_reason: result.breakReason } : {}),
+        provider_cache_miss: result.providerCacheMiss,
+        ...(result.missReason ? { miss_reason: result.missReason } : {}),
+        provider_cache_misses: this.providerCacheMisses,
         cached_tokens: result.cachedTokens,
         uncached_tokens: result.uncachedTokens,
         token_source: result.source,
@@ -750,6 +765,7 @@ export class PromptCacheTracker {
           "prompt_cache",
           result.cacheHit ? "cache_hit" : "cache_miss",
           ...(result.prefixBreak ? ["prefix_break"] : []),
+          ...(result.providerCacheMiss ? ["provider_cache_miss"] : []),
           `source:${result.source}`,
         ],
       },
@@ -797,6 +813,7 @@ export class PromptCacheTracker {
       hits: this.hits,
       misses: this.misses,
       prefixBreaks: this.prefixBreaks,
+      providerCacheMisses: this.providerCacheMisses,
       hitRate: this.turns > 0 ? round4(this.hits / this.turns) : 0,
       warmHitRate: warmTurns > 0 ? round4(this.warmHits / warmTurns) : 0,
       cachedTokensTotal: this.cachedTokensTotal,

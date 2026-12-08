@@ -293,7 +293,9 @@ export async function runEfficiencyTurn(
       ? loopBreakerDecision.reason
       : verifiers && !verifiers.allPassed
         ? `Pipeline completed with ${verifiers.passed}/${verifiers.total} verifier(s) passing`
-        : "Efficiency pipeline turn completed";
+        : budget.softWarning
+          ? `Efficiency pipeline turn completed (${budget.reason})`
+          : "Efficiency pipeline turn completed";
 
   return {
     halted: false,

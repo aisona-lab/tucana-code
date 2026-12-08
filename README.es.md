@@ -1,7 +1,7 @@
 # Tucana Code (`v0.2`) — Resumen en Español
 
-> **El sistema operativo local-first de gobernanza, eficiencia y soberanía para flujos de ingeniería e infraestructura.**  
-> Mismos agentes (`Claude Code`, `Codex`, `OpenCode`). Reglas `<1 ms` offline. Límites de gasto en moneda local. Cero telemetría. Licencia MIT.
+> **El escudo de seguridad y tope de gasto local-first para Claude, Codex, Gemini y Grok.**  
+> Reglas `<1 ms` offline. Límites de gasto en moneda local. Hooks nativos + Control Tower en 1 clic. Cero telemetría. Licencia MIT.
 
 *(Documentación técnica completa en inglés: [`README.md`](./README.md) • Arquitectura Option B: [`docs/architecture-option-b.md`](./docs/architecture-option-b.md))*
 
@@ -34,3 +34,11 @@ node benchmarks/v0.2/runner.ts --mode byok
 ```
 
 > **Regla anti-fabricación:** Las corridas con fixtures siempre llevan la etiqueta **`DRY-RUN / FIXTURE`** (`valid_as_real_model_benchmark: false`) y nunca inventan ahorros porcentuales ni tasas de éxito de LLMs reales. Cualquier herramienta externa faltante (`terraform`, `tofu`) o endpoint inalcanzable se reporta explícitamente como **`NO EJECUTADA / OMITIDA`**. Consulta [`benchmarks/v0.2/README.md`](./benchmarks/v0.2/README.md).
+
+### Comparativa Pareada A/B de 50 Tareas (DeepSeek BYOK)
+
+<p align="center">
+  <img src="./assets/v0.2-paired-ab-benchmark.svg" alt="Tucana Code v0.2 Comparativa Pareada A/B de 50 Tareas en DeepSeek BYOK" width="100%" />
+</p>
+
+En igualdad estricta de modelo base (`deepseek-chat`, Budget Guard `$3.00 USD`, `$0.1036 USD` gasto total combinado y `0` cortes de presupuesto), **Tucana `v0.2` (Brazo B)** redujo **`-45.49%`** los tokens reales totales (`192,213 -> 104,780`), **`-56.44%`** el *input* sin caché, **`-45.73%`** el coste USD, **`-47.99%`** las peticiones HTTP y **`-38.93%`** la latencia media por tarea, elevando la aprobación compuesta de **`98%` a `100%`** con **`0` escapes críticos (`FAR: 1 -> 0`)**. Las `11` verificaciones externas faltantes (`terraform`/`tofu`) y `bwrap` en macOS ARM64 (`Seatbelt` activo) se reportaron explícitamente como `NO EJECUTADA / OMITIDA`.

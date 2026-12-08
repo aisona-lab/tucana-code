@@ -13,9 +13,12 @@ import {
   DEFAULT_MLX_URL,
   DEFAULT_OLLAMA_URL,
   DEFAULT_TUCANA_GUARD_S1_ADAPTER,
+  DEFAULT_XAI_MODEL,
+  DEFAULT_XAI_URL,
   discoverSystem1Models,
   evaluateSystem1Command,
   isOpenAiCompatUrl,
+  isXaiBaseUrl,
   normalizeOpenAiCompatBaseUrl,
   resolveSystem1Candidates,
 } from "./system1.ts";
@@ -50,7 +53,7 @@ function isLmStudioDefaultPort(rawUrl: string): boolean {
 }
 
 export interface ConnectLocalSystem1Input {
-  readonly preset?: "lmstudio" | "ollama" | "mlx";
+  readonly preset?: "lmstudio" | "ollama" | "mlx" | "xai";
   readonly url?: string;
   readonly model?: string;
   readonly loraAdapter?: string;
@@ -78,12 +81,20 @@ export async function connectLocalSystem1(
   const isMlx = input.preset === "mlx";
   const isLmStudio = input.preset === "lmstudio";
   const isOllama = input.preset === "ollama";
+  const isXai = input.preset === "xai" || (!isOllama && !isMlx && !isLmStudio && Boolean(input.url && isXaiBaseUrl(input.url)));
   const rawUrl =
     input.url?.trim() ||
-    (isMlx ? DEFAULT_MLX_URL : isOllama ? DEFAULT_OLLAMA_URL : DEFAULT_LMSTUDIO_URL);
+    (isXai
+      ? DEFAULT_XAI_URL
+      : isMlx
+        ? DEFAULT_MLX_URL
+        : isOllama
+          ? DEFAULT_OLLAMA_URL
+          : DEFAULT_LMSTUDIO_URL);
 
   const useOpenAiCompat =
     input.openaiCompat === true ||
+    isXai ||
     isLmStudio ||
     isMlx ||
     isOpenAiCompatUrl(rawUrl) ||
@@ -100,9 +111,11 @@ export async function connectLocalSystem1(
           : `http://${rawUrl}`
         ).replace(/\/+$/, "");
 
+  const probeApiKey = isXai ? process.env.XAI_API_KEY?.trim() : undefined;
   const probe = await discoverSystem1Models({
     adapter,
     baseUrl,
+    ...(probeApiKey ? { apiKey: probeApiKey } : {}),
     timeoutMs: 800,
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
   });
@@ -115,19 +128,21 @@ export async function connectLocalSystem1(
         ? DEFAULT_TUCANA_GUARD_S1_ADAPTER
         : undefined;
 
-  const runtimePreference: System1RuntimePreference | undefined = isMlx
-    ? "mlx"
-    : isLmStudio
-      ? "lmstudio"
-      : isOllama
-        ? "ollama"
-        : undefined;
+  const runtimePreference: System1RuntimePreference | undefined = isXai
+    ? "api"
+    : isMlx
+      ? "mlx"
+      : isLmStudio
+        ? "lmstudio"
+        : isOllama
+          ? "ollama"
+          : undefined;
 
   const explicitModel = input.model?.trim();
   const resolvedModel =
     explicitModel && explicitModel.length > 0
       ? explicitModel
-      : probe.models[0] ?? (isMlx ? resolvedLoraAdapter : undefined);
+      : probe.models[0] ?? (isXai ? DEFAULT_XAI_MODEL : isMlx ? resolvedLoraAdapter : undefined);
 
   const system1: SavedSystem1Config = {
     adapter,
@@ -158,6 +173,7 @@ function printSystem1Usage(): void {
       "  system1 set --mlx [--url <http://127.0.0.1:8080/v1>] [--model <id>] [--lora-adapter <name>] [--timeout-ms <ms>] [--config-file <path>] [--json]",
       "  system1 set --lmstudio [--url <http://localhost:1234/v1>] [--model <id>] [--lora-adapter <name>] [--timeout-ms <ms>] [--config-file <path>] [--json]",
       "  system1 set --ollama [--url <http://127.0.0.1:11434>] [--model <id>] [--lora-adapter <name>] [--timeout-ms <ms>] [--config-file <path>] [--json]",
+      "  system1 set --xai [--model <grok-code-fast-1>] [--timeout-ms <ms>] [--config-file <path>] [--json]",
       "  system1 set --url <url> [--openai-compat] [--model <id>] [--lora-adapter <name>] [--timeout-ms <ms>] [--config-file <path>] [--json]",
       "  system1 set --off [--config-file <path>] [--json]",
       "  system1 test [--command <cmd>] [--config-file <path>] [--json]",
@@ -198,6 +214,7 @@ export async function runSystem1Cli(
       probe = await discoverSystem1Models({
         adapter: primary.adapter,
         baseUrl: primary.baseUrl,
+        ...(primary.apiKey ? { apiKey: primary.apiKey } : {}),
         timeoutMs: 800,
       });
     }
@@ -277,9 +294,12 @@ export async function runSystem1Cli(
     const useMlx = hasFlag(args, "--mlx");
     const useLmStudio = hasFlag(args, "--lmstudio");
     const useOllama = hasFlag(args, "--ollama");
+    const useXai = hasFlag(args, "--xai");
     const explicitUrl = readFlagValue(args, "--url");
-    if (!useMlx && !useLmStudio && !useOllama && !explicitUrl) {
-      process.stderr.write("Specify --mlx, --lmstudio, --ollama, --url <endpoint>, or --off.\n");
+    if (!useMlx && !useLmStudio && !useOllama && !useXai && !explicitUrl) {
+      process.stderr.write(
+        "Specify --mlx, --lmstudio, --ollama, --xai, --url <endpoint>, or --off.\n",
+      );
       process.exitCode = 1;
       return;
     }
@@ -304,13 +324,15 @@ export async function runSystem1Cli(
     }
 
     const model = readFlagValue(args, "--model");
-    const preset: "mlx" | "lmstudio" | "ollama" | undefined = useMlx
-      ? "mlx"
-      : useLmStudio
-        ? "lmstudio"
-        : useOllama
-          ? "ollama"
-          : undefined;
+    const preset: "mlx" | "lmstudio" | "ollama" | "xai" | undefined = useXai
+      ? "xai"
+      : useMlx
+        ? "mlx"
+        : useLmStudio
+          ? "lmstudio"
+          : useOllama
+            ? "ollama"
+            : undefined;
     const result = await connectLocalSystem1({
       ...(preset ? { preset } : {}),
       ...(explicitUrl ? { url: explicitUrl } : {}),
@@ -327,11 +349,15 @@ export async function runSystem1Cli(
     }
 
     const adapterLabel =
-      result.system1.runtimePreference === "mlx"
-        ? "MLX (Apple Silicon)"
-        : result.system1.adapter === "local-openai-compat"
-          ? "LM Studio / OpenAI-compat"
-          : "Ollama";
+      result.system1.runtimePreference === "api" &&
+      result.system1.baseUrl &&
+      isXaiBaseUrl(result.system1.baseUrl)
+        ? "xAI Grok (BYOK, XAI_API_KEY)"
+        : result.system1.runtimePreference === "mlx"
+          ? "MLX (Apple Silicon)"
+          : result.system1.adapter === "local-openai-compat"
+            ? "LM Studio / OpenAI-compat"
+            : "Ollama";
     const lines = [
       `System 1 configured (${adapterLabel})`,
       `  Config:   ${result.configFilePath}`,

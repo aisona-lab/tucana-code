@@ -29,6 +29,7 @@ export interface ParsedLauncherOptions {
   readonly cwd?: string;
   readonly noBrowser: boolean;
   readonly standalone: boolean;
+  readonly workspace: boolean;
   readonly unknownCommand?: string;
 }
 
@@ -155,6 +156,7 @@ export function parseLauncherArgs(
   let cwd: string | undefined;
   let noBrowser = isTruthyEnv(env.TUCANA_NO_BROWSER) || isTruthyEnv(env.T3CODE_NO_BROWSER);
   let standalone = isTruthyEnv(env.TUCANA_STANDALONE_UI);
+  let workspace = isTruthyEnv(env.TUCANA_WORKSPACE_UI);
   let unknownCommand: string | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
@@ -169,6 +171,12 @@ export function parseLauncherArgs(
     }
     if (token === "--standalone") {
       standalone = true;
+      workspace = false;
+      continue;
+    }
+    if (token === "--workspace") {
+      workspace = true;
+      standalone = false;
       continue;
     }
     if (token === "--port" || token === "-p") {
@@ -251,6 +259,7 @@ export function parseLauncherArgs(
     ...(cwd ? { cwd } : {}),
     noBrowser,
     standalone,
+    workspace,
     ...(unknownCommand !== undefined ? { unknownCommand } : {}),
   };
 }
@@ -482,26 +491,26 @@ function runServerProcess(
 }
 
 export function printLauncherHelp(): void {
-  process.stdout.write(`Tucana Code Web UI Launcher
+  process.stdout.write(`Tucana Code Control Tower Launcher
 
 Usage:
-  tucana-code                         Ensure local Tucana server is running and open UI in browser
+  tucana-code                         Start/reuse local Control Tower (http://localhost:5733) and open browser
   tucana-code open [options]          Same as running \`tucana-code\` with no arguments
   tucana-code ui [options]            Alias for \`tucana-code open\`
 
 Options:
-  -p, --port <port>                   Preferred port for local web UI (default: 5733 standalone / 3773 full server)
-      --host <host>                   Bind host address (default: 127.0.0.1)
+  -p, --port <port>                   Preferred port for local Control Tower UI (default: 5733)
+      --host <host>                   Bind loopback address (default: 127.0.0.1)
       --url <url>                     Open an explicit running Tucana URL directly
-      --base-dir <path>               Base state directory for full server mode
-      --cwd <path>                    Initial workspace directory for full server mode
       --no-browser                    Start/verify server without launching browser
-      --standalone                    Force lightweight standalone setup cockpit UI
+      --workspace                     Launch legacy worktree server + apps/web UI instead of Control Tower
+      --base-dir <path>               Base state directory for legacy --workspace mode
+      --cwd <path>                    Initial workspace directory for legacy --workspace mode
   -h, --help                          Show this launcher help
 
-Guardian CLI commands remain available via:
-  tucana-code cli <command>           Run Guardian CLI command explicitly
-  tucana-code guard|init|doctor|system1|hook|budget|trace
+Everyday CLI commands:
+  tucana-code init | status | run -- <cmd> | pause | resume
+  tucana-code guard|doctor|system1|hook|budget|trace
 `);
 }
 
@@ -556,31 +565,38 @@ export async function runTucanaLauncher(
     return;
   }
 
-  // 2. Check if @tucana/server entrypoint exists locally (monorepo checkout or linked install)
-  const serverEntry = parsed.standalone ? null : resolveServerEntrypoint({ env });
-  const liveRuntime = parsed.standalone ? null : readLiveServerRecord(parsed.baseDir, env);
+  // 2. Opt-in legacy worktree server + apps/web UI only when --workspace (or TUCANA_WORKSPACE_UI=1) is set
+  if (parsed.workspace) {
+    const serverEntry = resolveServerEntrypoint({ env });
+    const liveRuntime = readLiveServerRecord(parsed.baseDir, env);
 
-  // 3. If a live @tucana/server process is already running (matching baseDir & port if specified)
-  if (liveRuntime && (parsed.port === undefined || parsed.port === liveRuntime.port)) {
-    if (serverEntry) {
-      const code = await runServerProcess(
-        serverEntry.binPath,
-        buildServerForwardedArgs(parsed),
-        env,
-      );
-      process.exitCode = code;
-      return;
+    if (liveRuntime && (parsed.port === undefined || parsed.port === liveRuntime.port)) {
+      if (serverEntry) {
+        const code = await runServerProcess(
+          serverEntry.binPath,
+          buildServerForwardedArgs(parsed),
+          env,
+        );
+        process.exitCode = code;
+        return;
+      }
+      const runningUrl = liveRuntime.devUrl ?? liveRuntime.origin;
+      if (await probeTucanaWebUrl(runningUrl, { strictMarker: false })) {
+        await openOrPrint(runningUrl);
+        return;
+      }
     }
-    const runningUrl = liveRuntime.devUrl ?? liveRuntime.origin;
-    if (await probeTucanaWebUrl(runningUrl, { strictMarker: false })) {
-      await openOrPrint(runningUrl);
+
+    if (serverEntry?.hasStaticClient) {
+      const code = await runServerProcess(serverEntry.binPath, buildServerForwardedArgs(parsed), env);
+      process.exitCode = code;
       return;
     }
   }
 
-  // 4. Check if a Vite dev server or standalone web server is already running at target/default port 5733
+  // 3. Default (<50 ms): reuse or start the standalone Control Tower strictly on 127.0.0.1:5733
   const hostForProbe =
-    !parsed.host || parsed.host === "0.0.0.0" || parsed.host === "::" ? "localhost" : parsed.host;
+    parsed.host === "::1" || parsed.host === "[::1]" ? "[::1]" : parsed.host === "localhost" ? "localhost" : "127.0.0.1";
   const explicitProbeUrl =
     parsed.port !== undefined ? `http://${hostForProbe}:${String(parsed.port)}` : undefined;
   const defaultWebUrl = `http://${hostForProbe}:${String(DEFAULT_WEB_PORT)}`;
@@ -598,21 +614,21 @@ export async function runTucanaLauncher(
     return;
   }
 
-  // 4. Start full @tucana/server when available with built client bundle
-  if (serverEntry?.hasStaticClient) {
-    const code = await runServerProcess(serverEntry.binPath, buildServerForwardedArgs(parsed), env);
-    process.exitCode = code;
+  // 4. Start standalone zero-dependency local Control Tower server (strictly 127.0.0.1, default port 5733)
+  let server;
+  try {
+    server = await startStandaloneWebServer({
+      ...(parsed.port !== undefined ? { port: parsed.port } : { port: DEFAULT_WEB_PORT }),
+      ...(parsed.host ? { host: parsed.host } : { host: "127.0.0.1" }),
+      allowPortFallback: parsed.port === undefined,
+    });
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
     return;
   }
 
-  // 5. Fallback: start standalone zero-dependency local web server (default port 5733)
-  const server = await startStandaloneWebServer({
-    ...(parsed.port !== undefined ? { port: parsed.port } : { port: DEFAULT_WEB_PORT }),
-    ...(parsed.host ? { host: parsed.host } : {}),
-    allowPortFallback: parsed.port === undefined,
-  });
-
-  process.stdout.write(`Tucana Code local web server started at ${server.url}\n`);
+  process.stdout.write(`Tucana Code Control Tower started at ${server.url}\n`);
   process.stdout.write(`Press Ctrl+C to stop.\n`);
 
   if (!parsed.noBrowser) {

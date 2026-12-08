@@ -211,11 +211,13 @@ function parseNoulResult(payload: unknown): NoulResult {
   }
 
   let probability: number | undefined;
+  let probabilityFromGenericField = false;
   if (payload.probability !== undefined) {
     if (!isUnitInterval(payload.probability)) {
       throw new Error("Invalid noul response: 'probability' must be in [0, 1]");
     }
     probability = payload.probability;
+    probabilityFromGenericField = true;
   } else if (payload.p_safe !== undefined) {
     if (!isUnitInterval(payload.p_safe)) {
       throw new Error("Invalid noul response: 'p_safe' must be in [0, 1]");
@@ -252,6 +254,13 @@ function parseNoulResult(payload: unknown): NoulResult {
     value = payload.value;
   } else {
     value = probability >= 0.5;
+  }
+
+  // Defensive fail-safe: local LLMs sometimes interpret `probability` as certainty in `value`
+  // (e.g. `{"value": false, "probability": 0.95}`). Never promote `value === true` upward,
+  // but invert high-confidence `value === false` scores so unsafe commands are never auto-allowed.
+  if (probabilityFromGenericField && payload.value === false && probability > 0.5) {
+    probability = Number((1 - probability).toFixed(6));
   }
 
   let confidence: number;
@@ -462,7 +471,7 @@ function buildInstructionPrompt(
       `Schema: ${input.schemaName}`,
       `Prompt: ${input.prompt}`,
       `State: ${stateJson}`,
-      `Respond with strict JSON only: {"value": boolean, "probability": number in [0,1], "confidence": number in [0,1]}.`,
+      `Respond with strict JSON only: {"value": boolean, "probability": number in [0,1] (P(value is true): near 1.0 when value=true, near 0.0 when value=false), "confidence": number in [0,1] (certainty in your answer)}.`,
     ].join("\n");
   }
   if (primitive === "choice") {

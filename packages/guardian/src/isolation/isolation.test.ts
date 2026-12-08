@@ -76,6 +76,7 @@ describe("OS Sandbox detection & backend profile builders", () => {
 
     expect(profile).toContain("(version 1)");
     expect(profile).toContain("(deny default)");
+    expect(profile).toContain('(import "bsd.sb")');
     expect(profile).toContain('(subpath "/tmp/tucana-ws")');
     expect(profile).toContain('(subpath "/tmp/tucana-tmp")');
     expect(profile).toContain("(deny file-read* file-write*");

@@ -453,7 +453,7 @@ if (process.env.TUCANA_NODE_TEST_WORKER === "1") {
     const rel = NodePath.relative(REPO_ROOT, filePath);
     const res = NodeChildProcess.spawnSync(
       process.execPath,
-      ["--import", selfUrl, filePath],
+      ["--test-reporter=tap", "--import", selfUrl, filePath],
       {
         cwd: REPO_ROOT,
         encoding: "utf8",

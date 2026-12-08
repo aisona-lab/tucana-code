@@ -69,7 +69,7 @@ describe("packages/cli dispatch and browser launcher", () => {
     ]);
   });
 
-  it("parses launcher flags and port precedence", () => {
+  it("parses launcher flags, workspace opt-in, and port precedence", () => {
     const parsed = parseLauncherArgs(
       ["open", "--port", "5733", "--no-browser", "--standalone"],
       {},
@@ -77,7 +77,11 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(parsed.port).toBe(5733);
     expect(parsed.noBrowser).toBe(true);
     expect(parsed.standalone).toBe(true);
+    expect(parsed.workspace).toBe(false);
     expect(parsed.help).toBe(false);
+
+    const workspaceParsed = parseLauncherArgs(["open", "--workspace"], {});
+    expect(workspaceParsed.workspace).toBe(true);
 
     const fromEnv = parseLauncherArgs(["ui"], { PORT: "5800", TUCANA_NO_BROWSER: "1" });
     expect(fromEnv.port).toBe(5800);
@@ -317,12 +321,185 @@ describe("packages/cli dispatch and browser launcher", () => {
       runLauncherImpl,
       runGuardianCliImpl,
     });
+    await dispatchTucanaCli(["status", "--json"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["run", "--", "git", "status"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["pause"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["resume"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
 
     expect(calls).toEqual([
       { kind: "guardian", args: ["feedback", "summary", "--json"] },
       { kind: "guardian", args: ["sandbox", "status", "--json"] },
       { kind: "guardian", args: ["mesh", "status", "--json"] },
+      { kind: "guardian", args: ["status", "--json"] },
+      { kind: "guardian", args: ["run", "--", "git", "status"] },
+      { kind: "guardian", args: ["pause"] },
+      { kind: "guardian", args: ["resume"] },
     ]);
+  });
+
+  it("enforces loopback bind, CSRF POST origin checks, cached probes, 1-click activate, and safe simulator tags", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-guardrails-"));
+    tempDirs.push(tmpDir);
+    const tucanaHome = NodePath.join(tmpDir, ".tucana-code");
+    const claudeSettingsPath = NodePath.join(tmpDir, ".claude", "settings.json");
+
+    // 1. Refuse non-loopback bind host
+    await expect(
+      startStandaloneWebServer({ port: 0, host: "0.0.0.0", tucanaHome }),
+    ).rejects.toThrow(/loopback/i);
+
+    let probeCount = 0;
+    const server = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      tucanaHome,
+      claudeSettingsPath,
+      probeLocalRuntimesImpl: async () => {
+        probeCount += 1;
+        return {
+          checkedAt: "2026-12-08T12:00:00.000Z",
+          runtimes: [],
+          xaiConfigured: false,
+        };
+      },
+    });
+    cleanups.push(server.close);
+
+    // 2. probe=0 skips network probes; probe=1 runs probe
+    await fetch(`${server.url}/api/tucana/status?probe=0`);
+    expect(probeCount).toBe(0);
+    await fetch(`${server.url}/api/tucana/status?probe=1`);
+    expect(probeCount).toBe(1);
+    await fetch(`${server.url}/api/tucana/status?probe=0`);
+    expect(probeCount).toBe(1);
+
+    // 3. Reject cross-origin and cross-site POST requests (CSRF guard)
+    const csrfBadOrigin = await fetch(`${server.url}/api/tucana/try`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://evil.example",
+      },
+      body: JSON.stringify({ scenario: "safe" }),
+    });
+    expect(csrfBadOrigin.status).toBe(403);
+
+    const csrfWrongPort = await fetch(`${server.url}/api/tucana/activate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://localhost:9999",
+      },
+      body: JSON.stringify({ currency: "USD" }),
+    });
+    expect(csrfWrongPort.status).toBe(403);
+
+    const csrfCrossSite = await fetch(`${server.url}/api/tucana/budget`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "cross-site",
+      },
+      body: JSON.stringify({ currency: "USD", dailyLimitLocal: 5 }),
+    });
+    expect(csrfCrossSite.status).toBe(403);
+
+    const csrfBadHostStatus = await new Promise<number>((resolve, reject) => {
+      const req = NodeHttp.request(
+        {
+          hostname: "127.0.0.1",
+          port: server.port,
+          path: "/api/tucana/activate",
+          method: "POST",
+          headers: {
+            Host: "evil.example:5733",
+            "Content-Type": "application/json",
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.once("error", reject);
+      req.end(JSON.stringify({ currency: "USD" }));
+    });
+    expect(csrfBadHostStatus).toBe(403);
+
+    // 4. Same-origin POST /api/tucana/activate configures local currency, hooks, mode, and onboardingCompleted
+    const activateRes = await fetch(`${server.url}/api/tucana/activate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: `http://127.0.0.1:${String(server.port)}`,
+      },
+      body: JSON.stringify({
+        currency: "MXN",
+        dailyLimitLocal: 201,
+        threadLimitLocal: 40.2,
+        mode: "active",
+        language: "es",
+        agents: { claude: true, codex: true, gemini: true },
+      }),
+    });
+    expect(activateRes.status).toBe(200);
+    const activated = (await activateRes.json()) as {
+      ok: boolean;
+      status: {
+        onboardingCompleted: boolean;
+        claudeHookInstalled: boolean;
+        budget: { currency: string; dailyLimitUsd: number; threadLimitUsd: number };
+        agents: Array<{ id: string; status: string }>;
+      };
+    };
+    expect(activated.ok).toBe(true);
+    expect(activated.status.onboardingCompleted).toBe(true);
+    expect(activated.status.claudeHookInstalled).toBe(true);
+    expect(activated.status.budget.currency).toBe("MXN");
+    expect(activated.status.budget.dailyLimitUsd).toBeCloseTo(10, 4);
+    expect(activated.status.budget.threadLimitUsd).toBeCloseTo(2, 4);
+    expect(activated.status.agents.find((a) => a.id === "codex")?.status).toBe("protected");
+    expect(activated.status.agents.find((a) => a.id === "gemini")?.status).toBe("protected");
+    expect(activated.status.agents.find((a) => a.id === "grok")?.status).toBe("shell_guard_byok");
+
+    // 5. POST /api/tucana/try evaluates safely without executing and tags traces with ["simulator"]
+    const markerFile = NodePath.join(tmpDir, "should-not-exist.txt");
+    const tryDanger = await fetch(`${server.url}/api/tucana/try`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: `http://localhost:${String(server.port)}`,
+      },
+      body: JSON.stringify({ scenario: "dangerous" }),
+    });
+    expect(tryDanger.status).toBe(200);
+    const dangerPayload = (await tryDanger.json()) as {
+      ok: boolean;
+      evaluation: { verdict: string };
+      telemetry: { recentTraces: Array<{ tags?: string[] }> };
+    };
+    expect(dangerPayload.evaluation.verdict).toBe("block");
+    expect(dangerPayload.telemetry.recentTraces[0]?.tags).toContain("simulator");
+
+    const tryTouch = await fetch(`${server.url}/api/tucana/try`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scenario: "custom", command: `touch ${markerFile}` }),
+    });
+    expect(tryTouch.status).toBe(200);
+    await expect(NodeFSP.access(markerFile)).rejects.toThrow();
   });
 });
 

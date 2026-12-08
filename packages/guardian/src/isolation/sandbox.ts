@@ -318,6 +318,7 @@ export function buildSeatbeltProfile(options: SeatbeltProfileOptions): string {
   const lines: string[] = [
     "(version 1)",
     "(deny default)",
+    '(import "bsd.sb")',
     "(allow process-exec)",
     "(allow process-fork)",
     "(allow signal (target self))",

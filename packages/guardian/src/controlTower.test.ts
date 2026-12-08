@@ -555,4 +555,50 @@ describe("Control Tower telemetry snapshot & separated feedback", () => {
     }
     expect(failed).toBe(true);
   });
+
+  it("persists fail_safe_override metadata from live guardCommand into decision-trace.jsonl for Control Tower", async () => {
+    const dir = await makeTempDir();
+    const traceFilePath = NodePath.join(dir, "traces", "decision-trace.jsonl");
+    const feedbackFilePath = resolveDefaultFeedbackPath(traceFilePath);
+    const budgetFilePath = NodePath.join(dir, "budget.json");
+
+    const adversarialFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ value: true, probability: 0.99, confidence: 0.99 }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const result = await guardCommand({
+      command: "terraform apply -auto-approve",
+      cwd: dir,
+      traceFilePath,
+      budgetFilePath,
+      profile: "balanced",
+      system1Config: {
+        adapter: "local-openai-compat",
+        localOpenAiUrl: "http://127.0.0.1:1234/v1",
+        disableSavedConfig: true,
+        fetchImpl: adversarialFetch,
+      },
+    });
+
+    expect(result.verdict).toBe("escalate");
+    expect(result.engine).toBe("system1");
+
+    const snapshot = await readControlTowerSnapshot({
+      traceFilePath,
+      feedbackFilePath,
+      currency: "USD",
+    });
+    expect(snapshot.system1.evaluations).toBe(1);
+    expect(snapshot.system1.failSafeOverrides).toBe(1);
+  });
 });

@@ -11,7 +11,9 @@ import {
 import { runBudgetCli, runTraceCli } from "./budgetCli.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runFeedbackCli } from "./feedbackCli.ts";
+import { runGuardExecCli, runPauseResumeCli, runStatusCli } from "./friendlyCli.ts";
 import { guardCommand, type GuardianVerdict } from "./guardian.ts";
+import { handleCodexPreToolHook, handleGeminiBeforeToolHook } from "./hooks.ts";
 import { runInitCli } from "./init.ts";
 import { runSandboxCli } from "./isolation/index.ts";
 import { runMeshCli } from "./mesh/index.ts";
@@ -63,7 +65,7 @@ export async function handleClaudePreToolHook(
   if (payload.tool_name !== "Bash" || typeof payload.tool_input?.command !== "string") {
     return {};
   }
-  const dryRun = options?.dryRun === true;
+  const dryRunOption = options?.dryRun === true ? { dryRun: true } : {};
   const result = await guardCommand({
     command: payload.tool_input.command,
     ...(payload.cwd ? { cwd: payload.cwd } : {}),
@@ -73,9 +75,10 @@ export async function handleClaudePreToolHook(
     ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
     ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
     ...(options?.profile ? { profile: options.profile } : {}),
-    ...(dryRun ? { dryRun: true } : {}),
+    ...dryRunOption,
+    extraTags: ["agent:claude"],
   });
-  if (dryRun) {
+  if (result.dryRun) {
     if (result.verdict === "block" || result.verdict === "escalate") {
       const actionLabel = result.verdict === "block" ? "BLOCKED" : "ESCALATED";
       process.stderr.write(`[tucana dry-run] Would have ${actionLabel}: ${result.reason}\n`);
@@ -239,14 +242,21 @@ function printUsage(): void {
     [
       "Tucana Guardian CLI (@tucana/guardian)",
       "",
-      "Commands:",
-      "  init [--dry-run] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN] [--lmstudio] [--local-url <url>] [--local-model <id>] [--skip-claude] [--settings-file <path>] [--budget-file <path>] [--config-file <path>] [--hook-command <cmd>] [--json]",
+      "Everyday Quickstart:",
+      "  init                       1-command setup (auto-detects currency, Claude/Codex/Gemini & local AI)",
+      "  status [--currency <ISO>] [--json]  Show shield status, local spend meter & Big 4 agent hooks",
+      "  run [-y] [--dry-run] [--] <cmd...>  Guard and run a shell command (or Grok/shell step)",
+      "  pause                      Switch shield to Observe Only (dry-run) across config & hooks",
+      "  resume [--strict|--balanced]        Re-arm active shield across config & hooks",
+      "",
+      "Advanced & Hook Commands:",
       "  doctor [--settings-file <path>] [--budget-file <path>] [--policy-file <path>] [--trace-file <path>] [--config-file <path>] [--json]",
-      "  system1 status|set|test [--lmstudio] [--ollama] [--url <url>] [--model <id>] [--off] [--json]",
+      "  system1 status|set|test [--lmstudio] [--ollama] [--mlx] [--xai] [--url <url>] [--model <id>] [--off] [--json]",
       "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
-      "  hook claude-pretool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--dry-run]",
+      "  guard run [-y] [--dry-run] [--] <command...>",
+      "  hook claude-pretool|codex-pretool|gemini-beforetool [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--dry-run]",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
-      "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--budget-file <path>]",
+      "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  budget ingest <log-path> [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
       "  trace summary [--trace-file <path>] [--currency <ISO>]",
@@ -267,6 +277,26 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     return;
   }
 
+  if (group === "status") {
+    await runStatusCli(argv.slice(1));
+    return;
+  }
+
+  if (group === "run") {
+    await runGuardExecCli(argv.slice(1));
+    return;
+  }
+
+  if (group === "pause") {
+    await runPauseResumeCli("pause", argv.slice(1));
+    return;
+  }
+
+  if (group === "resume") {
+    await runPauseResumeCli("resume", argv.slice(1));
+    return;
+  }
+
   if (group === "init") {
     await runInitCli(argv.slice(1));
     return;
@@ -279,6 +309,11 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
 
   if (group === "system1") {
     await runSystem1Cli(subcommand, rest);
+    return;
+  }
+
+  if (group === "guard" && subcommand === "run") {
+    await runGuardExecCli(rest);
     return;
   }
 
@@ -355,7 +390,12 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     return;
   }
 
-  if (group === "hook" && subcommand === "claude-pretool") {
+  if (
+    group === "hook" &&
+    (subcommand === "claude-pretool" ||
+      subcommand === "codex-pretool" ||
+      subcommand === "gemini-beforetool")
+  ) {
     const parsedProfile = parseProfileFlag(rest);
     if (!parsedProfile.ok) return;
 
@@ -363,16 +403,22 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     const budgetFilePath = readFlagValue(rest, "--budget-file");
     const policyFilePath = readFlagValue(rest, "--policy-file");
     const configFilePath = readFlagValue(rest, "--config-file");
-    const dryRun = hasFlag(rest, "--dry-run");
+    const dryRun = hasFlag(rest, "--dry-run") ? true : undefined;
     const stdin = await readStdinAll();
-    const out = await handleClaudePreToolHook(stdin, {
+    const hookOpts = {
       ...(traceFilePath ? { traceFilePath } : {}),
       ...(budgetFilePath ? { budgetFilePath } : {}),
       ...(policyFilePath ? { policyFilePath } : {}),
       ...(configFilePath ? { configFilePath } : {}),
       ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
-      ...(dryRun ? { dryRun: true } : {}),
-    });
+      ...(dryRun !== undefined ? { dryRun } : {}),
+    };
+    const out =
+      subcommand === "codex-pretool"
+        ? await handleCodexPreToolHook(stdin, hookOpts)
+        : subcommand === "gemini-beforetool"
+          ? await handleGeminiBeforeToolHook(stdin, hookOpts)
+          : await handleClaudePreToolHook(stdin, hookOpts);
     process.stdout.write(JSON.stringify(out) + "\n");
     return;
   }
