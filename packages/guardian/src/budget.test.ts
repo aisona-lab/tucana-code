@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI tests.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DECISION_TRACE_SCHEMA_VERSION, type DecisionTraceRecord } from "@tucana/jev-core";
@@ -17,6 +17,7 @@ import {
   normalizeSoftWarnPct,
   readBudgetState,
   recordUsageSpend,
+  resolveModelRateCard,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
   todayUtcDay,
@@ -30,7 +31,7 @@ import { ingestUsageLogFile, parseUsageLogContent } from "./sessionUsage.ts";
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
-  const dir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-budget-test-"));
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-budget-test-"));
   tempDirs.push(dir);
   return dir;
 }
@@ -40,7 +41,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    await NodeFS.rm(dir, { recursive: true, force: true });
+    await NodeFSP.rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -182,7 +183,7 @@ describe("Actual vs estimated vs mixed kill-switch disclosure", () => {
     const legacyPath = NodePath.join(dir, "legacy-budget.json");
     const today = todayUtcDay();
 
-    await NodeFS.writeFile(
+    await NodeFSP.writeFile(
       legacyPath,
       JSON.stringify({
         schemaVersion: "0.1.0",
@@ -312,7 +313,7 @@ describe("sessionUsage.ts local log ingestion (0 network)", () => {
       }),
     ].join("\n");
 
-    await NodeFS.writeFile(logPath, lines + "\n", "utf8");
+    await NodeFSP.writeFile(logPath, lines + "\n", "utf8");
 
     const { parsed, state } = await ingestUsageLogFile({
       logFilePath: logPath,
@@ -386,7 +387,7 @@ describe("budgetCli.ts subcommands and read-only trace summary", () => {
     expect(recJson.halted).toBe(false);
 
     // 3) budget ingest exceeding limit
-    await NodeFS.writeFile(
+    await NodeFSP.writeFile(
       logPath,
       JSON.stringify({
         data: [
@@ -442,7 +443,7 @@ describe("budgetCli.ts subcommands and read-only trace summary", () => {
       metadata: { tags: ["system0", "allow"] },
     };
     await appendDecisionTraceJsonl(traceFilePath, sampleTrace);
-    const beforeBytes = await NodeFS.readFile(traceFilePath);
+    const beforeBytes = await NodeFSP.readFile(traceFilePath);
     const beforeHash = NodeCrypto.createHash("sha256").update(beforeBytes).digest("hex");
 
     const traceRes = await captureCliOutput(() =>
@@ -455,7 +456,7 @@ describe("budgetCli.ts subcommands and read-only trace summary", () => {
     expect(traceJson.currency).toBe("ARS");
     expect(traceJson.formattedTotalCost).toBe("ARS$3");
 
-    const afterBytes = await NodeFS.readFile(traceFilePath);
+    const afterBytes = await NodeFSP.readFile(traceFilePath);
     const afterHash = NodeCrypto.createHash("sha256").update(afterBytes).digest("hex");
     expect(afterHash).toBe(beforeHash);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -579,7 +580,7 @@ describe("soft_warn_pct preventive warning & hard kill-switch preservation", () 
 
     // Supports reading legacy/snake_case `soft_warn_pct` in budget.json
     const snakePath = NodePath.join(dir, "snake-budget.json");
-    await NodeFS.writeFile(
+    await NodeFSP.writeFile(
       snakePath,
       JSON.stringify({
         schemaVersion: "0.1.0",
@@ -647,7 +648,7 @@ describe("soft_warn_pct preventive warning & hard kill-switch preservation", () 
     expect(guardSoft.budget.softWarning).toBe(true);
     expect(guardSoft.budget.status).toBe("soft_warn");
 
-    const traceRaw = await NodeFS.readFile(traceFilePath, "utf8");
+    const traceRaw = await NodeFSP.readFile(traceFilePath, "utf8");
     const traceRec = JSON.parse(traceRaw.trim()) as {
       input_state: { budget_soft_warning?: boolean; budget_utilization_pct?: number };
       metadata: { tags?: string[] };
@@ -705,6 +706,14 @@ describe("soft_warn_pct preventive warning & hard kill-switch preservation", () 
     expect(highSpendDisabled.halted).toBe(false);
     expect(highSpendDisabled.status).toBe("ok");
     expect(highSpendDisabled.softWarning).toBe(false);
+
+    const g4Rate = resolveModelRateCard("gemini-4-hydrogen-xhigh");
+    expect(g4Rate.matched).toBe(true);
+    expect(g4Rate.rate).toEqual({
+      inputPer1M: 2.0,
+      cachedInputPer1M: 0.1,
+      outputPer1M: 10.0,
+    });
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });

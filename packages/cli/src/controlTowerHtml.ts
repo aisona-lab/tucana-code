@@ -663,9 +663,9 @@ export function renderStandaloneControlTowerHtml(): string {
           <p class="muted" id="try-subtitle" style="margin-bottom:6px;">Test how Tucana classifies commands in &lt;1 ms without executing them.</p>
         </div>
         <div class="row">
-          <button class="btn btn-sm" data-try-scenario="safe" type="button">Safe: <code>git status</code></button>
-          <button class="btn btn-sm" data-try-scenario="dangerous" type="button">Danger: <code>rm -rf /</code></button>
-          <button class="btn btn-sm" data-try-scenario="gray_zone" type="button">Gray Zone: <code>npm run deploy:staging</code></button>
+          <button class="btn btn-sm" id="try-btn-safe" data-try-scenario="safe" type="button">Safe: <code>git status</code></button>
+          <button class="btn btn-sm" id="try-btn-dangerous" data-try-scenario="dangerous" type="button">Danger: <code>rm -rf /</code></button>
+          <button class="btn btn-sm" id="try-btn-gray" data-try-scenario="gray_zone" type="button">Gray Zone: <code>npm run deploy:staging</code></button>
         </div>
       </div>
       <div class="row" style="margin-top:8px;">
@@ -707,7 +707,7 @@ export function renderStandaloneControlTowerHtml(): string {
     <section class="card" id="control-tower-strip">
       <details>
         <summary id="ct-summary-title">Control Tower Metrics (Advanced Engineering Telemetry)</summary>
-        <p class="muted" style="margin-top:6px;">Observed local traces only (never synthetic). Compatible with Tucana Lab calibration contracts.</p>
+        <p class="muted" id="ct-summary-subtitle" style="margin-top:6px;">Observed local traces only (never synthetic). Compatible with Tucana Lab calibration contracts.</p>
         <div class="metrics-strip">
           <div class="metric-cell">
             <div class="metric-label">Cache &amp; Compaction</div>
@@ -777,6 +777,17 @@ export function renderStandaloneControlTowerHtml(): string {
         cardSpendTitle: "Today's Spend & Cap",
         editCap: "Edit",
         saveCap: "Save Settings",
+        editCurrency: "Currency",
+        editSub: "Plan / Month (Local)",
+        editDaily: "API Daily Cap",
+        editThread: "API Session Cap",
+        unlimitedPh: "Unlimited",
+        planUnit: "/mo",
+        modeActive: "Active",
+        modeStrict: "Strict",
+        modeObserve: "Observe",
+        s1SaveBtn: "Save",
+        s1ModelPh: "Model (auto)",
         statAgy: "Antigravity",
         statTokens: "Est. Tok Saved",
         statShadow: "Est. API Saved",
@@ -790,12 +801,23 @@ export function renderStandaloneControlTowerHtml(): string {
         trySubtitle: "Test how Tucana classifies commands in <1 ms without executing them.",
         tryPlaceholder: "Type any command to test safely (e.g. git push --force origin main)",
         testCmdBtn: "Test Command",
+        trySafePrefix: "Safe:",
+        tryDangerPrefix: "Danger:",
+        tryGrayPrefix: "Gray Zone:",
         feedTitle: "Recent Shield Activity",
         feedSubtitle: "Append-only local history. Approve or Override writes to separate feedback.jsonl.",
         refreshBtn: "Refresh",
+        thTime: "Time",
+        thCheck: "Check",
+        thVerdict: "Decision",
+        thCmd: "Command / Detail",
+        thFb: "Review",
+        simBadge: "Simulator",
         noTraces: "No activity recorded yet. Click a simulator button above or run commands in Antigravity.",
         simulatorNote: "Simulated safely: command was NOT executed.",
         ctSummaryTitle: "Control Tower Metrics (Advanced Engineering Telemetry)",
+        ctSummarySubtitle: "Observed local traces only (never synthetic). Compatible with Tucana Lab calibration contracts.",
+        noTracesYet: "No traces yet",
         approveBtn: "Approve",
         overrideBtn: "Override",
       },
@@ -831,6 +853,17 @@ export function renderStandaloneControlTowerHtml(): string {
         cardSpendTitle: "Gasto de Hoy y Tope",
         editCap: "Editar",
         saveCap: "Guardar",
+        editCurrency: "Moneda",
+        editSub: "Plan / Mes (Local)",
+        editDaily: "Tope Diario API",
+        editThread: "Tope Sesión API",
+        unlimitedPh: "Sin límite",
+        planUnit: "/mes",
+        modeActive: "Activo",
+        modeStrict: "Estricto",
+        modeObserve: "Observar",
+        s1SaveBtn: "Guardar",
+        s1ModelPh: "Modelo (auto)",
         statAgy: "Antigravity",
         statTokens: "Tok. Ahorrados",
         statShadow: "Valor API Evitado",
@@ -844,12 +877,23 @@ export function renderStandaloneControlTowerHtml(): string {
         trySubtitle: "Comprueba cómo clasifica Tucana los comandos en <1 ms sin ejecutarlos.",
         tryPlaceholder: "Escribe cualquier comando para probarlo seguro (ej. git push --force origin main)",
         testCmdBtn: "Probar Comando",
+        trySafePrefix: "Seguro:",
+        tryDangerPrefix: "Peligro:",
+        tryGrayPrefix: "Zona Gris:",
         feedTitle: "Actividad Reciente del Escudo",
         feedSubtitle: "Historial local inmutable. Aprobar o Corregir escribe aparte en feedback.jsonl.",
         refreshBtn: "Actualizar",
+        thTime: "Hora",
+        thCheck: "Chequeo",
+        thVerdict: "Decisión",
+        thCmd: "Comando / Detalle",
+        thFb: "Revisión",
+        simBadge: "Simulador",
         noTraces: "Sin actividad aún: prueba el simulador arriba o usa Antigravity App.",
         simulatorNote: "Simulado de forma segura: el comando NO se ejecutó.",
         ctSummaryTitle: "Control Tower Metrics (Telemetría Avanzada)",
+        ctSummarySubtitle: "Solo trazas locales observadas (nunca sintéticas). Compatible con los contratos de calibración de Tucana Lab.",
+        noTracesYet: "Sin trazas aún",
         approveBtn: "Aprobar",
         overrideBtn: "Corregir",
       }
@@ -926,6 +970,12 @@ export function renderStandaloneControlTowerHtml(): string {
         statusCache?.budget?.billingMode === "subscription" ? t("cardSubTitle") : t("cardSpendTitle");
       document.getElementById("toggle-edit-cap-btn").textContent = t("editCap");
       document.getElementById("save-budget-btn").textContent = t("saveCap");
+      document.getElementById("lbl-edit-currency").textContent = t("editCurrency");
+      document.getElementById("lbl-edit-sub").textContent = t("editSub");
+      document.getElementById("lbl-edit-daily").textContent = t("editDaily");
+      document.getElementById("lbl-edit-thread").textContent = t("editThread");
+      document.getElementById("daily-limit-local-input").placeholder = t("unlimitedPh");
+      document.getElementById("thread-limit-local-input").placeholder = t("unlimitedPh");
       document.getElementById("stat-agy-lbl").textContent = t("statAgy");
       document.getElementById("stat-tokens-lbl").textContent = t("statTokens");
       document.getElementById("stat-shadow-lbl").textContent = t("statShadow");
@@ -933,18 +983,38 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("stat-blocked-lbl").textContent = t("statBlocked");
       document.getElementById("stat-loops-lbl").textContent = t("statLoops");
       document.getElementById("card-agents-title").textContent = t("cardAgentsTitle");
+      const modeActiveBtn = document.querySelector('[data-live-mode="active"]');
+      const modeStrictBtn = document.querySelector('[data-live-mode="strict"]');
+      const modeObserveBtn = document.querySelector('[data-live-mode="dry-run"]');
+      if (modeActiveBtn) modeActiveBtn.textContent = t("modeActive");
+      if (modeStrictBtn) modeStrictBtn.textContent = t("modeStrict");
+      if (modeObserveBtn) modeObserveBtn.textContent = t("modeObserve");
       document.getElementById("card-s1-title").textContent = t("cardS1Title");
       document.getElementById("scan-local-ai-btn").textContent = t("scanLocalAi");
+      document.getElementById("s1-model-input").placeholder = t("s1ModelPh");
+      document.getElementById("connect-s1-btn").textContent = t("s1SaveBtn");
       document.getElementById("try-title").textContent = t("tryTitle");
       document.getElementById("try-subtitle").textContent = t("trySubtitle");
       document.getElementById("try-custom-input").placeholder = t("tryPlaceholder");
       document.getElementById("try-custom-btn").textContent = t("testCmdBtn");
+      document.getElementById("try-btn-safe").innerHTML = t("trySafePrefix") + " <code>git status</code>";
+      document.getElementById("try-btn-dangerous").innerHTML = t("tryDangerPrefix") + " <code>rm -rf /</code>";
+      document.getElementById("try-btn-gray").innerHTML = t("tryGrayPrefix") + " <code>npm run deploy:staging</code>";
       document.getElementById("feed-title").textContent = t("feedTitle");
       document.getElementById("feed-subtitle").textContent = t("feedSubtitle");
       document.getElementById("refresh-btn").textContent = t("refreshBtn");
+      document.getElementById("th-time").textContent = t("thTime");
+      document.getElementById("th-check").textContent = t("thCheck");
+      document.getElementById("th-verdict").textContent = t("thVerdict");
+      document.getElementById("th-cmd").textContent = t("thCmd");
+      document.getElementById("th-fb").textContent = t("thFb");
       document.getElementById("ct-summary-title").textContent = t("ctSummaryTitle");
+      document.getElementById("ct-summary-subtitle").textContent = t("ctSummarySubtitle");
       if (statusCache) {
         renderStatus(statusCache);
+      }
+      if (telemetryCache) {
+        renderTelemetry(telemetryCache);
       }
     }
 
@@ -1169,7 +1239,7 @@ export function renderStandaloneControlTowerHtml(): string {
           (status.budget.currency === "CLP" || status.budget.currency === "COP" || status.budget.currency === "ARS" ? "0" : "0.00") +
           (currentLang === "es" ? " API extra (Suscripción)" : " extra API spend (Subscription)");
         const planText = status.budget.formattedSubscriptionMonthly
-          ? (currentLang === "es" ? "Plan: " : "Plan: ") + status.budget.formattedSubscriptionMonthly + "/mo"
+          ? (currentLang === "es" ? "Plan: " : "Plan: ") + status.budget.formattedSubscriptionMonthly + t("planUnit")
           : (currentLang === "es" ? "Solo suscripción" : "Flat subscription mode");
         const modelText =
           telemetryCache?.subscriptionShowcase?.dominantObservedModel
@@ -1274,7 +1344,7 @@ export function renderStandaloneControlTowerHtml(): string {
                 body: JSON.stringify({ agent: agent.id }),
               });
               await loadStatus(false);
-              showFeedback(agent.label + " hook saved.");
+              showFeedback(agent.label + (currentLang === "es" ? ": hook guardado." : " hook saved."));
             } catch (err) {
               showFeedback(err.message, true);
             } finally {
@@ -1291,7 +1361,7 @@ export function renderStandaloneControlTowerHtml(): string {
             if (navigator.clipboard) {
               navigator.clipboard.writeText("tucana-code run -- ").catch(() => {});
             }
-            showFeedback("Copied: tucana-code run -- ");
+            showFeedback((currentLang === "es" ? "Copiado: " : "Copied: ") + "tucana-code run -- ");
           });
           row.appendChild(copyBtn);
         }
@@ -1347,10 +1417,10 @@ export function renderStandaloneControlTowerHtml(): string {
             await loadStatus(false);
             showFeedback(
               ch.id === "offline"
-                ? "Gray-zone helper set to Offline Ask-Me ($0)."
+                ? (currentLang === "es" ? "Asistente en modo Solo Preguntar ($0 offline)." : "Gray-zone helper set to Offline Ask-Me ($0).")
                 : res.reachable
-                  ? "Connected " + ch.label + ": " + (res.detectedModels.join(", ") || "ready")
-                  : "Saved " + ch.label + " (server currently offline or missing key)."
+                  ? (currentLang === "es" ? "Conectado " : "Connected ") + ch.label + ": " + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
+                  : (currentLang === "es" ? "Guardado " + ch.label + " (servidor apagado o falta API key)." : "Saved " + ch.label + " (server currently offline or missing key).")
             );
           } catch (err) {
             showFeedback(err.message, true);
@@ -1391,13 +1461,20 @@ export function renderStandaloneControlTowerHtml(): string {
       return "~" + String(Math.round(n));
     }
 
+    function formatTraceLocalTime(ts) {
+      if (!ts) return "";
+      const parsed = new Date(ts);
+      if (Number.isNaN(parsed.getTime())) return String(ts).slice(11, 19);
+      return parsed.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
     function renderTelemetry(telemetry) {
       telemetryCache = telemetry;
       const pc = telemetry.promptCache;
       const dc = telemetry.diffCompaction;
       if (pc.evaluations === 0 && dc.evaluations === 0) {
-        document.getElementById("ct-cache-val").textContent = "No traces yet";
-        document.getElementById("ct-cache-sub").textContent = "0 cache/compaction evals";
+        document.getElementById("ct-cache-val").textContent = t("noTracesYet");
+        document.getElementById("ct-cache-sub").textContent = currentLang === "es" ? "0 evaluaciones de caché" : "0 cache/compaction evals";
       } else {
         document.getElementById("ct-cache-val").textContent =
           Math.round(pc.hitRate * 100) + "% hit (" + pc.source + ")";
@@ -1407,8 +1484,8 @@ export function renderStandaloneControlTowerHtml(): string {
 
       const lb = telemetry.loopBreaker;
       if (lb.evaluations === 0) {
-        document.getElementById("ct-loop-val").textContent = "No traces yet";
-        document.getElementById("ct-loop-sub").textContent = "0 evaluations";
+        document.getElementById("ct-loop-val").textContent = t("noTracesYet");
+        document.getElementById("ct-loop-sub").textContent = currentLang === "es" ? "0 evaluaciones" : "0 evaluations";
       } else {
         document.getElementById("ct-loop-val").textContent = String(lb.loopsCaught) + " cuts";
         document.getElementById("ct-loop-sub").textContent =
@@ -1417,8 +1494,8 @@ export function renderStandaloneControlTowerHtml(): string {
 
       const vf = telemetry.verifiers;
       if (vf.total === 0) {
-        document.getElementById("ct-verifier-val").textContent = "No traces yet";
-        document.getElementById("ct-verifier-sub").textContent = "0 verifier runs";
+        document.getElementById("ct-verifier-val").textContent = t("noTracesYet");
+        document.getElementById("ct-verifier-sub").textContent = currentLang === "es" ? "0 verificaciones" : "0 verifier runs";
       } else {
         document.getElementById("ct-verifier-val").textContent =
           vf.passed + "P / " + vf.failed + "F / " + vf.skippedMissingTool + "S";
@@ -1428,8 +1505,8 @@ export function renderStandaloneControlTowerHtml(): string {
 
       const rt = telemetry.router;
       if (rt.total === 0) {
-        document.getElementById("ct-router-val").textContent = "No traces yet";
-        document.getElementById("ct-router-sub").textContent = "0 routed tasks";
+        document.getElementById("ct-router-val").textContent = t("noTracesYet");
+        document.getElementById("ct-router-sub").textContent = currentLang === "es" ? "0 tareas enrutadas" : "0 routed tasks";
       } else {
         document.getElementById("ct-router-val").textContent =
           rt.local + "L / " + rt.economy + "E / " + rt.frontier + "F";
@@ -1440,8 +1517,8 @@ export function renderStandaloneControlTowerHtml(): string {
       const s1 = telemetry.system1;
       const sb = telemetry.sandbox;
       if (s1.evaluations === 0 && sb.evaluations === 0) {
-        document.getElementById("ct-s1-sandbox-val").textContent = "No traces yet";
-        document.getElementById("ct-s1-sandbox-sub").textContent = "0 S1/sandbox evals";
+        document.getElementById("ct-s1-sandbox-val").textContent = t("noTracesYet");
+        document.getElementById("ct-s1-sandbox-sub").textContent = currentLang === "es" ? "0 evals S1/sandbox" : "0 S1/sandbox evals";
       } else {
         document.getElementById("ct-s1-sandbox-val").textContent =
           "S1: " + s1.evaluations + " | SB: " + sb.sandboxedRuns;
@@ -1460,14 +1537,14 @@ export function renderStandaloneControlTowerHtml(): string {
         String(agyCount) + (currentLang === "es" ? (agyCount === 1 ? " chequeo" : " chequeos") : (agyCount === 1 ? " check" : " checks"));
       document.getElementById("stat-tokens-val").textContent = formatCompactTokens(subMetrics.estimatedTokensSaved || 0);
       document.getElementById("stat-shadow-val").textContent = subMetrics.formattedEstimatedApiValueSaved || "$0.00";
-      document.getElementById("stat-allowed-val").textContent = String(trMetrics.allowed || 0);
-      document.getElementById("stat-blocked-val").textContent = String(trMetrics.blocked || 0);
+      document.getElementById("stat-allowed-val").textContent = String(trMetrics.autoApproved ?? trMetrics.allowed ?? 0);
+      document.getElementById("stat-blocked-val").textContent = String((trMetrics.blocked || 0) + (trMetrics.killSwitchStops || 0));
       document.getElementById("stat-loops-val").textContent = String(subMetrics.loopsCaught || 0);
       if (statusCache) {
         const billingMode = statusCache.budget.billingMode === "api" ? "api" : "subscription";
         if (billingMode === "subscription" && subMetrics.dominantObservedModel) {
           const planText = statusCache.budget.formattedSubscriptionMonthly
-            ? (currentLang === "es" ? "Plan: " : "Plan: ") + statusCache.budget.formattedSubscriptionMonthly + "/mo"
+            ? (currentLang === "es" ? "Plan: " : "Plan: ") + statusCache.budget.formattedSubscriptionMonthly + t("planUnit")
             : (currentLang === "es" ? "Solo suscripción" : "Flat subscription mode");
           document.getElementById("card-limits").textContent =
             planText + " · " + subMetrics.dominantObservedModel + (currentLang === "es" ? " · Ahorros estimados" : " · Savings estimated");
@@ -1494,14 +1571,14 @@ export function renderStandaloneControlTowerHtml(): string {
         const isSim = tags.includes("simulator");
 
         const timeTd = document.createElement("td");
-        timeTd.textContent = (item.timestamp || "").slice(11, 19);
+        timeTd.textContent = formatTraceLocalTime(item.timestamp);
 
         const checkTd = document.createElement("td");
         const checkLabel = document.createElement("span");
         checkLabel.textContent = translateSchemaLabel(item.schemaName || "");
         checkTd.appendChild(checkLabel);
         const srcTag = isSim
-          ? "Simulator"
+          ? t("simBadge")
           : tags.includes("agent:antigravity")
             ? "Antigravity"
             : tags.includes("agent:claude")
@@ -1685,7 +1762,16 @@ export function renderStandaloneControlTowerHtml(): string {
       btn.addEventListener("click", () => applyTheme(btn.dataset.themeSwitch));
     });
     document.querySelectorAll("[data-lang-switch]").forEach((btn) => {
-      btn.addEventListener("click", () => applyLanguage(btn.dataset.langSwitch));
+      btn.addEventListener("click", () => {
+        const nextLang = btn.dataset.langSwitch;
+        applyLanguage(nextLang);
+        if (statusCache?.onboardingCompleted) {
+          apiJson("/api/tucana/mode", {
+            method: "POST",
+            body: JSON.stringify({ language: nextLang }),
+          }).catch(() => {});
+        }
+      });
     });
     document.querySelectorAll("[data-wiz-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1804,7 +1890,11 @@ export function renderStandaloneControlTowerHtml(): string {
           body: JSON.stringify({ system0: next }),
         });
         renderStatus(nextStatus);
-        showFeedback(next === "dry-run" ? "Shield paused (Observe Only)." : "Shield resumed (Active protection).");
+        showFeedback(
+          next === "dry-run"
+            ? (currentLang === "es" ? "Escudo pausado (Solo Observar)." : "Shield paused (Observe Only).")
+            : (currentLang === "es" ? "Escudo reactivado (Protección activa)." : "Shield resumed (Active protection).")
+        );
       } catch (err) {
         showFeedback(err.message, true);
       }
@@ -1824,7 +1914,11 @@ export function renderStandaloneControlTowerHtml(): string {
             body: JSON.stringify(payload),
           });
           renderStatus(nextStatus);
-          showFeedback("Shield mode updated: " + mode);
+          showFeedback(
+            currentLang === "es"
+              ? "Modo actualizado: " + (mode === "strict" ? "Estricto" : mode === "dry-run" ? "Observar" : "Activo")
+              : "Shield mode updated: " + mode
+          );
         } catch (err) {
           showFeedback(err.message, true);
         }
@@ -1852,7 +1946,12 @@ export function renderStandaloneControlTowerHtml(): string {
         });
         document.getElementById("edit-cap-form").classList.add("hidden");
         renderStatus(nextStatus);
-        showFeedback("Spend cap updated (" + currency + ").");
+        if (telemetryCache) renderTelemetry(telemetryCache);
+        showFeedback(
+          currentLang === "es"
+            ? "Configuración actualizada (" + currency + ")."
+            : "Spend cap updated (" + currency + ")."
+        );
       } catch (err) {
         showFeedback(err.message, true);
       }
@@ -1869,8 +1968,8 @@ export function renderStandaloneControlTowerHtml(): string {
         await loadStatus(false);
         showFeedback(
           res.reachable
-            ? "Connected! Models: " + (res.detectedModels.join(", ") || "ready")
-            : "Saved config (endpoint unreachable or requires key): " + (res.probeError || "offline"),
+            ? (currentLang === "es" ? "¡Conectado! Modelos: " : "Connected! Models: ") + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
+            : (currentLang === "es" ? "Configuración guardada (servidor apagado o falta API key): " : "Saved config (endpoint unreachable or requires key): ") + (res.probeError || "offline"),
           !res.reachable
         );
       } catch (err) {
@@ -1880,7 +1979,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
     document.getElementById("scan-local-ai-btn").addEventListener("click", async () => {
       await loadStatus(true);
-      showFeedback("Local AI scan finished.");
+      showFeedback(currentLang === "es" ? "Escaneo de IA local finalizado." : "Local AI scan finished.");
     });
 
     document.querySelectorAll("[data-try-scenario]").forEach((btn) => {
@@ -1892,7 +1991,7 @@ export function renderStandaloneControlTowerHtml(): string {
     document.getElementById("try-custom-btn").addEventListener("click", () => {
       const cmd = document.getElementById("try-custom-input").value.trim();
       if (!cmd) {
-        showFeedback("Enter a command to test safely.", true);
+        showFeedback(currentLang === "es" ? "Escribe un comando para probarlo seguro." : "Enter a command to test safely.", true);
         return;
       }
       void runTrySimulator("custom", cmd);
@@ -1913,9 +2012,10 @@ export function renderStandaloneControlTowerHtml(): string {
     applyLanguage(currentLang);
     Promise.all([loadStatus(true, true), loadTelemetry()]).catch((err) => showFeedback(err.message, true));
     window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
       void loadStatus(false);
       void loadTelemetry();
-    }, 15000);
+    }, 4000);
   </script>
 </body>
 </html>

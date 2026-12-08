@@ -6,7 +6,7 @@ import * as NodeURL from "node:url";
 
 declare const __TUCANA_CLI_VERSION__: string | undefined;
 
-const CLI_VERSION = typeof __TUCANA_CLI_VERSION__ === "string" ? __TUCANA_CLI_VERSION__ : "0.2.0";
+const CLI_VERSION = typeof __TUCANA_CLI_VERSION__ === "string" ? __TUCANA_CLI_VERSION__ : "0.2.1";
 
 function registerSourceWorkspaceHooks(): void {
   if (typeof __TUCANA_CLI_VERSION__ === "string") return;

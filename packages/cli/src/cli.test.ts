@@ -181,6 +181,10 @@ describe("packages/cli dispatch and browser launcher", () => {
     const html = await htmlRes.text();
     expect(html).toContain("Tucana Code");
     expect(html).toContain("tucana_onboarding_completed");
+    expect(html).toContain("trMetrics.autoApproved");
+    expect(html).toContain('thTime: "Hora"');
+    expect(html).toContain('modeActive: "Activo"');
+    expect(html).toContain('planUnit: "/mes"');
 
     const statusRes = await fetch(`${server.url}/api/tucana/status`);
     expect(statusRes.status).toBe(200);
@@ -500,10 +504,28 @@ describe("packages/cli dispatch and browser launcher", () => {
     const dangerPayload = (await tryDanger.json()) as {
       ok: boolean;
       evaluation: { verdict: string };
-      telemetry: { recentTraces: Array<{ tags?: string[] }> };
+      telemetry: {
+        traces: { autoApproved: number; blocked: number };
+        recentTraces: Array<{ tags?: string[] }>;
+      };
     };
     expect(dangerPayload.evaluation.verdict).toBe("block");
+    expect(dangerPayload.telemetry.traces.blocked).toBeGreaterThanOrEqual(1);
     expect(dangerPayload.telemetry.recentTraces[0]?.tags).toContain("simulator");
+
+    const trySafe = await fetch(`${server.url}/api/tucana/try`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: `http://localhost:${String(server.port)}`,
+      },
+      body: JSON.stringify({ scenario: "safe" }),
+    });
+    expect(trySafe.status).toBe(200);
+    const safePayload = (await trySafe.json()) as {
+      telemetry: { traces: { autoApproved: number } };
+    };
+    expect(safePayload.telemetry.traces.autoApproved).toBeGreaterThanOrEqual(1);
 
     const tryTouch = await fetch(`${server.url}/api/tucana/try`, {
       method: "POST",

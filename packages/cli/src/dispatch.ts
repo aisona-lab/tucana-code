@@ -58,7 +58,7 @@ export async function dispatchTucanaCli(
     readonly runLauncherImpl?: typeof runTucanaLauncher;
   },
 ): Promise<void> {
-  const version = options?.version ?? "0.2.0";
+  const version = options?.version ?? "0.2.1";
   const invokeGuardian = options?.runGuardianCliImpl ?? runGuardianCli;
   const invokeLauncher = options?.runLauncherImpl ?? runTucanaLauncher;
   const first = argv[0];

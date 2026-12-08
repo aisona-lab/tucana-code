@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Zero-Effect pure Node/TS CLI package.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -92,6 +92,7 @@ const ALIAS_MODEL_RATE_PREFIXES: ReadonlyArray<readonly [string, ModelRateCard]>
   ["grok-3", { inputPer1M: 3.0, cachedInputPer1M: 0.75, outputPer1M: 15.0 }],
   ["claude-opus-4", { inputPer1M: 15.0, cachedInputPer1M: 1.5, outputPer1M: 75.0 }],
   ["claude-sonnet-4", { inputPer1M: 3.0, cachedInputPer1M: 0.3, outputPer1M: 15.0 }],
+  ["gemini-4", { inputPer1M: 2.0, cachedInputPer1M: 0.1, outputPer1M: 10.0 }],
   ["gemini-3.5-pro", { inputPer1M: 2.0, cachedInputPer1M: 0.2, outputPer1M: 12.0 }],
   ["gemini-3", { inputPer1M: 2.0, cachedInputPer1M: 0.2, outputPer1M: 12.0 }],
   ["gemini-2.5-pro", { inputPer1M: 1.25, cachedInputPer1M: 0.31, outputPer1M: 10.0 }],
@@ -485,7 +486,7 @@ export async function readBudgetState(
   budgetFilePath = resolveDefaultBudgetPath(),
 ): Promise<BudgetState> {
   try {
-    const raw = await NodeFS.readFile(budgetFilePath, "utf8");
+    const raw = await NodeFSP.readFile(budgetFilePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<BudgetState> & {
       readonly soft_warn_pct?: number | null;
     };
@@ -517,7 +518,7 @@ export async function readBudgetState(
       ...(billingMode ? { billingMode } : {}),
       ...(subscriptionMonthlyUsd !== undefined ? { subscriptionMonthlyUsd } : {}),
       ...(subscriptionPlanLabel ? { subscriptionPlanLabel } : {}),
-      fxRates: { ...DEFAULT_FX_RATES, ...(parsed.fxRates ?? {}) },
+      fxRates: { ...DEFAULT_FX_RATES, ...parsed.fxRates },
       threadLimitUsd: typeof parsed.threadLimitUsd === "number" ? parsed.threadLimitUsd : null,
       dailyLimitUsd: typeof parsed.dailyLimitUsd === "number" ? parsed.dailyLimitUsd : null,
       softWarnPct,
@@ -536,11 +537,11 @@ export async function writeBudgetState(
   state: BudgetState,
   budgetFilePath = resolveDefaultBudgetPath(),
 ): Promise<void> {
-  await NodeFS.mkdir(NodePath.dirname(budgetFilePath), { recursive: true });
+  await NodeFSP.mkdir(NodePath.dirname(budgetFilePath), { recursive: true });
   const rand = NodeCrypto.randomUUID().slice(0, 8);
   const tmpPath = `${budgetFilePath}.tmp-${process.pid}-${Date.now()}-${rand}`;
-  await NodeFS.writeFile(tmpPath, JSON.stringify(state, null, 2) + "\n", "utf8");
-  await NodeFS.rename(tmpPath, budgetFilePath);
+  await NodeFSP.writeFile(tmpPath, JSON.stringify(state, null, 2) + "\n", "utf8");
+  await NodeFSP.rename(tmpPath, budgetFilePath);
 }
 
 export async function setBudgetPolicy(input: {
@@ -621,8 +622,8 @@ function applyUsageEntriesToState(
 ): BudgetState {
   const nextDaily = { ...current.dailySpendUsd };
   const nextThreads = { ...current.threadSpendUsd };
-  const nextDailySources = { ...(current.dailySpendSource ?? {}) };
-  const nextThreadSources = { ...(current.spendSourceByThread ?? {}) };
+  const nextDailySources = { ...current.dailySpendSource };
+  const nextThreadSources = { ...current.spendSourceByThread };
   const nextEntries = [...(current.usageEntries ?? [])];
 
   for (const entry of entries) {
