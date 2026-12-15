@@ -1,0 +1,47 @@
+{
+  "name": "tucana-code",
+  "version": "0.3.2",
+  "private": false,
+  "description": "Local-first safety shield, loop guard, subscription savings tracker, and multi-currency spend cap for Antigravity App, Claude Code, Codex, Gemini CLI & Grok.",
+  "keywords": [
+    "ai-safety",
+    "antigravity",
+    "budget",
+    "claude-code",
+    "codex",
+    "decision-trace",
+    "gemini",
+    "grok",
+    "guardrail",
+    "kill-switch",
+    "subscription",
+    "tucana"
+  ],
+  "homepage": "https://github.com/aisona-lab/tucana-code#readme",
+  "bugs": {
+    "url": "https://github.com/aisona-lab/tucana-code/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aisona-lab/tucana-code.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "tucana-code": "./dist/bin.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "prepublishOnly": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  }
+}

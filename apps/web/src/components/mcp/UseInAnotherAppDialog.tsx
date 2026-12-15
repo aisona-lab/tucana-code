@@ -1,0 +1,74 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@tucana/contracts";
+import { Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
+import type { ReactNode } from "react";
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useAccessEnvironment } from "../settings/useAccessEnvironment";
+import { Dialog } from "../ui/dialog";
+import { WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
+
+const requestAtom = Atom.make<{ readonly environmentId: EnvironmentId | null } | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mcp:use-in-another-app"),
+);
+
+/** Opens the wizard for `environmentId`, or for the one Sharing & access picks when null. */
+export function openUseInAnotherApp(environmentId: EnvironmentId | null): void {
+  appAtomRegistry.set(requestAtom, { environmentId });
+}
+
+const close = () => appAtomRegistry.set(requestAtom, null);
+
+/** Hosted once at the root, so Cmd-K and Settings can open it from anywhere. */
+export function UseInAnotherAppDialogHost() {
+  const request = useAtomValue(requestAtom);
+  return request === null ? null : <UseInAnotherAppDialog requested={request.environmentId} />;
+}
+
+function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
+  const { environment, label } = useAccessEnvironment(requested);
+  const gt = useGT();
+  const title = `${gt("Use Tucana in another app (MCP)")} · ${label ?? "Tucana"}`;
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+      <WizardPopup>
+        <WizardHeader title={title} />
+        <WizardPanel>
+          <GateMessage
+            title={
+              environment === null
+                ? gt("Connect to an environment first.")
+                : gt("Remote cloud MCP sharing is not available in this build.")
+            }
+          />
+        </WizardPanel>
+      </WizardPopup>
+    </Dialog>
+  );
+}
+
+function GateMessage({
+  title,
+  lines = [],
+  children,
+}: {
+  readonly title: string;
+  readonly lines?: readonly string[];
+  readonly children?: ReactNode;
+}) {
+  return (
+    <section className="space-y-3">
+      <h3 className="text-base font-medium">{title}</h3>
+      {lines.length > 0 ? (
+        <div className="space-y-1 text-sm text-muted-foreground">
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ) : null}
+      {children}
+    </section>
+  );
+}

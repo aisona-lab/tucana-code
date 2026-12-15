@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@tucana/guardian": ["../guardian/src/index.ts"],
+      "@tucana/guardian/cli": ["../guardian/src/cli.ts"],
+      "@tucana/jev-core": ["../jev-core/src/index.ts"],
+      "@tucana/jev-core/*": ["../jev-core/src/*.ts"]
+    }
+  },
+  "include": ["src"]
+}

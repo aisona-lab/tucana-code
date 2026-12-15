@@ -1,0 +1,170 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Defaults to git ref name or package version."
+        required: false
+        type: string
+      skip_npm:
+        description: "Skip npm publish during manual dry-run dispatch"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  release:
+    name: Build, Release & Publish Packages
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Enable Corepack pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Run @tucana/guardian tests
+        run: pnpm --filter @tucana/guardian test
+
+      - name: Run CLI launcher tests (tucana-code)
+        run: pnpm exec vp test run packages/cli/src/cli.test.ts
+
+      - name: Build CLI package (tucana-code)
+        run: pnpm --filter tucana-code build
+
+      - name: Pack release artifacts and checksums
+        run: |
+          mkdir -p release-artifacts
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          pnpm --filter tucana-code pack --pack-destination "${GITHUB_WORKSPACE}/release-artifacts"
+          cp "release-artifacts/tucana-code-${VERSION}.tgz" release-artifacts/tucana-code.tgz
+          cp packages/cli/dist/bin.mjs release-artifacts/tucana-code.mjs
+          chmod +x release-artifacts/tucana-code.mjs
+          (cd release-artifacts && sha256sum * > SHA256SUMS.txt)
+
+      - name: Render and validate Homebrew formula
+        run: |
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          node scripts/render-homebrew-formula.mjs \
+            --version "${VERSION}" \
+            --checksums release-artifacts/SHA256SUMS.txt \
+            --out release-artifacts/tucana-code.rb
+          if command -v ruby >/dev/null 2>&1; then
+            ruby -c release-artifacts/tucana-code.rb
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const version = process.argv[1];
+            const rb = fs.readFileSync("release-artifacts/tucana-code.rb", "utf8");
+            const expectedUrl = `https://github.com/aisona-lab/tucana-code/releases/download/v${version}/tucana-code-${version}.tgz`;
+            const escapeRe = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const checks = [
+              [/^class TucanaCode < Formula$/m, "class TucanaCode < Formula"],
+              [new RegExp(`url "${escapeRe(expectedUrl)}"`), "expected versioned tarball URL"],
+              [/sha256 "[a-f0-9]{64}"/, "64-hex sha256"],
+              [/depends_on "node@22"/, "depends_on node@22"],
+              [/\btest do\b/, "test do block"],
+            ];
+            for (const [pattern, label] of checks) {
+              if (!pattern.test(rb)) {
+                console.error(`Homebrew formula validation failed: missing ${label}`);
+                process.exit(1);
+              }
+            }
+            console.log(`Validated release-artifacts/tucana-code.rb for v${version}`);
+          ' "${VERSION}"
+
+      - name: Resolve release tag
+        id: release_meta
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            VERSION="$(node -p "require('./packages/cli/package.json').version")"
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          generate_release_notes: true
+          files: release-artifacts/*
+
+      - name: Publish @aisona-lab/tucana-code to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STAGING_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGING_DIR"' EXIT
+          cp -R packages/cli/dist "$STAGING_DIR/dist"
+          cp packages/cli/README.md "$STAGING_DIR/README.md"
+          cp packages/cli/LICENSE "$STAGING_DIR/LICENSE"
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("packages/cli/package.json", "utf8"));
+            pkg.name = "@aisona-lab/tucana-code";
+            pkg.publishConfig = { registry: "https://npm.pkg.github.com" };
+            if (pkg.scripts) {
+              delete pkg.scripts.prepublishOnly;
+            }
+            fs.writeFileSync(process.argv[1], JSON.stringify(pkg, null, 2) + "\n");
+          ' "$STAGING_DIR/package.json"
+          printf '//npm.pkg.github.com/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$STAGING_DIR/.npmrc"
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if npm view "@aisona-lab/tucana-code@${VERSION}" version --userconfig "$STAGING_DIR/.npmrc" --registry https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "Skipping GitHub Packages publish: @aisona-lab/tucana-code@${VERSION} already exists."
+            exit 0
+          fi
+          npm publish "$STAGING_DIR" --userconfig "$STAGING_DIR/.npmrc" --registry https://npm.pkg.github.com
+
+      - name: Publish tucana-code to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          SKIP_NPM: ${{ inputs.skip_npm }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${SKIP_NPM}" = "true" ]; then
+            echo "Skipping npm publish: skip_npm=true was requested during manual workflow_dispatch."
+            exit 0
+          fi
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::Missing NPM_TOKEN secret. Refusing to silently skip npm publish on ${EVENT_NAME} release. Configure secrets.NPM_TOKEN or use manual workflow_dispatch with skip_npm=true for a dry-run." >&2
+            exit 1
+          fi
+          VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if npm view "tucana-code@${VERSION}" version >/dev/null 2>&1; then
+            echo "Skipping npm publish: tucana-code@${VERSION} already exists."
+            exit 0
+          fi
+          npm publish release-artifacts/tucana-code-*.tgz --provenance --access public

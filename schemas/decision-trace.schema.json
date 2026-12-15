@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tucana.local/schemas/decision-trace.schema.json",
+  "title": "Tucana System 1 Decision Trace",
+  "description": "Shared JSONL record schema exchanged between tucana-code and tucana-lab for System 1 (Jev / kev) typed decisions, calibration, and active learning.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "trace_id",
+    "timestamp",
+    "source",
+    "model",
+    "latency_ms",
+    "cost_usd",
+    "primitive",
+    "schema_name",
+    "input_state",
+    "prediction",
+    "human_feedback"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0",
+      "description": "Contract version for the decision trace record."
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique identifier for this System 1 decision trace."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC timestamp when the decision was recorded."
+    },
+    "source": {
+      "type": "string",
+      "enum": ["tucana-code", "tucana-lab"],
+      "description": "Originating Tucana application."
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Model identifier (e.g. 'jev-latest', 'kev-qwen-0.6b', 'ollama/qwen3:0.6b')."
+    },
+    "model_mode": {
+      "type": "string",
+      "enum": ["api", "local"],
+      "description": "Execution mode: hosted API (@typesafe-ai/sdk) or local $0 model."
+    },
+    "latency_ms": {
+      "type": "number",
+      "minimum": 0,
+      "description": "End-to-end inference latency in milliseconds."
+    },
+    "cost_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Estimated monetary cost in USD (0 for local models)."
+    },
+    "primitive": {
+      "type": "string",
+      "enum": ["noul", "choice", "score", "box"],
+      "description": "System 1 typed primitive used to evaluate the input state."
+    },
+    "schema_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Logical name of the primitive schema (e.g. 'bash_command_safety', 'task_router')."
+    },
+    "input_state": {
+      "type": "object",
+      "description": "Structured input context supplied to the System 1 primitive."
+    },
+    "prediction": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["value", "probabilities"],
+      "properties": {
+        "value": {
+          "description": "Predicted discrete label, boolean, numeric score, or bounding box payload."
+        },
+        "probabilities": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          ],
+          "description": "Calibrated probability distribution over candidate outcomes or scalar probability."
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Top-class calibrated confidence score in [0, 1]."
+        }
+      }
+    },
+    "human_feedback": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["approved", "overridden", "corrected_label"]
+            },
+            "corrected_label": {
+              "description": "Ground-truth label or value provided by a human reviewer."
+            },
+            "notes": {
+              "type": "string"
+            },
+            "reviewed_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      ],
+      "description": "Human review outcome for active learning and calibration; null if unreviewed."
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "thread_id": {
+          "type": "string"
+        },
+        "experiment_id": {
+          "type": "string"
+        },
+        "worktree_branch": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

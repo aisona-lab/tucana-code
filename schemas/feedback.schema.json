@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tucana.local/schemas/feedback.schema.json",
+  "title": "Tucana System 1 Human Feedback Record",
+  "description": "Shared JSONL row schema in <trace-dir>/feedback.jsonl for human review outcomes on System 1 decision traces.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "trace_id",
+    "status",
+    "reviewed_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0",
+      "description": "Contract version for the feedback record."
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Identifier of the decision trace being reviewed."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["approved", "overridden", "corrected_label"],
+      "description": "Human review outcome status."
+    },
+    "corrected_label": {
+      "description": "Optional ground-truth label or value provided by a human reviewer."
+    },
+    "notes": {
+      "type": "string",
+      "description": "Optional reviewer notes."
+    },
+    "reviewed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC timestamp when the review was recorded."
+    }
+  }
+}

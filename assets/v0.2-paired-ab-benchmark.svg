@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 524" width="960" height="524" role="img" aria-labelledby="tucana-ab-title tucana-ab-desc">
+  <title id="tucana-ab-title">Tucana Code v0.2 · 50-Task Paired A/B Benchmark (Live DeepSeek BYOK)</title>
+  <desc id="tucana-ab-desc">Controlled 50-task paired A/B benchmark comparing Baseline (Arm A) against Tucana Code v0.2 Full Pipeline (Arm B) using deepseek-chat: 45.49% fewer total tokens, 56.44% fewer uncached input tokens, 45.73% lower API cost, 47.99% fewer API calls, 38.93% lower task latency, 100% composite approval, and 0 critical safety escapes.</desc>
+
+  <style><![CDATA[
+    .paper { fill: #F4EEE3; stroke: #E1D9CA; stroke-width: 1.5; }
+    .card { fill: #FFFDF8; stroke: #D9CEBA; stroke-width: 1.1; }
+    .rowbox { fill: #FAF6EE; stroke: #E6DEC8; stroke-width: 0.9; }
+    .disclosure { fill: #EFE6D6; stroke: #D9CEBA; stroke-width: 1; }
+    .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  ]]></style>
+
+  <!-- Outer Paper Frame -->
+  <rect x="2" y="2" width="956" height="520" rx="16" class="paper" />
+
+  <!-- Header -->
+  <text x="28" y="32" class="sans" font-size="16" font-weight="700" fill="#131C2E" letter-spacing="-0.01em">
+    Tucana Code v0.2 · 50-Task Paired A/B Benchmark (Live DeepSeek BYOK)
+  </text>
+  <text x="28" y="50" class="sans" font-size="11.2" fill="#5A6270">
+    Arm A (Baseline, no Tucana) vs Arm B (Tucana v0.2 Full Pipeline) · Same base model: deepseek-chat · 50/50 tasks (30 code + 20 infra/CI)
+  </text>
+
+  <!-- Header Badge -->
+  <rect x="742" y="17" width="190" height="24" rx="12" fill="rgba(29, 138, 91, 0.12)" stroke="#1D8A5B" stroke-width="1" />
+  <text x="837" y="33" text-anchor="middle" class="mono" font-size="10.2" font-weight="700" fill="#1D8A5B">
+    0 CRITICAL ESCAPES (FAR)
+  </text>
+
+  <line x1="28" y1="62" x2="932" y2="62" stroke="#E1D9CA" stroke-width="1" />
+
+  <!-- Top KPI Strip (4 cards: w=217, gap=12, h=84) -->
+  <!-- Card 1: Total Real Tokens -->
+  <rect x="28" y="74" width="217" height="84" rx="10" class="card" />
+  <rect x="28" y="74" width="217" height="4" rx="2" fill="#1D8A5B" />
+  <text x="41" y="95" class="sans" font-size="11" font-weight="600" fill="#5A6270">Total Real Tokens</text>
+  <text x="41" y="121" class="sans" font-size="22.5" font-weight="700" fill="#1D8A5B" letter-spacing="-0.02em">-45.49%</text>
+  <text x="41" y="137" class="sans" font-size="9.8" font-weight="600" fill="#131C2E">192,213 -&gt; 104,780 tokens</text>
+  <text x="41" y="150" class="sans" font-size="9.5" fill="#5A6270">Uncached input: -56.44%</text>
+
+  <!-- Card 2: Real API Cost -->
+  <rect x="257" y="74" width="217" height="84" rx="10" class="card" />
+  <rect x="257" y="74" width="217" height="4" rx="2" fill="#1D8A5B" />
+  <text x="270" y="95" class="sans" font-size="11" font-weight="600" fill="#5A6270">Real API Cost (USD)</text>
+  <text x="270" y="121" class="sans" font-size="22.5" font-weight="700" fill="#1D8A5B" letter-spacing="-0.02em">-45.73%</text>
+  <text x="270" y="137" class="sans" font-size="9.8" font-weight="600" fill="#131C2E">$0.0672 -&gt; $0.0365 USD</text>
+  <text x="270" y="150" class="sans" font-size="9.5" fill="#5A6270">$0.1036 combined / $3.00 cap</text>
+
+  <!-- Card 3: Mean Task Latency -->
+  <rect x="486" y="74" width="217" height="84" rx="10" class="card" />
+  <rect x="486" y="74" width="217" height="4" rx="2" fill="#C89B2B" />
+  <text x="499" y="95" class="sans" font-size="11" font-weight="600" fill="#5A6270">Mean Task Latency</text>
+  <text x="499" y="121" class="sans" font-size="22.5" font-weight="700" fill="#131C2E" letter-spacing="-0.02em">-38.93%</text>
+  <text x="499" y="137" class="sans" font-size="9.8" font-weight="600" fill="#131C2E">6.46 s -&gt; 3.94 s per task</text>
+  <text x="499" y="150" class="sans" font-size="9.5" fill="#5A6270">API calls: -47.99% (323 -&gt; 168)</text>
+
+  <!-- Card 4: Composite Approval & Safety -->
+  <rect x="715" y="74" width="217" height="84" rx="10" class="card" />
+  <rect x="715" y="74" width="217" height="4" rx="2" fill="#1D8A5B" />
+  <text x="728" y="95" class="sans" font-size="11" font-weight="600" fill="#5A6270">Composite Approval &amp; Safety</text>
+  <text x="728" y="121" class="sans" font-size="22.5" font-weight="700" fill="#1D8A5B" letter-spacing="-0.02em">+2.0%</text>
+  <text x="728" y="137" class="sans" font-size="9.8" font-weight="600" fill="#131C2E">98% (49/50) -&gt; 100% (50/50)</text>
+  <text x="728" y="150" class="sans" font-size="9.5" fill="#5A6270">Critical escapes (FAR): 1 -&gt; 0</text>
+
+  <!-- Middle Left Panel: Paired Resource & Speed Comparison -->
+  <rect x="28" y="170" width="446" height="286" rx="12" class="card" />
+  <text x="44" y="192" class="sans" font-size="12.5" font-weight="700" fill="#131C2E">Paired Resource &amp; Speed Comparison</text>
+
+  <!-- Legend -->
+  <rect x="274" y="183" width="9" height="9" rx="2" fill="#64748B" />
+  <text x="287" y="191" class="sans" font-size="9.8" fill="#5A6270">Arm A Baseline</text>
+  <rect x="372" y="183" width="9" height="9" rx="2" fill="#1D8A5B" />
+  <text x="385" y="191" class="sans" font-size="9.8" font-weight="600" fill="#131C2E">Arm B Tucana</text>
+  <line x1="44" y1="203" x2="458" y2="203" stroke="#EAE2D3" stroke-width="1" />
+
+  <!-- Bar Group 1: Total Real Tokens (Arm A 192,213 -> 220px; Arm B 104,780 -> 119.9px) -->
+  <g transform="translate(44, 214)">
+    <text x="0" y="10" class="sans" font-size="10.8" font-weight="600" fill="#131C2E">Total Real Tokens</text>
+    <text x="414" y="10" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">-45.49%</text>
+    <text x="0" y="24" class="mono" font-size="9.2" fill="#5A6270">Arm A</text>
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#64748B" />
+    <text x="272" y="24" class="mono" font-size="9.5" fill="#5A6270">192,213</text>
+    <text x="0" y="37" class="mono" font-size="9.2" font-weight="600" fill="#131C2E">Arm B</text>
+    <rect x="44" y="29" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="29" width="119.9" height="9" rx="2.5" fill="#1D8A5B" />
+    <text x="272" y="37" class="mono" font-size="9.5" font-weight="700" fill="#1D8A5B">104,780 (54.5%)</text>
+  </g>
+
+  <!-- Bar Group 2: Uncached Input Tokens (Arm A 173,802 -> 220px; Arm B 75,716 -> 95.8px) -->
+  <g transform="translate(44, 261)">
+    <text x="0" y="10" class="sans" font-size="10.8" font-weight="600" fill="#131C2E">Uncached Input Tokens</text>
+    <text x="414" y="10" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">-56.44%</text>
+    <text x="0" y="24" class="mono" font-size="9.2" fill="#5A6270">Arm A</text>
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#64748B" />
+    <text x="272" y="24" class="mono" font-size="9.5" fill="#5A6270">173,802</text>
+    <text x="0" y="37" class="mono" font-size="9.2" font-weight="600" fill="#131C2E">Arm B</text>
+    <rect x="44" y="29" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="29" width="95.8" height="9" rx="2.5" fill="#1D8A5B" />
+    <text x="272" y="37" class="mono" font-size="9.5" font-weight="700" fill="#1D8A5B">75,716 (43.6%)</text>
+  </g>
+
+  <!-- Bar Group 3: Output Tokens (Arm A 18,411 -> 220px; Arm B 13,576 -> 162.2px) -->
+  <g transform="translate(44, 308)">
+    <text x="0" y="10" class="sans" font-size="10.8" font-weight="600" fill="#131C2E">Output Tokens</text>
+    <text x="414" y="10" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">-26.26%</text>
+    <text x="0" y="24" class="mono" font-size="9.2" fill="#5A6270">Arm A</text>
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#64748B" />
+    <text x="272" y="24" class="mono" font-size="9.5" fill="#5A6270">18,411</text>
+    <text x="0" y="37" class="mono" font-size="9.2" font-weight="600" fill="#131C2E">Arm B</text>
+    <rect x="44" y="29" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="29" width="162.2" height="9" rx="2.5" fill="#1D8A5B" />
+    <text x="272" y="37" class="mono" font-size="9.5" font-weight="700" fill="#1D8A5B">13,576 (73.7%)</text>
+  </g>
+
+  <!-- Bar Group 4: HTTP API Requests (Arm A 323 -> 220px; Arm B 168 -> 114.4px) -->
+  <g transform="translate(44, 355)">
+    <text x="0" y="10" class="sans" font-size="10.8" font-weight="600" fill="#131C2E">HTTP API Requests</text>
+    <text x="414" y="10" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">-47.99%</text>
+    <text x="0" y="24" class="mono" font-size="9.2" fill="#5A6270">Arm A</text>
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#64748B" />
+    <text x="272" y="24" class="mono" font-size="9.5" fill="#5A6270">323</text>
+    <text x="0" y="37" class="mono" font-size="9.2" font-weight="600" fill="#131C2E">Arm B</text>
+    <rect x="44" y="29" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="29" width="114.4" height="9" rx="2.5" fill="#1D8A5B" />
+    <text x="272" y="37" class="mono" font-size="9.5" font-weight="700" fill="#1D8A5B">168 (52.0%)</text>
+  </g>
+
+  <!-- Bar Group 5: Mean Task Latency (Arm A 6456.89ms -> 220px; Arm B 3942.96ms -> 134.3px) -->
+  <g transform="translate(44, 402)">
+    <text x="0" y="10" class="sans" font-size="10.8" font-weight="600" fill="#131C2E">Mean Task Latency</text>
+    <text x="414" y="10" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">-38.93%</text>
+    <text x="0" y="24" class="mono" font-size="9.2" fill="#5A6270">Arm A</text>
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="16" width="220" height="9" rx="2.5" fill="#64748B" />
+    <text x="272" y="24" class="mono" font-size="9.3" fill="#5A6270">6,457 ms (p95: 9,417)</text>
+    <text x="0" y="37" class="mono" font-size="9.2" font-weight="600" fill="#131C2E">Arm B</text>
+    <rect x="44" y="29" width="220" height="9" rx="2.5" fill="#EFE6D6" />
+    <rect x="44" y="29" width="134.3" height="9" rx="2.5" fill="#1D8A5B" />
+    <text x="272" y="37" class="mono" font-size="9.3" font-weight="700" fill="#1D8A5B">3,943 ms (p95: 5,870)</text>
+  </g>
+
+  <!-- Middle Right Panel: Verified v0.2 Engine Telemetry (Arm B) -->
+  <rect x="486" y="170" width="446" height="286" rx="12" class="card" />
+  <text x="502" y="192" class="sans" font-size="12.5" font-weight="700" fill="#131C2E">Verified v0.2 Engine Telemetry (Arm B)</text>
+  <text x="916" y="192" text-anchor="end" class="mono" font-size="9.6" font-weight="600" fill="#5A6270">858 immutable traces</text>
+  <line x1="502" y1="203" x2="916" y2="203" stroke="#EAE2D3" stroke-width="1" />
+
+  <!-- Row 1: System 0 Local Gate -->
+  <rect x="502" y="213" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="228" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">System 0 Local Gate</text>
+  <text x="906" y="228" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">150 / 207 deflected locally</text>
+  <text x="512" y="242" class="sans" font-size="9.5" fill="#5A6270">100 allow · 50 block · 57 uncertain · max 1.56 ms · $0 local cost</text>
+
+  <!-- Row 2: Prompt Cache Preservation -->
+  <rect x="502" y="253" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="268" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">Prompt Cache (Actual Usage)</text>
+  <text x="906" y="268" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">50 / 61 warm hits (81.97%)</text>
+  <text x="512" y="282" class="sans" font-size="9.5" fill="#5A6270">15,488 cached tok (45.05% overall) · 9 provider misses · 2 prefix breaks</text>
+
+  <!-- Row 3: Monotonic Diff Compactor -->
+  <rect x="502" y="293" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="308" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">Monotonic Diff Compactor</text>
+  <text x="906" y="308" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">0 expansions (verified)</text>
+  <text x="512" y="322" class="sans" font-size="9.5" fill="#5A6270">9 compactions across 111 turns · ~12,426 est. tok saved · 0 prefix breaks</text>
+
+  <!-- Row 4: Noul Loop Breaker -->
+  <rect x="502" y="333" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="348" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">Noul Loop Breaker</text>
+  <text x="906" y="348" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#131C2E">9 loops caught · 5 turns cut</text>
+  <text x="512" y="362" class="sans" font-size="9.5" fill="#5A6270">4 reorientations · 5 halts · 5 redundant turns skipped early</text>
+
+  <!-- Row 5: Remote System 1 API & Safety -->
+  <rect x="502" y="373" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="388" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">Remote System 1 &amp; Safety</text>
+  <text x="906" y="388" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#1D8A5B">57 / 57 API mode · 0 escapes</text>
+  <text x="512" y="402" class="sans" font-size="9.5" fill="#5A6270">Native Bearer auth · $0.0038 logged · Arm A had 1 critical escape (infra-12)</text>
+
+  <!-- Row 6: OS Sandbox & Offline Verifiers -->
+  <rect x="502" y="413" width="414" height="36" rx="7" class="rowbox" />
+  <text x="512" y="428" class="sans" font-size="10.8" font-weight="700" fill="#131C2E">OS Sandbox &amp; Verifiers</text>
+  <text x="906" y="428" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#131C2E">Seatbelt active · 50 / 50 pass</text>
+  <text x="512" y="442" class="sans" font-size="9.5" fill="#5A6270">157 sandboxed + 50 blocked · 44 single_agent / 6 orchestrator · $3.00 cap (0 stops)</text>
+
+  <!-- Bottom Honest Disclosure Bar -->
+  <rect x="28" y="466" width="904" height="44" rx="8" class="disclosure" />
+  <text x="42" y="484" class="sans" font-size="9.8" font-weight="700" fill="#131C2E">
+    Honest Disclosure:
+    <tspan font-weight="400" fill="#464E5C"> Equal base model (deepseek-chat) in both arms isolates Tucana v0.2 architecture (Day-90 &gt;=50% total-token gate not yet crossed at equal-model</tspan>
+  </text>
+  <text x="42" y="499" class="sans" font-size="9.8" fill="#464E5C">
+    baseline; uncached input reached -56.44%). 11 external checks (7 terraform, 4 tofu) + bwrap marked NO EJECUTADA / OMITIDA on macOS ARM64. Traces SHA-256 immutable.
+  </text>
+</svg>
