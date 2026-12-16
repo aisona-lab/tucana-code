@@ -645,6 +645,9 @@ describe("packages/cli dispatch and browser launcher", () => {
       'if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${SKIP_NPM}" = "true" ]; then',
     );
     expect(releaseYml).toContain("exit 1");
+    expect(releaseYml).toContain(
+      'npm publish "./release-artifacts/tucana-code-${VERSION}.tgz" --provenance --access public',
+    );
     expect(releaseYml).toContain("scripts/render-homebrew-formula.mjs");
     expect(releaseYml).toContain("release-artifacts/tucana-code.rb");
   });

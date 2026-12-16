@@ -167,4 +167,4 @@ jobs:
             echo "Skipping npm publish: tucana-code@${VERSION} already exists."
             exit 0
           fi
-          npm publish release-artifacts/tucana-code-*.tgz --provenance --access public
+          npm publish "./release-artifacts/tucana-code-${VERSION}.tgz" --provenance --access public
