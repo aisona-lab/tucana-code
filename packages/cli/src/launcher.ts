@@ -618,7 +618,7 @@ export function printLauncherHelp(): void {
   process.stdout.write(`Tucana Code Control Tower Launcher
 
 Usage:
-  tucana-code                         Start/reuse local Control Tower (http://localhost:5733) and open browser
+  tucana-code                         Start/reuse local Control Tower (http://127.0.0.1:5733) and open browser
   tucana-code open [options]          Same as running \`tucana-code\` with no arguments
   tucana-code ui [options]            Alias for \`tucana-code open\`
 

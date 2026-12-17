@@ -608,8 +608,8 @@ async function checkSystem1Status(options?: RunDoctorOptions): Promise<DoctorChe
     return {
       id: "system1_status",
       name: "System 1 backend",
-      status: "WARN",
-      detail: `offline fail-safe active (profile=${profile} -> ${profile === "strict" ? "block" : "escalate"}). Connect LM Studio with \`tucana-code system1 set --lmstudio\``,
+      status: "OK",
+      detail: `Offline fail-safe active ($0, profile=${profile} -> ${profile === "strict" ? "block" : "escalate"}). Gray-zone commands ask you; optional local AI via \`tucana-code system1 set --mlx|--lmstudio\`.`,
     };
   }
 

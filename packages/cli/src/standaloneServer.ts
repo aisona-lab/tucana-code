@@ -9,6 +9,7 @@ import {
   appendApprovedSystem0Rule,
   connectLocalSystem1,
   DEFAULT_LMSTUDIO_URL,
+  DEFAULT_MLX_URL,
   DEFAULT_OLLAMA_URL,
   detectAntigravityApp,
   detectInstalledAgentClis,
@@ -63,7 +64,7 @@ import {
 
 export const DEFAULT_WEB_PORT = 5733;
 const DEFAULT_RUNTIME_PROBE_TTL_MS = 15_000;
-const FALLBACK_SERVER_VERSION = "0.3.2";
+const FALLBACK_SERVER_VERSION = "0.3.3";
 
 export interface StandaloneServerOptions {
   readonly port?: number;
@@ -254,6 +255,15 @@ export function verifyLocalhostPostRequest(
   return { ok: true };
 }
 
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await NodeFSP.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function countRecentTraces(traceFilePath: string): Promise<number> {
   try {
     const raw = await NodeFSP.readFile(traceFilePath, "utf8");
@@ -328,6 +338,7 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
   const [
     config,
     budgetState,
+    budgetConfigured,
     doctor,
     recentTraceCount,
     detectedAgents,
@@ -339,6 +350,7 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
   ] = await Promise.all([
     readTucanaConfig(paths.configFilePath),
     readBudgetState(paths.budgetFilePath),
+    fileExists(paths.budgetFilePath),
     runDoctor({
       settingsFilePath: paths.claudeSettingsPath,
       codexHooksFilePath: paths.codexHooksPath,
@@ -481,6 +493,7 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
     detectedLocale,
     system1: config.system1 ?? null,
     onboardingCompleted: config.onboardingCompleted === true,
+    budgetConfigured,
     claudeHookInstalled,
     claudeHookDetail: claudeCheck?.detail ?? "",
     agents,
@@ -508,6 +521,7 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
     doctor,
     defaults: {
       lmstudioUrl: DEFAULT_LMSTUDIO_URL,
+      mlxUrl: DEFAULT_MLX_URL,
       ollamaUrl: DEFAULT_OLLAMA_URL,
       currencies: SUPPORTED_CURRENCIES,
     },
@@ -1080,24 +1094,28 @@ export async function startStandaloneWebServer(
             settingsFilePath: paths.claudeSettingsPath,
             budgetFilePath: paths.budgetFilePath,
             configFilePath: paths.configFilePath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         } else if (agent === "codex") {
           hookResult = await installCodexHook({
             dryRun,
             hooksFilePath: paths.codexHooksPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         } else if (agent === "antigravity") {
           hookResult = await installAntigravityHook({
             dryRun,
             hooksFilePath: paths.antigravityHooksPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         } else {
           hookResult = await installGeminiHook({
             dryRun,
             settingsFilePath: paths.geminiSettingsPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
@@ -1223,15 +1241,17 @@ export async function startStandaloneWebServer(
           hookResults.antigravity = await installAntigravityHook({
             dryRun: system0 === "dry-run",
             hooksFilePath: paths.antigravityHooksPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
-        if (agentsReq.claude !== false) {
+        if (agentsReq.claude === true) {
           hookResults.claude = await initTucana({
             dryRun: system0 === "dry-run",
             settingsFilePath: paths.claudeSettingsPath,
             budgetFilePath: paths.budgetFilePath,
             configFilePath: paths.configFilePath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
@@ -1239,6 +1259,7 @@ export async function startStandaloneWebServer(
           hookResults.codex = await installCodexHook({
             dryRun: system0 === "dry-run",
             hooksFilePath: paths.codexHooksPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }
@@ -1246,6 +1267,7 @@ export async function startStandaloneWebServer(
           hookResults.gemini = await installGeminiHook({
             dryRun: system0 === "dry-run",
             settingsFilePath: paths.geminiSettingsPath,
+            ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
             ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
           });
         }

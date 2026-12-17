@@ -8,6 +8,7 @@ import {
   type SavedSystem1Config,
   type System1RuntimePreference,
 } from "./config.ts";
+import { findRiskyLocalModels, formatRiskyLocalModelWarning } from "./environmentDetect.ts";
 import {
   DEFAULT_LMSTUDIO_URL,
   DEFAULT_MLX_URL,
@@ -69,6 +70,8 @@ export interface ConnectLocalSystem1Result {
   readonly reachable: boolean;
   readonly detectedModels: ReadonlyArray<string>;
   readonly probeError?: string;
+  readonly riskyModels?: ReadonlyArray<string>;
+  readonly warning?: string;
 }
 
 /**
@@ -153,6 +156,13 @@ export async function connectLocalSystem1(
     ...(resolvedLoraAdapter ? { loraAdapter: resolvedLoraAdapter } : {}),
   };
 
+  const riskyModels = findRiskyLocalModels([
+    ...probe.models,
+    ...(resolvedModel ? [resolvedModel] : []),
+  ]);
+  const warning =
+    riskyModels.length > 0 ? formatRiskyLocalModelWarning(riskyModels) : undefined;
+
   const saved = await updateTucanaSystem1Config(system1, input.configFilePath);
   return {
     configFilePath: saved.filePath,
@@ -160,6 +170,7 @@ export async function connectLocalSystem1(
     reachable: probe.reachable,
     detectedModels: probe.models,
     ...(probe.error ? { probeError: probe.error } : {}),
+    ...(riskyModels.length > 0 ? { riskyModels, ...(warning ? { warning } : {}) } : {}),
   };
 }
 
@@ -219,6 +230,19 @@ export async function runSystem1Cli(
       });
     }
 
+    const activeModel = primary
+      ? primary.modelExplicit
+        ? primary.model
+        : (probe?.models[0] ?? primary.model)
+      : undefined;
+    const riskyModels = findRiskyLocalModels([
+      ...(probe?.models ?? []),
+      ...(activeModel ? [activeModel] : []),
+      ...(saved?.model ? [saved.model] : []),
+    ]);
+    const warning =
+      riskyModels.length > 0 ? formatRiskyLocalModelWarning(riskyModels) : undefined;
+
     const payload = {
       configured: primary !== null,
       source: resolved.source,
@@ -228,7 +252,7 @@ export async function runSystem1Cli(
         ? {
             adapter: primary.adapter,
             baseUrl: primary.baseUrl,
-            model: primary.modelExplicit ? primary.model : (probe?.models[0] ?? primary.model),
+            model: activeModel,
             modelExplicit: primary.modelExplicit,
             timeoutMs: primary.timeoutMs,
             ...(primary.loraAdapter ? { loraAdapter: primary.loraAdapter } : {}),
@@ -236,6 +260,7 @@ export async function runSystem1Cli(
           }
         : null,
       probe,
+      ...(riskyModels.length > 0 ? { riskyModels, ...(warning ? { warning } : {}) } : {}),
     };
 
     if (asJson) {
@@ -271,6 +296,9 @@ export async function runSystem1Cli(
           ? `  Server:      reachable (${probe.models.length} model(s): ${probe.models.join(", ") || "none loaded"})`
           : `  Server:      unreachable (${probe.error ?? "offline"})`,
       );
+    }
+    if (warning) {
+      lines.push(`  Warning:  ${warning}`);
     }
     process.stdout.write(lines.join("\n") + "\n");
     return;
@@ -375,6 +403,9 @@ export async function runSystem1Cli(
       lines.push(
         `  Status:   saved (server not currently reachable at ${result.system1.baseUrl}: ${result.probeError ?? "offline"})`,
       );
+    }
+    if (result.warning) {
+      lines.push(`  Warning:  ${result.warning}`);
     }
     lines.push("", "Verify end-to-end anytime with:", "  tucana-code system1 test");
     process.stdout.write(lines.join("\n") + "\n");

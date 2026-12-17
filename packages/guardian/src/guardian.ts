@@ -39,17 +39,13 @@ export type GuardianVerdict = "allow" | "block" | "escalate";
 export type GuardianLanguage = "en" | "es";
 
 const FAIL_SAFE_ESCALATION_MESSAGE_EN =
-  // oxlint-disable-next-line tucana/no-em-dash-copy -- required branded Tucana Zeta fail-safe copy
-  "Command needs confirmation — Tucana Zeta offline (fail-safe active).";
+  "Command needs confirmation: Tucana Zeta offline (fail-safe active).";
 const FAIL_SAFE_ESCALATION_MESSAGE_ES =
-  // oxlint-disable-next-line tucana/no-em-dash-copy -- required branded Tucana Zeta fail-safe copy
-  "El comando requiere confirmación — Tucana Zeta apagado (fail-safe activo).";
+  "El comando requiere confirmación: Tucana Zeta apagado (fail-safe activo).";
 const FAIL_SAFE_BLOCK_MESSAGE_EN =
-  // oxlint-disable-next-line tucana/no-em-dash-copy -- required branded Tucana Zeta fail-safe copy
-  "Command blocked (strict profile) — Tucana Zeta offline (fail-safe active).";
+  "Command blocked (strict profile): Tucana Zeta offline (fail-safe active).";
 const FAIL_SAFE_BLOCK_MESSAGE_ES =
-  // oxlint-disable-next-line tucana/no-em-dash-copy -- required branded Tucana Zeta fail-safe copy
-  "El comando fue bloqueado (perfil estricto) — Tucana Zeta apagado (fail-safe activo).";
+  "El comando fue bloqueado (perfil estricto): Tucana Zeta apagado (fail-safe activo).";
 
 export function formatFailSafeEscalationMessage(language?: GuardianLanguage): string {
   return language === "es" ? FAIL_SAFE_ESCALATION_MESSAGE_ES : FAIL_SAFE_ESCALATION_MESSAGE_EN;

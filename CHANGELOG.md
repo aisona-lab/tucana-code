@@ -3,6 +3,23 @@
 All notable changes to **Tucana Code** (`tucana-code` / `@tucana/guardian`) are documented in this file.
 Shared `schemas/*` and `@tucana/jev-core` bridge contracts remain at schema `v0.1.0` (`7/7` parity with `tucana-lab`).
 
+## [0.3.3] - 2026-12-17
+
+### Fixed & Improved
+- **Zero-Flag Onboarding & Offline ($0) Subscription Defaults (`init.ts`, `doctor.ts`, `standaloneServer.ts`, `controlTowerHtml.ts`):**
+  - `tucana-code init` and the Control Tower setup wizard now default strictly to **Offline Shield ($0, Recommended)** instead of auto-enabling Ollama or LM Studio just because a local runtime is running.
+  - `tucana-code init` defaults new budgets to **Subscription Mode** (`billingMode: "subscription"`, `null` daily/thread API caps) while still auto-detecting local currency, and switches to API mode only when explicit limit flags are passed.
+  - Stopped creating phantom `~/.claude/settings.json` files when Claude Code is not installed: `tucana-code init` skips Claude hook installation unless Claude Code is detected or explicitly configured, and `POST /api/tucana/activate` installs the Claude hook strictly when `agents.claude === true`.
+  - Added `budgetConfigured` and `defaults.mlxUrl` (`http://127.0.0.1:8080/v1`) to `GET /api/tucana/status` so unconfigured Control Tower sessions preserve browser-detected currency (`es-MX` -> `MXN`) instead of overriding with a placeholder `USD` default.
+  - Added explicit `Request Review -> Auto / Turbo` IDE/agent mode guidance in Wizard Step 3 and in a dismissible post-activation bar (`#post-activate-bar`) with a 1-click **"Test `rm -rf /` safely"** simulator action, plus zero-agent CLI guarding guidance in `tucana-code init`.
+  - `tucana-code doctor` now reports `system1_status` as `OK` when Offline Fail-Safe ($0) is active (`0` warnings on clean offline setups).
+- **Ephemeral `npx` Guards & Risky Local Model Warnings (`environmentDetect.ts`, `init.ts`, `releaseUpdater.ts`, `system1Cli.ts`, `controlTowerHtml.ts`):**
+  - Added `isEphemeralNpxPath` and `checkEphemeralNpxInitGuard` so `tucana-code init` blocks writing transient `_npx` cache paths into permanent agent hooks (recommending `npm install -g tucana-code && tucana-code init`), and `detectInstallMethod` classifies `/_npx/` paths as `unknown` (`canSelfUpdate: false`) with `npm install -g tucana-code` fallback guidance.
+  - Added uncensored/abliterated local model detection (`uncensored`, `heretic`, `abliterat*`, `dolphin`, `josiefied`, `lorablated`, `roleplay`) across `detectLocalSystem1Runtimes`, `connectLocalSystem1`, `tucana-code system1 status|set`, and Control Tower System 1 cards, recommending **Offline ($0)** or a safety-aligned instruct model.
+- **Control Tower UI, MLX Parity & CLI Help (`controlTowerHtml.ts`, `dispatch.ts`, `launcher.ts`, `guardian.ts`):**
+  - Hides `#try-shield-card`, `#pause-resume-btn`, and `#post-activate-bar` while the onboarding wizard is open, shows an amber `SETUP REQUIRED / NO HOOKS` topbar pill when no native agent hooks are configured, and aligns initial `#wiz-subtitle` and Subscription activation toast copy.
+  - Added Apple Silicon MLX button parity on the Live Gray-Zone Helper card, completed Spanish translations for the Offline ($0) button, Grok tooltip, and Advanced Telemetry headers, updated CLI/launcher help to `http://127.0.0.1:5733` and all 5 agents, and standardized Tucana Zeta fail-safe copy to ASCII colons.
+
 ## [0.3.2] — 2026-12-15
 
 ### Added

@@ -1040,12 +1040,12 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
     const stateFilePath = NodePath.join(dir, ".tucana-code", "session-state.json");
     const configFilePath = NodePath.join(dir, ".tucana-code", "config.json");
 
-    const expectedEn = "Command needs confirmation — Tucana Zeta offline (fail-safe active).";
-    const expectedEs = "El comando requiere confirmación — Tucana Zeta apagado (fail-safe activo).";
+    const expectedEn = "Command needs confirmation: Tucana Zeta offline (fail-safe active).";
+    const expectedEs = "El comando requiere confirmación: Tucana Zeta apagado (fail-safe activo).";
     const expectedStrictEn =
-      "Command blocked (strict profile) — Tucana Zeta offline (fail-safe active).";
+      "Command blocked (strict profile): Tucana Zeta offline (fail-safe active).";
     const expectedStrictEs =
-      "El comando fue bloqueado (perfil estricto) — Tucana Zeta apagado (fail-safe activo).";
+      "El comando fue bloqueado (perfil estricto): Tucana Zeta apagado (fail-safe activo).";
 
     expect(formatFailSafeEscalationMessage()).toBe(expectedEn);
     expect(formatFailSafeEscalationMessage("en")).toBe(expectedEn);
@@ -1053,9 +1053,13 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
     expect(formatFailSafeBlockMessage()).toBe(expectedStrictEn);
     expect(formatFailSafeBlockMessage("en")).toBe(expectedStrictEn);
     expect(formatFailSafeBlockMessage("es")).toBe(expectedStrictEs);
+    for (const msg of [expectedEn, expectedEs, expectedStrictEn, expectedStrictEs]) {
+      expect(msg).not.toContain("\u2014");
+    }
 
     const assertCleanUserCopy = (text: string | undefined, expected: string): void => {
       expect(text).toBe(expected);
+      expect(text).not.toContain("\u2014");
       expect(text).not.toContain("system0_fallback");
       expect(text).not.toContain("conf=0.5");
       expect(text).not.toContain("System 1");

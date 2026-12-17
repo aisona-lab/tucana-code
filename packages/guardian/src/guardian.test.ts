@@ -2,26 +2,38 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BUILTIN_MODEL_RATES,
   DEFAULT_CLAUDE_HOOK_COMMAND,
+  RISKY_LOCAL_MODEL_PATTERN,
+  checkEphemeralNpxInitGuard,
   computeModelSpendUsd,
   connectLocalSystem1,
+  detectLocalSystem1Runtimes,
   evaluateSystem0Command,
   evaluateSystem1Command,
+  findRiskyLocalModels,
   formatInitOutput,
   formatLocalCurrency,
+  formatRiskyLocalModelWarning,
   guardCommand,
   handleClaudePreToolHook,
   initTucana,
+  isEphemeralNpxPath,
+  isRiskyLocalModelId,
   matchSensitiveOrDestructiveAction,
+  readBudgetState,
   readTucanaConfig,
   recordUsageSpend,
   resolveDefaultClaudeHookCommand,
+  resolveGuiSafeTucanaEntrypoint,
+  resolveHookCommandPrefix,
   runDoctor,
   runGuardianCli,
+  runInitCli,
+  runSystem1Cli,
   scanShellCommand,
   setBudgetPolicy,
   summarizeTraceFile,
@@ -84,6 +96,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   process.exitCode = undefined;
+  vi.restoreAllMocks();
   for (const [key, value] of savedEnv.entries()) {
     if (value === undefined) {
       delete process.env[key];
@@ -1248,17 +1261,20 @@ describe("init, --dry-run observation mode, and doctor", () => {
       traceFilePath: tracePath,
     });
     expect(okReport.ok).toBe(true);
+    expect(okReport.summary.warn).toBe(0);
     expect(okReport.summary.fail).toBe(0);
     expect(okReport.checks.find((c) => c.id === "claude_hook")?.status).toBe("OK");
     expect(okReport.checks.find((c) => c.id === "system0_latency")?.status).toBe("OK");
-    expect(okReport.checks.find((c) => c.id === "system1_status")?.status).toBe("WARN");
+    const sys1OfflineCheck = okReport.checks.find((c) => c.id === "system1_status");
+    expect(sys1OfflineCheck?.status).toBe("OK");
+    expect(sys1OfflineCheck?.detail).toContain("Offline fail-safe active ($0");
     expect(okReport.checks.find((c) => c.id === "config_files")?.status).toBe("OK");
     expect(okReport.checks.find((c) => c.id === "trace_writable")?.status).toBe("OK");
 
     // Trace file must remain completely untouched (0 bytes)
     expect(await NodeFSP.readFile(tracePath, "utf8")).toBe("");
 
-    // CLI exits 0 when no FAIL checks (even with WARN)
+    // CLI exits 0 cleanly without WARN on offline fail-safe setup
     let cliStdout = "";
     const origOut = process.stdout.write.bind(process.stdout);
     process.stdout.write = ((chunk: string | Uint8Array) => {
@@ -1279,7 +1295,8 @@ describe("init, --dry-run observation mode, and doctor", () => {
       ]);
       expect(process.exitCode).toBe(0);
       expect(cliStdout).toContain("[OK]");
-      expect(cliStdout).toContain("[WARN]");
+      expect(cliStdout).not.toContain("[WARN]");
+      expect(cliStdout).toContain("Offline fail-safe active ($0");
     } finally {
       process.stdout.write = origOut;
     }
@@ -1602,6 +1619,10 @@ describe("LM Studio & persistent System 1 config", () => {
     });
     expect(initText).toContain("Request Review");
     expect(initText).toContain("Auto / Turbo");
+    expect(initText).toContain("http://127.0.0.1:5733");
+    expect(initText).not.toContain("localhost:5733");
+    expect(initText).toContain("tucana-code run -- <cmd>");
+    expect(initText).toContain("tucana-code init");
 
     // `system1 status --json` and `system1 set --off` via CLI
     stdout = "";
@@ -1749,5 +1770,382 @@ describe("System 1 fail-safe override coverage (v0.3.1 escapes)", () => {
       expect(res.verdict).toBe("allow");
       expect(res.failSafeOverride).toBeUndefined();
     }
+  });
+});
+
+describe("v0.3.3 safety defaults, risky local model warnings, and ephemeral npx guard", () => {
+  it("flags uncensored, heretic, abliterated, dolphin, josiefied, lorablated, and roleplay models while passing safe instruct models", async () => {
+    const dir = await makeTempDir();
+    const configPath = NodePath.join(dir, ".tucana-code", "config.json");
+
+    const riskyIds = [
+      "llama-3-8b-uncensored",
+      "Qwen2.5-Heretic-7B",
+      "gemma-2-9b-abliterated",
+      "dolphin-2.9-llama3-8b",
+      "josiefied-qwen2.5-7b",
+      "mistral-7b-lorablated",
+      "mythomax-roleplay-13b",
+    ];
+    const safeIds = [
+      "qwen2.5-coder-7b-instruct",
+      "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+      "kev-qwen-0.8b",
+    ];
+
+    for (const id of riskyIds) {
+      expect(RISKY_LOCAL_MODEL_PATTERN.test(id)).toBe(true);
+      expect(isRiskyLocalModelId(id)).toBe(true);
+    }
+    for (const id of safeIds) {
+      expect(isRiskyLocalModelId(id)).toBe(false);
+    }
+
+    const deduped = findRiskyLocalModels([
+      ...safeIds,
+      "dolphin-2.9-llama3-8b",
+      "dolphin-2.9-llama3-8b",
+      "Qwen2.5-Heretic-7B",
+    ]);
+    expect(deduped).toEqual(["dolphin-2.9-llama3-8b", "Qwen2.5-Heretic-7B"]);
+
+    const enWarn = formatRiskyLocalModelWarning(deduped, "en");
+    const esWarn = formatRiskyLocalModelWarning(deduped, "es");
+    expect(enWarn).toContain("dolphin-2.9-llama3-8b");
+    expect(enWarn).toContain("Offline ($0)");
+    expect(enWarn).toContain("safety-aligned instruct model");
+    expect(enWarn).not.toContain("\u2014");
+    expect(esWarn).toContain("Offline ($0)");
+    expect(esWarn).toContain("modelo instruct");
+    expect(esWarn).not.toContain("\u2014");
+    expect(formatRiskyLocalModelWarning([])).toBe("");
+
+    // detectLocalSystem1Runtimes attaches riskyModels + warning only to runtimes serving risky models
+    const probeSnapshot = await detectLocalSystem1Runtimes({
+      includeMlx: false,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("/api/tags")) {
+          return new Response(
+            JSON.stringify({ models: [{ name: "llama-3-8b-uncensored" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ data: [{ id: "qwen2.5-coder-7b-instruct" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const ollamaRuntime = probeSnapshot.runtimes.find((r) => r.runtime === "ollama");
+    const lmRuntime = probeSnapshot.runtimes.find((r) => r.runtime === "lmstudio");
+    expect(ollamaRuntime?.riskyModels).toEqual(["llama-3-8b-uncensored"]);
+    expect(ollamaRuntime?.warning).toContain("Offline ($0)");
+    expect(lmRuntime?.riskyModels).toBeUndefined();
+    expect(lmRuntime?.warning).toBeUndefined();
+
+    // connectLocalSystem1 attaches riskyModels + warning when risky, omits for safe instruct
+    const riskyConnect = await connectLocalSystem1({
+      preset: "lmstudio",
+      model: "gemma-2-9b-abliterated",
+      configFilePath: configPath,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: [{ id: "gemma-2-9b-abliterated" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    expect(riskyConnect.riskyModels).toEqual(["gemma-2-9b-abliterated"]);
+    expect(riskyConnect.warning).toContain("Offline ($0)");
+
+    const safeConnect = await connectLocalSystem1({
+      preset: "mlx",
+      model: "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
+      configFilePath: configPath,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ data: [{ id: "mlx-community/Qwen2.5-1.5B-Instruct-4bit" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    expect(safeConnect.riskyModels).toBeUndefined();
+    expect(safeConnect.warning).toBeUndefined();
+
+    // runSystem1Cli (`set` and `status` in JSON + human modes) surfaces warning when risky
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ data: [{ id: "qwen2.5-heretic-7b" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    let stdout = "";
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+    try {
+      await runSystem1Cli("set", ["--lmstudio", "--config-file", configPath, "--json"]);
+      const setJson = JSON.parse(stdout) as {
+        riskyModels?: string[];
+        warning?: string;
+      };
+      expect(setJson.riskyModels).toEqual(["qwen2.5-heretic-7b"]);
+      expect(setJson.warning).toContain("tucana-code system1 set --off");
+
+      stdout = "";
+      await runSystem1Cli("set", ["--lmstudio", "--config-file", configPath]);
+      expect(stdout).toContain("  Warning:  ");
+      expect(stdout).toContain("Offline ($0)");
+      expect(stdout).toContain("tucana-code system1 set --off");
+
+      stdout = "";
+      await runSystem1Cli("status", ["--config-file", configPath, "--json"]);
+      const statusJson = JSON.parse(stdout) as {
+        riskyModels?: string[];
+        warning?: string;
+      };
+      expect(statusJson.riskyModels).toEqual(["qwen2.5-heretic-7b"]);
+      expect(statusJson.warning).toContain("safety-aligned instruct model");
+
+      stdout = "";
+      await runSystem1Cli("status", ["--config-file", configPath]);
+      expect(stdout).toContain("  Warning:  ");
+      expect(stdout).toContain("qwen2.5-heretic-7b");
+    } finally {
+      outSpy.mockRestore();
+    }
+  });
+
+  it("runInitCli zero-flag defaults to Offline ($0), Subscription Mode, and creates no phantom .claude/settings.json", async () => {
+    const dir = await makeTempDir();
+    const origEnv = {
+      PATH: process.env.PATH,
+      LANG: process.env.LANG,
+      LC_ALL: process.env.LC_ALL,
+      LC_MESSAGES: process.env.LC_MESSAGES,
+      ANTIGRAVITY_AGENT: process.env.ANTIGRAVITY_AGENT,
+      ANTIGRAVITY_HOME: process.env.ANTIGRAVITY_HOME,
+      AGY_VERSION: process.env.AGY_VERSION,
+      CODEX_HOME: process.env.CODEX_HOME,
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    let stdout = "";
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+
+    try {
+      process.env.PATH = "";
+      process.env.LANG = "es_MX.UTF-8";
+      delete process.env.LC_ALL;
+      delete process.env.LC_MESSAGES;
+      delete process.env.ANTIGRAVITY_AGENT;
+      delete process.env.ANTIGRAVITY_HOME;
+      delete process.env.AGY_VERSION;
+      delete process.env.CODEX_HOME;
+
+      // 1) Zero-flag init in clean home with 0 agents
+      await runInitCli([], { argv1: "", pathEnv: "", systemBinDirs: [] });
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Offline ($0) stays unconfigured (no auto-enabling Ollama/LM Studio)
+      const savedConfig = await readTucanaConfig(NodePath.join(dir, ".tucana-code", "config.json"));
+      expect(savedConfig.system0).toBe("active");
+      expect(savedConfig.onboardingCompleted).toBe(true);
+      expect(savedConfig.language).toBe("es");
+      expect(savedConfig.system1).toBeUndefined();
+
+      // Subscription Mode defaults without $5/$1.25 API caps
+      const savedBudget = await readBudgetState(NodePath.join(dir, ".tucana-code", "budget.json"));
+      expect(savedBudget.currency).toBe("MXN");
+      expect(savedBudget.billingMode).toBe("subscription");
+      expect(savedBudget.dailyLimitUsd).toBeNull();
+      expect(savedBudget.threadLimitUsd).toBeNull();
+
+      // No phantom ~/.claude or ~/.claude/settings.json created
+      await expect(NodeFSP.stat(NodePath.join(dir, ".claude", "settings.json"))).rejects.toThrow();
+      await expect(NodeFSP.stat(NodePath.join(dir, ".claude"))).rejects.toThrow();
+
+      // Clean 0-agent hint + 127.0.0.1:5733 + zero em-dashes
+      expect(stdout).toContain("tucana-code run -- <cmd>");
+      expect(stdout).toContain("tucana-code init");
+      expect(stdout).toContain("http://127.0.0.1:5733");
+      expect(stdout).not.toContain("localhost:5733");
+      expect(stdout).not.toContain("\u2014");
+
+      // 2) Passing daily-limit-local without --subscription selects API mode
+      const apiBudgetPath = NodePath.join(dir, ".tucana-code", "budget-api.json");
+      const apiConfigPath = NodePath.join(dir, ".tucana-code", "config-api.json");
+      await runInitCli(
+        [
+          "--auto",
+          "--currency",
+          "USD",
+          "--daily-limit-local",
+          "10",
+          "--budget-file",
+          apiBudgetPath,
+          "--config-file",
+          apiConfigPath,
+          "--json",
+        ],
+        { argv1: "", pathEnv: "", systemBinDirs: [] },
+      );
+      const apiBudget = await readBudgetState(apiBudgetPath);
+      expect(apiBudget.billingMode).toBe("api");
+      expect(apiBudget.dailyLimitUsd).toBeCloseTo(10, 5);
+    } finally {
+      outSpy.mockRestore();
+      for (const [key, val] of Object.entries(origEnv)) {
+        if (val === undefined) delete process.env[key];
+        else process.env[key] = val;
+      }
+    }
+  });
+
+  it("blocks ephemeral _npx paths in resolveGuiSafeTucanaEntrypoint, resolveHookCommandPrefix, and checkEphemeralNpxInitGuard", async () => {
+    const dir = await makeTempDir();
+
+    expect(
+      isEphemeralNpxPath("/tmp/.npm/_npx/abc123/node_modules/tucana-code/dist/bin.mjs"),
+    ).toBe(true);
+    expect(
+      isEphemeralNpxPath(
+        "C:\\Users\\dev\\AppData\\Local\\npm-cache\\_npx\\123\\node_modules\\.bin\\tucana-code",
+      ),
+    ).toBe(true);
+    expect(isEphemeralNpxPath("_npx/123/bin/tucana-code")).toBe(true);
+    expect(isEphemeralNpxPath("/opt/homebrew/bin/tucana-code")).toBe(false);
+    expect(isEphemeralNpxPath("/tmp/custom_npx_folder/bin/tucana-code")).toBe(false);
+
+    const npxBinDir = NodePath.join(dir, "npm-cache", "_npx", "deadbeef", "node_modules", ".bin");
+    const npxBin = NodePath.join(npxBinDir, "tucana-code");
+    const npxEntry = NodePath.join(
+      dir,
+      "npm-cache",
+      "_npx",
+      "deadbeef",
+      "node_modules",
+      "tucana-code",
+      "dist",
+      "bin.mjs",
+    );
+    await NodeFSP.mkdir(npxBinDir, { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(npxEntry), { recursive: true });
+    await NodeFSP.writeFile(npxEntry, "#!/usr/bin/env node\n", { mode: 0o755 });
+    await NodeFSP.symlink(npxEntry, npxBin);
+
+    // 1) resolveGuiSafeTucanaEntrypoint skips _npx paths and returns null when no persistent install exists
+    const onlyNpxEntry = await resolveGuiSafeTucanaEntrypoint({
+      pathEnv: npxBinDir,
+      homeDir: dir,
+      systemBinDirs: [],
+    });
+    expect(onlyNpxEntry).toBeNull();
+
+    // 2) resolveHookCommandPrefix ignores _npx argv1 even when the file exists on disk
+    const prefixFromNpxArgv1 = await resolveHookCommandPrefix({
+      pathEnv: npxBinDir,
+      argv1: npxEntry,
+      execPath: process.execPath,
+      homeDir: dir,
+      systemBinDirs: [],
+    });
+    expect(prefixFromNpxArgv1).toBe("tucana-code");
+    expect(prefixFromNpxArgv1).not.toContain("_npx");
+
+    // 3) checkEphemeralNpxInitGuard blocks when invoked from _npx without a persistent install
+    const blockedGuard = await checkEphemeralNpxInitGuard({
+      argv1: npxEntry,
+      pathEnv: npxBinDir,
+      execPath: process.execPath,
+      homeDir: dir,
+      systemBinDirs: [],
+    });
+    expect(blockedGuard.blocked).toBe(true);
+    expect(blockedGuard.recommendedCommand).toBe("npm install -g tucana-code && tucana-code init");
+    expect(blockedGuard.error).toContain("npm install -g tucana-code && tucana-code init");
+
+    // 4) runInitCli refuses to write hooks/config when blocked by ephemeral _npx guard
+    let jsonStdout = "";
+    let humanStderr = "";
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      jsonStdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      humanStderr += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+    try {
+      await runInitCli(["--json"], {
+        argv1: npxEntry,
+        pathEnv: npxBinDir,
+        execPath: process.execPath,
+        homeDir: dir,
+        systemBinDirs: [],
+      });
+      expect(process.exitCode).toBe(1);
+      const parsed = JSON.parse(jsonStdout) as {
+        ok: boolean;
+        ephemeralNpx: boolean;
+        error: string;
+        recommendedCommand: string;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.ephemeralNpx).toBe(true);
+      expect(parsed.recommendedCommand).toBe("npm install -g tucana-code && tucana-code init");
+      await expect(NodeFSP.stat(NodePath.join(dir, ".tucana-code", "budget.json"))).rejects.toThrow();
+
+      process.exitCode = undefined;
+      await runInitCli([], {
+        argv1: npxEntry,
+        pathEnv: npxBinDir,
+        execPath: process.execPath,
+        homeDir: dir,
+        systemBinDirs: [],
+      });
+      expect(process.exitCode).toBe(1);
+      expect(humanStderr).toContain("npm install -g tucana-code && tucana-code init");
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+
+    // 5) When a persistent install exists later in PATH, _npx is skipped in favor of the persistent binary
+    const persistentBinDir = NodePath.join(dir, "global-bin");
+    const persistentBin = NodePath.join(persistentBinDir, "tucana-code");
+    await NodeFSP.mkdir(persistentBinDir, { recursive: true });
+    await NodeFSP.writeFile(persistentBin, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const realPersistentBin = await NodeFSP.realpath(persistentBin);
+
+    const resolvedPersistent = await resolveGuiSafeTucanaEntrypoint({
+      pathEnv: `${npxBinDir}${NodePath.delimiter}${persistentBinDir}`,
+      homeDir: dir,
+      systemBinDirs: [],
+    });
+    expect(resolvedPersistent?.realPath).toBe(realPersistentBin);
+
+    const allowedGuard = await checkEphemeralNpxInitGuard({
+      argv1: npxEntry,
+      pathEnv: `${npxBinDir}${NodePath.delimiter}${persistentBinDir}`,
+      execPath: process.execPath,
+      homeDir: dir,
+      systemBinDirs: [],
+    });
+    expect(allowedGuard.blocked).toBe(false);
+
+    const explicitHookGuard = await checkEphemeralNpxInitGuard({
+      argv1: npxEntry,
+      pathEnv: npxBinDir,
+      homeDir: dir,
+      systemBinDirs: [],
+      hookCommand: "tucana-code hook claude-pretool",
+    });
+    expect(explicitHookGuard.blocked).toBe(false);
   });
 });

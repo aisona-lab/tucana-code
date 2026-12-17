@@ -25,12 +25,12 @@ const GUARDIAN_GROUPS = new Set([
 
 export function printTopLevelHelp(version: string): void {
   process.stdout.write(`Tucana Code CLI v${version} (trace-schema v${DECISION_TRACE_SCHEMA_VERSION})
-Safety shield & spend cap for Claude, Codex, Gemini & Grok (zero telemetry).
+Safety shield & spend cap for Antigravity, Claude, Codex, Gemini & Grok (zero telemetry).
 
 Everyday Quickstart:
-  tucana-code                         Open the Control Tower UI (http://localhost:5733)
-  tucana-code init                    1-command setup (auto-detects currency, hooks & local AI)
-  tucana-code status [--json]         Check shield status, spend meter & Big 4 agents
+  tucana-code                         Open the Control Tower UI (http://127.0.0.1:5733)
+  tucana-code init                    1-command setup (auto-detects currency & hooks; Offline $0 default)
+  tucana-code status [--json]         Check shield status, spend meter & all 5 agents
   tucana-code run -- <cmd>            Guard and run an individual shell command
   tucana-code pause | resume          Pause blocking (observe only) or re-arm active shield
   tucana-code update [--check]        Check GitHub Releases and install verified vNext updates
@@ -176,7 +176,7 @@ export async function dispatchTucanaCli(
     readonly runUpdateCliImpl?: typeof runUpdateCli;
   },
 ): Promise<void> {
-  const version = options?.version ?? "0.3.2";
+  const version = options?.version ?? "0.3.3";
   const invokeGuardian = options?.runGuardianCliImpl ?? runGuardianCli;
   const invokeLauncher = options?.runLauncherImpl ?? runTucanaLauncher;
   const invokeUpdate = options?.runUpdateCliImpl ?? runUpdateCli;

@@ -16,6 +16,7 @@ import {
   INSTALL_SCRIPT_FALLBACK_CMD,
   isAllowedRedirectUrl,
   isAllowedReleaseAssetUrl,
+  NPX_INSTALL_FALLBACK_CMD,
   parseSemver,
   resolveUpdatedRestartTargetBin,
   verifyChecksumFromManifest,
@@ -320,6 +321,22 @@ describe("packages/cli releaseUpdater", () => {
     });
     expect(standaloneInfo.method).toBe("standalone-mjs");
     expect(standaloneInfo.canSelfUpdate).toBe(true);
+
+    const npxInfo = await detectInstallMethod({
+      argv1: "/tmp/.npm/_npx/abc123/node_modules/tucana-code/dist/bin.mjs",
+    });
+    expect(npxInfo.method).toBe("unknown");
+    expect(npxInfo.canSelfUpdate).toBe(false);
+    expect(npxInfo.fallbackCommand).toBe("npm install -g tucana-code");
+    expect(NPX_INSTALL_FALLBACK_CMD).toBe("npm install -g tucana-code");
+
+    const npxSymlinkInfo = await detectInstallMethod({
+      argv1: "/tmp/.npm/_npx/abc123/node_modules/.bin/tucana-code",
+      realpathImpl: async () => "/tmp/.npm/_npx/abc123/node_modules/tucana-code/dist/bin.mjs",
+    });
+    expect(npxSymlinkInfo.method).toBe("unknown");
+    expect(npxSymlinkInfo.canSelfUpdate).toBe(false);
+    expect(npxSymlinkInfo.fallbackCommand).toBe("npm install -g tucana-code");
   });
 
   it("guards dev-links/homebrew, aborts on SHA-256 mismatch, and applies verified updates cleanly", async () => {
@@ -392,6 +409,22 @@ describe("packages/cli releaseUpdater", () => {
     expect(brewRes.ok).toBe(false);
     expect(brewRes.code).toBe("UNSUPPORTED_INSTALL");
     expect(brewRes.fallbackCommand).toBe(HOMEBREW_UPGRADE_CMD);
+
+    // 1b. Ephemeral _npx install returns UNSUPPORTED_INSTALL with npm install -g fallback
+    const npxApplyRes = await applyReleaseUpdate({
+      currentVersion: "0.3.1",
+      tucanaHome: tmpHome,
+      fetchImpl: mockFetch,
+      installInfo: {
+        method: "unknown",
+        entryRealPath: "/tmp/.npm/_npx/abc123/node_modules/tucana-code/dist/bin.mjs",
+        canSelfUpdate: false,
+        fallbackCommand: NPX_INSTALL_FALLBACK_CMD,
+      },
+    });
+    expect(npxApplyRes.ok).toBe(false);
+    expect(npxApplyRes.code).toBe("UNSUPPORTED_INSTALL");
+    expect(npxApplyRes.fallbackCommand).toBe("npm install -g tucana-code");
 
     // 2. git-dev-link without forceGlobal returns DEV_LINK_GUARD
     const devGuardRes = await applyReleaseUpdate({

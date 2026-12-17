@@ -264,6 +264,26 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('class="theme-icon"');
     expect(html).toContain('class="flag-icon"');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.3</button>');
+    expect(html).toContain(
+      'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
+    );
+    expect(html).toContain('id="wiz-ide-mode-tip"');
+    expect(html).toContain('id="post-activate-bar"');
+    expect(html).toContain('id="post-activate-try-danger-btn"');
+    expect(html).toContain('id="post-activate-dismiss-btn"');
+    expect(html).toContain('id="wiz-s1-warning"');
+    expect(html).toContain('id="live-s1-warning"');
+    expect(html).toContain(".post-activate-card");
+    expect(html).toContain(".ide-tip-box");
+    expect(html).toContain(".risky-model-warn");
+    expect(html).toContain(".card.spotlight");
+    expect(html).toContain('id="ct-lbl-cache"');
+    expect(html).toContain('id="ct-lbl-loop"');
+    expect(html).toContain('id="ct-lbl-verifier"');
+    expect(html).toContain('id="ct-lbl-router"');
+    expect(html).toContain('id="ct-lbl-s1-sandbox"');
+    expect(html).not.toContain("\u2014");
     expect(html).not.toMatch(/data-theme-switch="light"[^>]*>\s*Light\s*<\/button>/);
     expect(html).not.toMatch(/data-theme-switch="space"[^>]*>\s*Space\s*<\/button>/);
     expect(html).not.toMatch(/data-lang-switch="en"[^>]*>\s*EN\s*<\/button>/);
@@ -670,6 +690,26 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('data-lang-switch="en"');
     expect(html).toContain('data-lang-switch="es"');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.3</button>');
+    expect(html).toContain(
+      'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
+    );
+    expect(html).toContain('id="wiz-ide-mode-tip"');
+    expect(html).toContain('id="post-activate-bar"');
+    expect(html).toContain('id="post-activate-try-danger-btn"');
+    expect(html).toContain('id="post-activate-dismiss-btn"');
+    expect(html).toContain('id="wiz-s1-warning"');
+    expect(html).toContain('id="live-s1-warning"');
+    expect(html).toContain(".post-activate-card");
+    expect(html).toContain(".ide-tip-box");
+    expect(html).toContain(".risky-model-warn");
+    expect(html).toContain(".card.spotlight");
+    expect(html).toContain('id="ct-lbl-cache"');
+    expect(html).toContain('id="ct-lbl-loop"');
+    expect(html).toContain('id="ct-lbl-verifier"');
+    expect(html).toContain('id="ct-lbl-router"');
+    expect(html).toContain('id="ct-lbl-s1-sandbox"');
+    expect(html).not.toContain("\u2014");
     expect(html).not.toMatch(/data-theme-switch="light"[^>]*>\s*Light\s*<\/button>/);
     expect(html).not.toMatch(/data-theme-switch="space"[^>]*>\s*Space\s*<\/button>/);
     expect(html).not.toMatch(/data-lang-switch="en"[^>]*>\s*EN\s*<\/button>/);
@@ -867,10 +907,25 @@ describe("packages/cli dispatch and browser launcher", () => {
       system0: "active",
       profile: "balanced",
       onboardingCompleted: true,
+      budgetConfigured: true,
       recentTraceCount: 4,
-      defaults: { currencies: ["USD", "MXN"], lmstudioUrl: "http://127.0.0.1:1234/v1", ollamaUrl: "http://127.0.0.1:11434/v1" },
+      defaults: {
+        currencies: ["USD", "MXN"],
+        lmstudioUrl: "http://127.0.0.1:1234/v1",
+        mlxUrl: "http://127.0.0.1:8080/v1",
+        ollamaUrl: "http://127.0.0.1:11434/v1",
+      },
       currencyPresets: { USD: [] },
-      agents: [],
+      agents: [
+        {
+          id: "antigravity",
+          label: "Antigravity App",
+          installed: true,
+          hookSupported: true,
+          hookConfigured: true,
+          status: "protected",
+        },
+      ],
       system1: null,
       budget: {
         currency: "USD",
@@ -1322,5 +1377,813 @@ describe("packages/cli dispatch and browser launcher", () => {
     });
     expect(killed).toEqual([{ pid: 424242, signal: "SIGTERM" }]);
     expect(launcherDecision.action).toBe("start_new");
+  });
+
+  it("enforces P0/P1/P2 Control Tower wizard, post-activation bar, offline default, risky model warnings, MLX parity, and ES telemetry", async () => {
+    const html = renderStandaloneControlTowerHtml();
+    expect(html).not.toContain("\u2014");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/u.exec(html);
+    expect(scriptMatch?.[1]).toBeTruthy();
+    const scriptBody = scriptMatch![1]!;
+
+    class VmElement {
+      tagName: string;
+      id = "";
+      textContent = "";
+      placeholder = "";
+      value = "";
+      type = "";
+      title = "";
+      colSpan = 1;
+      disabled = false;
+      checked = false;
+      style: Record<string, string> = {};
+      dataset: Record<string, string> = {};
+      attributes: Record<string, string> = {};
+      children: VmElement[] = [];
+      options: VmElement[] = [];
+      listeners: Record<string, Array<(event?: unknown) => void>> = {};
+      scrollIntoViewCalls: unknown[] = [];
+      scrollIntoView?: (opts?: unknown) => void = (opts?: unknown) => {
+        this.scrollIntoViewCalls.push(opts);
+      };
+      private classes = new Set<string>();
+
+      constructor(tagName: string, id = "") {
+        this.tagName = tagName.toUpperCase();
+        this.id = id;
+      }
+
+      get className(): string {
+        return Array.from(this.classes).join(" ");
+      }
+
+      set className(val: string) {
+        this.classes = new Set(val.split(/\s+/).filter(Boolean));
+      }
+
+      get innerHTML(): string {
+        return "";
+      }
+
+      set innerHTML(val: string) {
+        if (val === "") {
+          this.children = [];
+        }
+      }
+
+      classList = {
+        add: (...names: string[]) => {
+          for (const n of names) this.classes.add(n);
+        },
+        remove: (...names: string[]) => {
+          for (const n of names) this.classes.delete(n);
+        },
+        toggle: (name: string, force?: boolean) => {
+          if (force === true) this.classes.add(name);
+          else if (force === false) this.classes.delete(name);
+          else if (this.classes.has(name)) this.classes.delete(name);
+          else this.classes.add(name);
+        },
+        contains: (name: string) => this.classes.has(name),
+      };
+
+      setAttribute(name: string, value: string): void {
+        this.attributes[name] = value;
+      }
+
+      getAttribute(name: string): string | null {
+        return this.attributes[name] ?? null;
+      }
+
+      removeAttribute(name: string): void {
+        delete this.attributes[name];
+        if (name === "title") this.title = "";
+      }
+
+      appendChild(child: VmElement): VmElement {
+        this.children.push(child);
+        if (this.tagName === "SELECT" && child.tagName === "OPTION") {
+          this.options.push(child);
+        }
+        return child;
+      }
+
+      append(...nodes: Array<VmElement | string>): void {
+        for (const node of nodes) {
+          if (typeof node === "string") this.textContent += node;
+          else this.appendChild(node);
+        }
+      }
+
+      addEventListener(eventName: string, listener: (event?: unknown) => void): void {
+        const list = this.listeners[eventName] ?? [];
+        list.push(listener);
+        this.listeners[eventName] = list;
+      }
+
+      click(): void {
+        for (const fn of this.listeners.click ?? []) {
+          fn({});
+        }
+      }
+    }
+
+    const elementsById = new Map<string, VmElement>();
+    const getById = (id: string): VmElement => {
+      let el = elementsById.get(id);
+      if (!el) {
+        el = new VmElement(id === "currency-select" ? "select" : "div", id);
+        elementsById.set(id, el);
+      }
+      return el;
+    };
+    getById("post-activate-bar").classList.add("hidden");
+    getById("wiz-s1-warning").classList.add("hidden");
+    getById("live-s1-warning").classList.add("hidden");
+
+    const wizBillSub = new VmElement("button");
+    wizBillSub.dataset.wizBilling = "subscription";
+    const wizBillApi = new VmElement("button");
+    wizBillApi.dataset.wizBilling = "api";
+
+    const storage = new Map<string, string>([["tucana_language", "en"]]);
+    const mockDocument = {
+      documentElement: { dataset: {} as Record<string, string>, lang: "en" },
+      visibilityState: "visible",
+      getElementById: getById,
+      createElement: (tag: string) => new VmElement(tag),
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => {
+        if (selector === "[data-wiz-billing]") return [wizBillSub, wizBillApi];
+        return [];
+      },
+    };
+
+    const makeFreshStatus = (overrides: Record<string, unknown> = {}) => ({
+      mode: "standalone",
+      version: "0.3.3",
+      system0: "active",
+      profile: "balanced",
+      language: "en",
+      detectedLocale: { language: "es", currency: "MXN" },
+      onboardingCompleted: false,
+      budgetConfigured: false,
+      recentTraceCount: 0,
+      defaults: {
+        currencies: ["USD", "MXN", "EUR"],
+        lmstudioUrl: "http://127.0.0.1:1234/v1",
+        mlxUrl: "http://127.0.0.1:8080/v1",
+        ollamaUrl: "http://127.0.0.1:11434/v1",
+      },
+      currencyPresets: {
+        USD: [
+          { localAmount: 2, usdAmount: 2, label: "$2" },
+          { localAmount: 5, usdAmount: 5, label: "$5" },
+        ],
+        MXN: [
+          { localAmount: 40, usdAmount: 2, label: "MX$40" },
+          { localAmount: 100, usdAmount: 5, label: "MX$100" },
+        ],
+        EUR: [
+          { localAmount: 2, usdAmount: 2.15, label: "€2" },
+          { localAmount: 5, usdAmount: 5.4, label: "€5" },
+        ],
+      },
+      fxRates: { USD: 1, MXN: 20, EUR: 0.92 },
+      agents: [
+        {
+          id: "antigravity",
+          label: "Antigravity App",
+          installed: true,
+          hookSupported: true,
+          hookConfigured: false,
+          status: "not_hooked",
+        },
+        {
+          id: "claude",
+          label: "Claude Code",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: false,
+          status: "not_hooked",
+        },
+        {
+          id: "codex",
+          label: "Codex CLI",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: false,
+          status: "not_hooked",
+        },
+        {
+          id: "gemini",
+          label: "Gemini CLI",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: false,
+          status: "not_hooked",
+        },
+        {
+          id: "grok",
+          label: "Grok (xAI)",
+          installed: false,
+          hookSupported: false,
+          hookConfigured: false,
+          status: "shell_guard_byok",
+        },
+      ],
+      detectedLocalModels: {
+        checkedAt: "2026-12-17T00:00:00.000Z",
+        xaiConfigured: false,
+        runtimes: [
+          {
+            runtime: "ollama",
+            label: "Ollama",
+            adapter: "local-ollama",
+            baseUrl: "http://127.0.0.1:11434/v1",
+            reachable: true,
+            models: ["qwen2.5-coder:7b"],
+          },
+          {
+            runtime: "lmstudio",
+            label: "LM Studio",
+            adapter: "local-openai-compat",
+            baseUrl: "http://127.0.0.1:1234/v1",
+            reachable: true,
+            models: ["qwen2.5-coder-7b-instruct"],
+          },
+        ],
+      },
+      system1: null,
+      budget: {
+        currency: "USD",
+        billingMode: "subscription",
+        formattedSubscriptionMonthly: null,
+        subscriptionMonthlyLocal: null,
+        dailyLimitLocal: null,
+        threadLimitLocal: null,
+        todaySpendUsd: 0,
+        dailyLimitUsd: null,
+        summary: "$0.00 today",
+      },
+      ...overrides,
+    });
+
+    const emptyTelemetry = {
+      traces: { total: 0, autoApproved: 0, blocked: 0, escalated: 0, killSwitchStops: 0 },
+      promptCache: {
+        evaluations: 0,
+        hits: 0,
+        misses: 0,
+        hitRate: 0,
+        cachedTokensTotal: 0,
+        uncachedTokensTotal: 0,
+        source: "none",
+      },
+      diffCompaction: { evaluations: 0, compactionsTriggered: 0, tokensSavedEstimate: 0 },
+      loopBreaker: { evaluations: 0, reorientations: 0, halts: 0, loopsCaught: 0 },
+      router: { total: 0, local: 0, economy: 0, frontier: 0, singleAgentCount: 0, orchestratorWorkerCount: 0 },
+      verifiers: { total: 0, passed: 0, failed: 0, skippedMissingTool: 0, blockedSystem0: 0 },
+      system1: { evaluations: 0, fallbacks: 0, failSafeOverrides: 0 },
+      sandbox: { evaluations: 0, sandboxedRuns: 0, blockedRuns: 0 },
+      feedback: { total: 0, approved: 0, overridden: 0, correctedLabel: 0 },
+      feedbackByTraceId: {},
+      subscriptionShowcase: { antigravityChecks: 0, loopsCaught: 0 },
+      recentTraces: [],
+    };
+
+    let mockStatus = makeFreshStatus();
+    let nextS1Response: Record<string, unknown> = {
+      reachable: true,
+      detectedModels: ["qwen2.5-coder-7b-instruct"],
+    };
+    const fetchCalls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+
+    const sandbox = {
+      document: mockDocument,
+      window: { setInterval: () => 0 },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storage.delete(k);
+        },
+      },
+      navigator: { language: "es-MX" },
+      fetch: async (url: string, init?: { method?: string; body?: string }) => {
+        const parsedBody =
+          init?.body && typeof init.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined;
+        fetchCalls.push({ url, method: init?.method || "GET", ...(parsedBody ? { body: parsedBody } : {}) });
+
+        if (url.startsWith("/api/tucana/status")) {
+          return { ok: true, status: 200, json: async () => mockStatus };
+        }
+        if (url === "/api/tucana/telemetry") {
+          return { ok: true, status: 200, json: async () => emptyTelemetry };
+        }
+        if (url.startsWith("/api/tucana/update")) {
+          return { ok: true, status: 200, json: async () => ({ updateAvailable: false }) };
+        }
+        if (url === "/api/tucana/activate") {
+          const billingMode = parsedBody?.billingMode === "api" ? "api" : "subscription";
+          const nextAgents = mockStatus.agents.map((a) =>
+            a.id === "antigravity"
+              ? { ...a, hookConfigured: true, status: "protected" }
+              : a,
+          );
+          mockStatus = {
+            ...mockStatus,
+            onboardingCompleted: true,
+            budgetConfigured: true,
+            agents: nextAgents,
+            budget: {
+              ...mockStatus.budget,
+              currency: typeof parsedBody?.currency === "string" ? parsedBody.currency : "MXN",
+              billingMode,
+            },
+          };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, status: mockStatus, telemetry: emptyTelemetry }),
+          };
+        }
+        if (url === "/api/tucana/try") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              command: "rm -rf /",
+              evaluation: { verdict: "block", latencyMs: 0.2, engine: "system0", reason: "Destructive root delete" },
+              status: mockStatus,
+              telemetry: emptyTelemetry,
+            }),
+          };
+        }
+        if (url === "/api/tucana/system1") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ...nextS1Response, status: mockStatus }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+      Intl,
+      Date,
+      Number,
+      Math,
+      Set,
+      Array,
+      Object,
+      String,
+      Boolean,
+      JSON,
+      Promise,
+      encodeURIComponent,
+      __ctTest: undefined as
+        | {
+            loadStatus: (probe?: boolean, init?: boolean) => Promise<void>;
+            renderStatus: (status: unknown) => void;
+            applyLanguage: (lang: string) => void;
+            collectRiskyModels: (runtimes: unknown, extra?: unknown) => string[];
+            getWizState: () => {
+              currency: string;
+              s1Preset: string;
+              agents: Record<string, boolean>;
+            };
+          }
+        | undefined,
+    };
+
+    NodeVM.runInNewContext(
+      `${scriptBody}
+globalThis.__ctTest = {
+  loadStatus,
+  renderStatus,
+  applyLanguage,
+  collectRiskyModels,
+  getWizState: () => ({ currency: wizCurrency, s1Preset: wizS1Preset, agents: { ...wizAgents } }),
+};`,
+      sandbox,
+    );
+    const api = sandbox.__ctTest!;
+    expect(api).toBeDefined();
+
+    // Wait for initial boot loadStatus(true, true)
+    await expect.poll(() => getById("wiz-s1-row").children.length > 0, { timeout: 2000 }).toBe(true);
+
+    // 1. budgetConfigured=false uses detectedLocale (es-MX -> MXN); Claude is NOT hardcoded true
+    const initState = JSON.parse(JSON.stringify(api.getWizState())) as ReturnType<
+      typeof api.getWizState
+    >;
+    expect(initState.currency).toBe("MXN");
+    expect(initState.agents).toEqual({
+      antigravity: true,
+      claude: false,
+      codex: false,
+      gemini: false,
+    });
+
+    // 2. Step 4 stays "offline" by default even when Ollama & LM Studio are reachable
+    expect(initState.s1Preset).toBe("offline");
+    expect(getById("wiz-label-s1").textContent).toBe("4. Gray-Zone Guard (Offline $0 Recommended)");
+    expect(getById("wiz-footnote").textContent).toContain("System 0 (<1 ms blocks), Loop Guard, and SHA-256 ledger");
+    const offlineWizChip = getById("wiz-s1-row").children.find((b) => b.dataset.wizS1 === "offline")!;
+    expect(offlineWizChip.textContent).toBe("Offline Shield ($0 · Recommended)");
+    expect(offlineWizChip.dataset.active).toBe("true");
+    expect(getById("card-system1").textContent).toBe("Offline Shield ($0 · Recommended)");
+    expect(getById("card-s1-detail").textContent).toBe(
+      "System 0 (<1 ms), Loop Guard & SHA-256 ledger active. Gray-zone commands ask you.",
+    );
+
+    // 3. 0-hook amber topbar pill (EN & ES) + Wizard hides Pause Shield, Try Shield, and Post-Activate Bar
+    expect(getById("status-pill").textContent).toBe("SETUP REQUIRED / NO HOOKS");
+    expect(getById("status-pill").classList.contains("pill-warn")).toBe(true);
+    expect(getById("pause-resume-btn").classList.contains("hidden")).toBe(true);
+    expect(getById("try-shield-card").classList.contains("hidden")).toBe(true);
+    expect(getById("post-activate-bar").classList.contains("hidden")).toBe(true);
+
+    // Request Review -> Auto / Turbo callout in Wizard Step 3 (EN & ES)
+    expect(getById("wiz-ide-mode-tip").textContent).toContain("Request Review to Auto / Turbo");
+    api.applyLanguage("es");
+    expect(getById("status-pill").textContent).toBe("CONFIGURACIÓN PENDIENTE / SIN HOOKS");
+    expect(getById("wiz-ide-mode-tip").textContent).toContain("Request Review a Auto / Turbo");
+    expect(getById("wiz-label-s1").textContent).toBe("4. Guardia Zona Gris (Offline $0 Recomendado)");
+    expect(getById("card-system1").textContent).toBe("Escudo Offline ($0 · Recomendado)");
+    const offlineWizChipEs = getById("wiz-s1-row").children.find((b) => b.dataset.wizS1 === "offline")!;
+    expect(offlineWizChipEs.textContent).toBe("Escudo Offline ($0 · Recomendado)");
+
+    // P2 ES translations: live Offline button, Grok tooltip, 5 telemetry headers
+    const liveOfflineBtnEs = getById("live-s1-presets").children.find((b) => b.dataset.liveS1 === "offline")!;
+    expect(liveOfflineBtnEs.textContent).toBe("Sin red ($0)");
+    const grokPillEs = getById("wiz-agents-row").children.find((el) =>
+      el.textContent.includes("Grok (xAI)"),
+    )!;
+    expect(grokPillEs.title).toBe("Grok usa shell guard + tarifas xAI (sin hook CLI nativo)");
+    expect(getById("ct-lbl-cache").textContent).toBe("Caché y Compactación");
+    expect(getById("ct-lbl-loop").textContent).toBe("Cortes de Bucle Noul");
+    expect(getById("ct-lbl-verifier").textContent).toBe("Verificadores");
+    expect(getById("ct-lbl-router").textContent).toBe("Router Choice");
+    expect(getById("ct-lbl-s1-sandbox").textContent).toBe("Sistema 1 y Sandbox");
+
+    // 4. Activate in Subscription Mode (EN) -> reveals #post-activate-bar, Subscription toast, 1-click Try Danger
+    api.applyLanguage("en");
+    const liveOfflineBtnEn = getById("live-s1-presets").children.find((b) => b.dataset.liveS1 === "offline")!;
+    expect(liveOfflineBtnEn.textContent).toBe("Offline ($0)");
+    const grokPillEn = getById("wiz-agents-row").children.find((el) =>
+      el.textContent.includes("Grok (xAI)"),
+    )!;
+    expect(grokPillEn.title).toBe("Grok uses shell guard + xAI rate cards (no native CLI hook)");
+
+    const prevCount = fetchCalls.length;
+    getById("activate-btn").click();
+    await expect
+      .poll(
+        () =>
+          !getById("activate-btn").disabled &&
+          fetchCalls.slice(prevCount).some((c) => c.url === "/api/tucana/activate"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    const activateCall = fetchCalls.slice(prevCount).find((c) => c.url === "/api/tucana/activate")!;
+    expect(activateCall.body?.agents).toEqual({
+      antigravity: true,
+      claude: false,
+      codex: false,
+      gemini: false,
+    });
+    expect(activateCall.body?.system1).toEqual({ preset: "offline" });
+    expect(getById("global-feedback").textContent).toBe(
+      "Protection active! Hooks and Offline Shield ($0) are armed (Subscription Mode).",
+    );
+    expect(getById("pause-resume-btn").classList.contains("hidden")).toBe(false);
+    expect(getById("try-shield-card").classList.contains("hidden")).toBe(false);
+    expect(getById("post-activate-bar").classList.contains("hidden")).toBe(false);
+    expect(getById("post-activate-title").textContent).toBe("Shield armed! Run a 10-second safe test:");
+    expect(getById("post-activate-ide-tip").textContent).toBe(
+      "Reminder: switch your IDE/agent from Request Review to Auto / Turbo mode.",
+    );
+    expect(getById("post-activate-try-danger-btn").textContent).toBe("Test rm -rf / safely");
+    expect(getById("status-pill").textContent).toBe("ACTIVE SHIELD · 0 traces");
+    expect(getById("status-pill").classList.contains("pill-ok")).toBe(true);
+
+    // 1-click "Test rm -rf / safely" triggers simulator + spotlight + guarded scrollIntoView
+    const beforeTry = fetchCalls.length;
+    getById("post-activate-try-danger-btn").click();
+    await expect
+      .poll(() => fetchCalls.slice(beforeTry).some((c) => c.url === "/api/tucana/try"), { timeout: 2000 })
+      .toBe(true);
+    const tryCall = fetchCalls.slice(beforeTry).find((c) => c.url === "/api/tucana/try")!;
+    expect(tryCall.body?.scenario).toBe("dangerous");
+    expect(getById("try-shield-card").classList.contains("spotlight")).toBe(true);
+    expect(getById("try-shield-card").scrollIntoViewCalls.length).toBe(1);
+
+    // Guard check: clicking when scrollIntoView is absent on element must not throw
+    delete getById("try-shield-card").scrollIntoView;
+    getById("post-activate-try-danger-btn").click();
+    await expect.poll(() => fetchCalls.filter((c) => c.url === "/api/tucana/try").length, { timeout: 2000 }).toBe(2);
+
+    // Dismiss hides #post-activate-bar
+    getById("post-activate-dismiss-btn").click();
+    expect(getById("post-activate-bar").classList.contains("hidden")).toBe(true);
+
+    // Check ES Subscription toast & API Mode toast via #activate-btn
+    api.applyLanguage("es");
+    const beforeEsSub = fetchCalls.length;
+    getById("activate-btn").click();
+    await expect
+      .poll(
+        () =>
+          !getById("activate-btn").disabled &&
+          fetchCalls.slice(beforeEsSub).some((c) => c.url === "/api/tucana/activate"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    expect(getById("global-feedback").textContent).toBe(
+      "¡Escudo activado! Hooks y Escudo Offline ($0) listos (Modo Suscripción).",
+    );
+
+    wizBillApi.click();
+    const beforeApiActivate = fetchCalls.length;
+    getById("activate-btn").click();
+    await expect
+      .poll(
+        () =>
+          !getById("activate-btn").disabled &&
+          fetchCalls.slice(beforeApiActivate).some((c) => c.url === "/api/tucana/activate"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    expect(getById("global-feedback").textContent).toBe(
+      "¡Escudo activado! Tus hooks y límites locales ya están listos.",
+    );
+    api.applyLanguage("en");
+
+    // 5. budgetConfigured=true respects saved EUR instead of overriding with es-MX -> MXN
+    mockStatus = makeFreshStatus({
+      budgetConfigured: true,
+      budget: { ...mockStatus.budget, currency: "EUR" },
+      system1: { baseUrl: "http://127.0.0.1:11434/v1", runtimePreference: "ollama", model: "qwen2.5-coder:7b" },
+    });
+    await api.loadStatus(true, true);
+    expect(api.getWizState().currency).toBe("EUR");
+    expect(api.getWizState().s1Preset).toBe("ollama");
+
+    // 6. Uncensored / Heretic / Abliterated local model warnings + Scan Local AI + Connect S1
+    expect(
+      JSON.parse(
+        JSON.stringify(
+          api.collectRiskyModels(
+            [
+              {
+                models: [
+                  "qwen2.5-coder-7b-instruct",
+                  "llama3-heretic-v1",
+                  "dolphin-2.9-uncensored",
+                  "qwen3-abliterated-8b",
+                  "josiefied-qwen",
+                  "lorablated-mistral",
+                  "mythomax-roleplay",
+                ],
+              },
+            ],
+            "extra-uncensored-test",
+          ),
+        ),
+      ),
+    ).toEqual([
+      "llama3-heretic-v1",
+      "dolphin-2.9-uncensored",
+      "qwen3-abliterated-8b",
+      "josiefied-qwen",
+      "lorablated-mistral",
+      "mythomax-roleplay",
+      "extra-uncensored-test",
+    ]);
+
+    mockStatus = makeFreshStatus({
+      onboardingCompleted: true,
+      budgetConfigured: true,
+      detectedLocalModels: {
+        checkedAt: "2026-12-17T00:00:00.000Z",
+        xaiConfigured: false,
+        runtimes: [
+          {
+            runtime: "ollama",
+            label: "Ollama",
+            adapter: "local-ollama",
+            baseUrl: "http://127.0.0.1:11434/v1",
+            reachable: true,
+            models: ["llama3-heretic-abliterated"],
+            riskyModels: ["llama3-heretic-abliterated"],
+            warning: "Uncensored/abliterated model detected",
+          },
+          {
+            runtime: "mlx",
+            label: "Apple Silicon MLX",
+            adapter: "local-openai-compat",
+            baseUrl: "http://127.0.0.1:8080/v1",
+            reachable: true,
+            models: ["mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"],
+          },
+        ],
+      },
+    });
+    const beforeScan = fetchCalls.length;
+    getById("scan-local-ai-btn").click();
+    await expect
+      .poll(
+        () =>
+          fetchCalls.slice(beforeScan).some((c) => c.url.startsWith("/api/tucana/status?probe=1")) &&
+          getById("global-feedback").classList.contains("warn"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    expect(getById("wiz-s1-warning").classList.contains("hidden")).toBe(false);
+    expect(getById("wiz-s1-warning").textContent).toContain("llama3-heretic-abliterated");
+    expect(getById("wiz-s1-warning").textContent).toContain("Offline ($0)");
+    expect(getById("live-s1-warning").classList.contains("hidden")).toBe(false);
+    expect(getById("live-s1-warning").textContent).toContain("llama3-heretic-abliterated");
+    expect(getById("global-feedback").classList.contains("warn")).toBe(true);
+    expect(getById("global-feedback").textContent).toContain("llama3-heretic-abliterated");
+    expect(getById("global-feedback").textContent).toContain("Offline ($0)");
+
+    // 7. P2 Apple Silicon MLX live card parity
+    const mlxLiveBtn = getById("live-s1-presets").children.find((b) => b.dataset.liveS1 === "mlx");
+    expect(mlxLiveBtn).toBeDefined();
+    expect(mlxLiveBtn!.textContent).toBe("Apple Silicon MLX");
+    nextS1Response = {
+      reachable: true,
+      detectedModels: ["mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"],
+    };
+    const beforeMlxClick = fetchCalls.length;
+    mlxLiveBtn!.click();
+    await expect
+      .poll(
+        () =>
+          fetchCalls.slice(beforeMlxClick).some((c) => c.url === "/api/tucana/system1") &&
+          fetchCalls.slice(beforeMlxClick).some((c) => c.url.startsWith("/api/tucana/status")),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    const mlxPost = fetchCalls.slice(beforeMlxClick).find((c) => c.url === "/api/tucana/system1")!;
+    expect(mlxPost.body).toEqual({ preset: "mlx", url: "http://127.0.0.1:8080/v1" });
+
+    // Surface riskyModels/warning on #connect-s1-btn
+    getById("s1-url-input").value = "http://127.0.0.1:1234/v1";
+    getById("s1-model-input").value = "dolphin-2.9-uncensored";
+    nextS1Response = {
+      reachable: true,
+      detectedModels: ["dolphin-2.9-uncensored"],
+      riskyModels: ["dolphin-2.9-uncensored"],
+      warning: "Unsafe uncensored judge",
+    };
+    const beforeConnect = fetchCalls.length;
+    getById("connect-s1-btn").click();
+    await expect
+      .poll(
+        () =>
+          fetchCalls.slice(beforeConnect).some((c) => c.url === "/api/tucana/system1") &&
+          getById("global-feedback").textContent.includes("dolphin-2.9-uncensored"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    expect(getById("global-feedback").classList.contains("warn")).toBe(true);
+    expect(getById("global-feedback").textContent).toContain("dolphin-2.9-uncensored");
+    expect(getById("live-s1-warning").textContent).toContain("dolphin-2.9-uncensored");
+
+    // Clean safe models hide both warning boxes and scan shows summary
+    mockStatus = makeFreshStatus({
+      onboardingCompleted: true,
+      budgetConfigured: true,
+    });
+    const beforeCleanScan = fetchCalls.length;
+    getById("scan-local-ai-btn").click();
+    await expect
+      .poll(
+        () =>
+          fetchCalls.slice(beforeCleanScan).some((c) => c.url.startsWith("/api/tucana/status?probe=1")) &&
+          getById("global-feedback").classList.contains("ok"),
+        { timeout: 2000 },
+      )
+      .toBe(true);
+    expect(getById("wiz-s1-warning").classList.contains("hidden")).toBe(true);
+    expect(getById("live-s1-warning").classList.contains("hidden")).toBe(true);
+    expect(getById("global-feedback").classList.contains("ok")).toBe(true);
+    expect(getById("global-feedback").textContent).toContain("Ollama (qwen2.5-coder:7b)");
+  });
+
+  it("serves budgetConfigured, defaults.mlxUrl, selective Claude hook in /api/tucana/activate, and 127.0.0.1:5733 CLI help", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-v033-contracts-"));
+    tempDirs.push(tmpDir);
+    const tucanaHome = NodePath.join(tmpDir, ".tucana-code");
+    const claudeSettingsPath = NodePath.join(tmpDir, ".claude", "settings.json");
+    const antigravityHooksPath = NodePath.join(tmpDir, ".gemini", "antigravity", "hooks.json");
+    const codexHooksPath = NodePath.join(tmpDir, ".codex", "hooks.json");
+    const geminiSettingsPath = NodePath.join(tmpDir, ".gemini", "settings.json");
+
+    const server = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      version: "0.3.3",
+      tucanaHome,
+      claudeSettingsPath,
+      antigravityHooksPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      pathEnv: "",
+      probeLocalRuntimesImpl: async () => ({
+        checkedAt: "2026-12-17T00:00:00.000Z",
+        runtimes: [],
+        xaiConfigured: false,
+      }),
+    });
+    cleanups.push(server.close);
+
+    // 1. Fresh state: budgetConfigured=false, detectedLocale es-MX -> MXN, defaults.mlxUrl exposed
+    const initialRes = await fetch(`${server.url}/api/tucana/status?probe=0&acceptLang=es-MX`);
+    expect(initialRes.status).toBe(200);
+    const initialStatus = (await initialRes.json()) as {
+      version: string;
+      budgetConfigured: boolean;
+      detectedLocale: { language: string; currency: string };
+      defaults: { mlxUrl: string };
+      claudeHookInstalled: boolean;
+    };
+    expect(initialStatus.version).toBe("0.3.3");
+    expect(initialStatus.budgetConfigured).toBe(false);
+    expect(initialStatus.detectedLocale).toEqual({ language: "es", currency: "MXN" });
+    expect(initialStatus.defaults.mlxUrl).toBe("http://127.0.0.1:8080/v1");
+    expect(initialStatus.claudeHookInstalled).toBe(false);
+
+    // 2. Activate with antigravity: true, claude: false -> NO phantom .claude/settings.json
+    const activateRes = await fetch(`${server.url}/api/tucana/activate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: `http://127.0.0.1:${String(server.port)}`,
+      },
+      body: JSON.stringify({
+        currency: "MXN",
+        billingMode: "subscription",
+        mode: "active",
+        language: "es",
+        agents: { antigravity: true, claude: false, codex: false, gemini: false },
+        system1: { preset: "offline" },
+      }),
+    });
+    expect(activateRes.status).toBe(200);
+    const activated = (await activateRes.json()) as {
+      ok: boolean;
+      status: {
+        budgetConfigured: boolean;
+        claudeHookInstalled: boolean;
+        budget: { currency: string; billingMode: string };
+        agents: Array<{ id: string; hookConfigured: boolean }>;
+      };
+    };
+    expect(activated.ok).toBe(true);
+    expect(activated.status.budgetConfigured).toBe(true);
+    expect(activated.status.budget.currency).toBe("MXN");
+    expect(activated.status.budget.billingMode).toBe("subscription");
+    expect(activated.status.claudeHookInstalled).toBe(false);
+    expect(activated.status.agents.find((a) => a.id === "antigravity")?.hookConfigured).toBe(true);
+    expect(activated.status.agents.find((a) => a.id === "claude")?.hookConfigured).toBe(false);
+    await expect(NodeFSP.access(claudeSettingsPath)).rejects.toThrow();
+
+    // 3. CLI top-level & launcher help reference 127.0.0.1:5733 (not localhost:5733)
+    const captureHelp = async (args: ReadonlyArray<string>): Promise<string> => {
+      let captured = "";
+      const originalWrite = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: unknown) => {
+        captured += typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
+        return true;
+      }) as typeof process.stdout.write;
+      try {
+        await dispatchTucanaCli(args, { version: "0.3.3" });
+      } finally {
+        process.stdout.write = originalWrite;
+      }
+      return captured;
+    };
+
+    const topHelp = await captureHelp(["--help"]);
+    expect(topHelp).toContain("v0.3.3");
+    expect(topHelp).toContain("http://127.0.0.1:5733");
+    expect(topHelp).not.toContain("http://localhost:5733");
+    expect(topHelp).toContain("Antigravity");
+    expect(topHelp).toContain("Offline $0 default");
+    expect(topHelp).toContain("Request Review to Auto / Turbo");
+
+    const launcherHelp = await captureHelp(["open", "--help"]);
+    expect(launcherHelp).toContain("http://127.0.0.1:5733");
+    expect(launcherHelp).not.toContain("http://localhost:5733");
   });
 });

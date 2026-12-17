@@ -14,6 +14,7 @@ export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 export const INSTALL_SCRIPT_FALLBACK_CMD =
   "curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash";
+export const NPX_INSTALL_FALLBACK_CMD = "npm install -g tucana-code";
 export const GIT_DEV_UPDATE_CMD = "git pull && corepack pnpm --filter tucana-code build";
 export const HOMEBREW_UPGRADE_CMD = "brew upgrade tucana-code";
 
@@ -332,6 +333,15 @@ export async function detectInstallMethod(options?: {
         repoRoot,
       };
     }
+  }
+
+  if (/(?:^|\/)_npx(?:\/|$)/i.test(normalized)) {
+    return {
+      method: "unknown",
+      entryRealPath,
+      canSelfUpdate: false,
+      fallbackCommand: NPX_INSTALL_FALLBACK_CMD,
+    };
   }
 
   if (
@@ -1057,7 +1067,7 @@ export async function applyReleaseUpdate(options: {
       installMethod: installInfo.method,
       restarting: false,
       code: "UNSUPPORTED_INSTALL",
-      fallbackCommand: INSTALL_SCRIPT_FALLBACK_CMD,
+      fallbackCommand: installInfo.fallbackCommand || INSTALL_SCRIPT_FALLBACK_CMD,
       releaseUrl: check.releaseUrl,
       error: "Unable to determine installation location automatically.",
     };

@@ -15,13 +15,13 @@ import {
   type BillingMode,
   type LocalCurrency,
 } from "./budget.ts";
-import { readTucanaConfig, updateTucanaModeConfig } from "./config.ts";
+import { updateTucanaModeConfig } from "./config.ts";
 import {
   detectAntigravityApp,
   detectInstalledAgentClis,
-  detectLocalSystem1Runtimes,
   detectPreferredLocale,
   inspectExecutableShebang,
+  isEphemeralNpxPath,
   resolveGuiSafeNodePath,
   resolveGuiSafeTucanaEntrypoint,
 } from "./environmentDetect.ts";
@@ -131,21 +131,23 @@ export async function resolveHookCommandPrefix(options?: {
   const rawArgv1 = (options?.argv1 ?? process.argv[1] ?? "").trim();
   if (rawArgv1.length > 0) {
     const candidate = NodePath.resolve(rawArgv1);
-    if (isCompiledTucanaEntrypoint(candidate)) {
+    if (!isEphemeralNpxPath(candidate) && isCompiledTucanaEntrypoint(candidate)) {
       try {
         const stat = await NodeFSP.stat(candidate);
         if (stat.isFile()) {
           await NodeFSP.access(candidate, NodeFS.constants.R_OK);
           const realPath = await NodeFSP.realpath(candidate).catch(() => candidate);
-          const shebangInfo = await inspectExecutableShebang(realPath);
-          if (shebangInfo.isNodeScript) {
-            const nodePath = await resolveGuiSafeNodePath(searchOpts);
-            if (nodePath) {
-              return `${quoteShellArg(nodePath)} ${quoteShellArg(realPath)}`;
+          if (!isEphemeralNpxPath(realPath)) {
+            const shebangInfo = await inspectExecutableShebang(realPath);
+            if (shebangInfo.isNodeScript) {
+              const nodePath = await resolveGuiSafeNodePath(searchOpts);
+              if (nodePath) {
+                return `${quoteShellArg(nodePath)} ${quoteShellArg(realPath)}`;
+              }
+              return `node ${quoteShellArg(realPath)}`;
             }
-            return `node ${quoteShellArg(realPath)}`;
+            return quoteShellArg(realPath);
           }
-          return quoteShellArg(realPath);
         }
       } catch {
         // Fall back to direct `tucana-code` binary name.
@@ -154,6 +156,58 @@ export async function resolveHookCommandPrefix(options?: {
   }
 
   return "tucana-code";
+}
+
+const RECOMMENDED_NPX_GLOBAL_INIT_COMMAND = "npm install -g tucana-code && tucana-code init";
+
+export interface EphemeralNpxInitGuardOptions {
+  readonly argv1?: string;
+  readonly pathEnv?: string;
+  readonly execPath?: string;
+  readonly homeDir?: string;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly hookCommand?: string;
+}
+
+export interface EphemeralNpxInitGuardResult {
+  readonly blocked: boolean;
+  readonly error?: string;
+  readonly recommendedCommand: string;
+}
+
+export async function checkEphemeralNpxInitGuard(
+  options?: EphemeralNpxInitGuardOptions,
+): Promise<EphemeralNpxInitGuardResult> {
+  if (options?.hookCommand && options.hookCommand.trim().length > 0) {
+    return {
+      blocked: false,
+      recommendedCommand: RECOMMENDED_NPX_GLOBAL_INIT_COMMAND,
+    };
+  }
+  const argv1 = (options?.argv1 !== undefined ? options.argv1 : (process.argv[1] ?? "")).trim();
+  if (!argv1 || !isEphemeralNpxPath(argv1)) {
+    return {
+      blocked: false,
+      recommendedCommand: RECOMMENDED_NPX_GLOBAL_INIT_COMMAND,
+    };
+  }
+  const persistent = await resolveGuiSafeTucanaEntrypoint({
+    ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+    ...(options?.execPath !== undefined ? { execPath: options.execPath } : {}),
+    ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+  });
+  if (persistent) {
+    return {
+      blocked: false,
+      recommendedCommand: RECOMMENDED_NPX_GLOBAL_INIT_COMMAND,
+    };
+  }
+  return {
+    blocked: true,
+    error: `Refusing to write agent hooks pointing to an ephemeral npx cache path (${argv1}). Install tucana-code globally first: ${RECOMMENDED_NPX_GLOBAL_INIT_COMMAND}`,
+    recommendedCommand: RECOMMENDED_NPX_GLOBAL_INIT_COMMAND,
+  };
 }
 
 /** Resolves a zero-npx, GUI-safe absolute command for Claude Code `PreToolUse`. */
@@ -501,6 +555,11 @@ export async function initTucana(options?: InitTucanaOptions): Promise<InitTucan
 
 export function formatInitOutput(result: InitTucanaResult): string {
   const modeLabel = result.dryRun ? "dry-run (observation)" : "active shield";
+  const noAgentHooksConfigured =
+    !result.settingsFilePath &&
+    !result.codexHook &&
+    !result.geminiHook &&
+    !result.antigravityHook;
   const lines = [
     `Tucana initialized (${result.action}) [${modeLabel}]`,
     ...(result.settingsFilePath ? [`  Claude:   ${result.settingsFilePath}`] : []),
@@ -523,6 +582,11 @@ export function formatInitOutput(result: InitTucanaResult): string {
           `  Antigravity: PreToolUse[run_command] + Stop -> ${result.antigravityHook.configPath} (${result.antigravityHook.action})`,
         ]
       : []),
+    ...(noAgentHooksConfigured
+      ? [
+          "  Agents:   No agent hooks installed yet; local CLI guarding (`tucana-code run -- <cmd>`) is ready now. Sync hooks via `tucana-code init` once an agent is installed.",
+        ]
+      : []),
     ...(result.currencyConfigured ? [`  Currency: ${result.currencyConfigured}`] : []),
     ...(result.system1
       ? [
@@ -539,7 +603,7 @@ export function formatInitOutput(result: InitTucanaResult): string {
       : []),
     "",
     "Everyday commands:",
-    "  tucana-code                Open the Control Tower UI (http://localhost:5733)",
+    "  tucana-code                Open the Control Tower UI (http://127.0.0.1:5733)",
     "  tucana-code status         Check shield status & daily spend in local currency",
     "  tucana-code run -- <cmd>   Guard and run a shell command (or Grok/shell step)",
     "  tucana-code pause|resume   Pause blocking (observe only) or resume protection",
@@ -581,7 +645,7 @@ function printInitUsage(): void {
       "Tucana Init CLI (@tucana/guardian)",
       "",
       "Usage:",
-      "  init                       Zero-flag smart setup (auto-detects currency, Claude/Codex/Gemini & local AI)",
+      "  init                       Zero-flag smart setup (auto-detects currency & Antigravity/Claude/Codex/Gemini hooks; Offline $0 default)",
       "  init [--auto] [--dry-run] [--profile balanced|strict] [--currency USD|EUR|MXN|COP|ARS|BRL|CLP|PEN]",
       "       [--subscription] [--monthly-local <amt>] [--plan <name>] [--daily-limit-local <amt>] [--thread-limit-local <amt>]",
       "       [--codex] [--gemini] [--antigravity]",
@@ -601,7 +665,19 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
   }
 }
 
-export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
+async function dirExistsAsync(dirPath: string): Promise<boolean> {
+  try {
+    const stat = await NodeFSP.stat(dirPath);
+    return stat.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export async function runInitCli(
+  args: ReadonlyArray<string>,
+  guardOptions?: EphemeralNpxInitGuardOptions,
+): Promise<void> {
   if (hasFlag(args, "--help") || hasFlag(args, "-h")) {
     printInitUsage();
     return;
@@ -643,6 +719,31 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
   const hookCommand = readFlagValue(args, "--hook-command");
   if (hasFlag(args, "--hook-command") && (!hookCommand || hookCommand.trim().length === 0)) {
     process.stderr.write("Missing value for --hook-command.\n");
+    process.exitCode = 1;
+    return;
+  }
+
+  const npxGuard = await checkEphemeralNpxInitGuard({
+    ...guardOptions,
+    ...(hookCommand ? { hookCommand } : {}),
+  });
+  if (npxGuard.blocked) {
+    if (hasFlag(args, "--json")) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            ephemeralNpx: true,
+            error: npxGuard.error,
+            recommendedCommand: npxGuard.recommendedCommand,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    } else {
+      process.stderr.write(`${npxGuard.error}\n`);
+    }
     process.exitCode = 1;
     return;
   }
@@ -700,17 +801,11 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     threadLimitUsd = localAmountToUsd(parsed, effectiveCurrencyForLimits, existingBudget?.fxRates);
   }
 
-  if (autoMode && !budgetExisted) {
-    currency = currency ?? preferredLocale.currency;
-    if (dailyLimitUsd === undefined) dailyLimitUsd = 5;
-    if (threadLimitUsd === undefined) threadLimitUsd = 1.25;
-  }
-
   const configFilePath = readFlagValue(args, "--config-file");
-  let lmstudio = hasFlag(args, "--lmstudio");
-  let ollama = hasFlag(args, "--ollama");
+  const lmstudio = hasFlag(args, "--lmstudio");
+  const ollama = hasFlag(args, "--ollama");
   const xai = hasFlag(args, "--xai");
-  const skipClaudeHook = hasFlag(args, "--skip-claude");
+  let skipClaudeHook = hasFlag(args, "--skip-claude");
   const dryRun = hasFlag(args, "--dry-run");
   let installCodex = hasFlag(args, "--codex");
   let installGemini = hasFlag(args, "--gemini");
@@ -735,12 +830,39 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     billingMode = billingMode ?? "subscription";
   }
 
+  const hasLimitFlag = rawDailyLocal !== undefined || rawThreadLocal !== undefined;
+  if (autoMode && !budgetExisted) {
+    currency = currency ?? preferredLocale.currency;
+    if (!hasLimitFlag) {
+      billingMode = billingMode ?? "subscription";
+      dailyLimitUsd = null;
+      threadLimitUsd = null;
+    } else if (!subscriptionFlag) {
+      billingMode = billingMode ?? "api";
+    }
+  } else if (hasLimitFlag && !subscriptionFlag) {
+    billingMode = billingMode ?? "api";
+  }
+
   if (autoMode) {
-    const [detectedAgents, detectedAntigravity, existingConfig] = await Promise.all([
+    const [detectedAgents, detectedAntigravity] = await Promise.all([
       detectInstalledAgentClis(),
       detectAntigravityApp(),
-      readTucanaConfig(configFilePath),
     ]);
+    const claudeAgent = detectedAgents.find((a) => a.id === "claude");
+    if (!skipClaudeHook && !settingsFilePath && !hookCommand) {
+      const claudeSettingsPath =
+        claudeAgent?.hookConfigPath ?? resolveDefaultClaudeSettingsPath();
+      const claudeDirPath = NodePath.dirname(claudeSettingsPath);
+      const [hasClaudeSettings, hasClaudeDir] = await Promise.all([
+        fileExistsAsync(claudeSettingsPath),
+        dirExistsAsync(claudeDirPath),
+      ]);
+      const claudePresent = Boolean(claudeAgent?.installed) || hasClaudeSettings || hasClaudeDir;
+      if (!claudePresent) {
+        skipClaudeHook = true;
+      }
+    }
     const codexAgent = detectedAgents.find((a) => a.id === "codex");
     const geminiAgent = detectedAgents.find((a) => a.id === "gemini");
     if (!installCodex && codexAgent && (codexAgent.installed || (codexAgent.hookConfigPath && (await fileExistsAsync(codexAgent.hookConfigPath))))) {
@@ -751,20 +873,6 @@ export async function runInitCli(args: ReadonlyArray<string>): Promise<void> {
     }
     if (!installAntigravity && detectedAntigravity.installed) {
       installAntigravity = true;
-    }
-    if (!lmstudio && !ollama && !xai && !localUrl && !existingConfig.system1) {
-      const probe = await detectLocalSystem1Runtimes({ timeoutMs: 350 });
-      const reachableLm = probe.runtimes.find((r) => r.runtime === "lmstudio" && r.reachable);
-      const reachableOllama = probe.runtimes.find((r) => r.runtime === "ollama" && r.reachable);
-      if (reachableOllama && reachableOllama.models.length > 0) {
-        ollama = true;
-      } else if (reachableLm && reachableLm.models.length > 0) {
-        lmstudio = true;
-      } else if (reachableOllama) {
-        ollama = true;
-      } else if (reachableLm) {
-        lmstudio = true;
-      }
     }
   }
 

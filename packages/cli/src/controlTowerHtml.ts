@@ -667,6 +667,38 @@ export function renderStandaloneControlTowerHtml(): string {
     .warn { color: var(--status-uncertain); }
     .bad { color: var(--status-block); }
     .banner.ok, .banner.warn, .banner.bad { color: var(--text-primary); }
+    .post-activate-card {
+      border-color: var(--status-safe-border);
+      background:
+        radial-gradient(ellipse 46% 120% at 4% 0%, var(--status-safe-bg) 0%, transparent 65%),
+        var(--bg-surface);
+    }
+    .ide-tip-box {
+      margin-top: 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--accent-focus);
+      background: var(--accent-focus-bg);
+      color: var(--text-primary);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .risky-model-warn {
+      margin-top: 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--status-uncertain-border);
+      background: var(--status-uncertain-bg);
+      color: var(--text-primary);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .card.spotlight {
+      border-color: var(--accent-star);
+      box-shadow: 0 0 0 2px var(--accent-star), 0 10px 26px var(--halo-star);
+      transition: border-color 160ms ease, box-shadow 160ms ease;
+    }
     .hidden { display: none !important; }
     details summary {
       cursor: pointer;
@@ -709,7 +741,7 @@ export function renderStandaloneControlTowerHtml(): string {
         <div>
           <div class="brand-title-row">
             <h1>Tucana Code</h1>
-            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.2</button>
+            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.3</button>
           </div>
           <div class="muted" id="brand-tagline">Safety shield &amp; token saver for Antigravity, Claude, Codex, Gemini &amp; Grok</div>
         </div>
@@ -799,7 +831,7 @@ export function renderStandaloneControlTowerHtml(): string {
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
         <div>
           <h2 id="wiz-title">Activate Your Shield in 1 Click</h2>
-          <p class="muted" id="wiz-subtitle">Pick your local currency spend cap and safety mode. Tucana wires your installed agent hooks automatically.</p>
+          <p class="muted" id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>
         </div>
         <span class="badge pill-ok" id="wiz-local-badge">Zero Telemetry · Local Only</span>
       </div>
@@ -857,14 +889,30 @@ export function renderStandaloneControlTowerHtml(): string {
 
       <div class="section-label" id="wiz-label-agents">3. Agents to Protect</div>
       <div class="check-row" id="wiz-agents-row" style="margin-bottom:6px;"></div>
-      <div class="section-label" id="wiz-label-s1">4. Gray-Zone AI Helper (Optional, Works Offline $0)</div>
+      <div class="ide-tip-box" id="wiz-ide-mode-tip">IDE / Agent mode: After activating, switch your IDE/agent from Request Review to Auto / Turbo so Tucana governs shell commands without duplicate manual prompts.</div>
+      <div class="section-label" id="wiz-label-s1">4. Gray-Zone Guard (Offline $0 Recommended)</div>
       <div class="check-row" id="wiz-s1-row"></div>
+      <div class="risky-model-warn hidden" id="wiz-s1-warning" role="alert"></div>
 
       <div class="row" style="justify-content:space-between;margin-top:16px;">
-        <span class="muted" id="wiz-footnote" style="margin:0;">Works offline ($0) even without any local AI model running.</span>
+        <span class="muted" id="wiz-footnote" style="margin:0;">Full protection offline ($0): System 0 (&lt;1 ms blocks), Loop Guard, and SHA-256 ledger are 100% active without local AI.</span>
         <div class="row">
           <button class="btn" id="wiz-dismiss-btn" type="button">Skip for now</button>
           <button class="btn btn-primary" id="activate-btn" type="button">Activate Protection</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Post-Activation 10-Second Guided Bar -->
+    <section class="card post-activate-card hidden" id="post-activate-bar" role="region" aria-label="Post-activation guide">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="flex:1 1 320px;min-width:0;">
+          <strong id="post-activate-title" style="display:block;font-size:14px;margin-bottom:3px;">Shield armed! Run a 10-second safe test:</strong>
+          <div class="muted" id="post-activate-ide-tip" style="margin:0;">Reminder: switch your IDE/agent from Request Review to Auto / Turbo mode.</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="post-activate-try-danger-btn" type="button">Test rm -rf / safely</button>
+          <button class="btn btn-sm" id="post-activate-dismiss-btn" type="button">Dismiss</button>
         </div>
       </div>
     </section>
@@ -944,9 +992,10 @@ export function renderStandaloneControlTowerHtml(): string {
             <h2 id="card-s1-title">Gray-Zone Helper</h2>
             <button class="btn btn-xs" id="scan-local-ai-btn" type="button">Scan Local AI</button>
           </div>
-          <div id="card-system1" style="font-size:17px;font-weight:700;margin-top:4px;">Offline Ask-Me ($0)</div>
-          <p class="muted" id="card-s1-detail">Asks you before gray-zone commands. Zero network needed.</p>
+          <div id="card-system1" style="font-size:17px;font-weight:700;margin-top:4px;">Offline Shield ($0 · Recommended)</div>
+          <p class="muted" id="card-s1-detail">System 0 (&lt;1 ms), Loop Guard &amp; SHA-256 ledger active. Gray-zone commands ask you.</p>
           <div class="check-row" id="live-s1-presets" style="margin-top:8px;gap:6px;"></div>
+          <div class="risky-model-warn hidden" id="live-s1-warning" role="alert"></div>
           <div style="margin-top:12px;border-top:1px solid var(--border-subtle);padding-top:10px;">
             <div class="s1-form-grid">
               <input id="s1-url-input" type="url" placeholder="http://localhost:1234/v1" />
@@ -1028,27 +1077,27 @@ export function renderStandaloneControlTowerHtml(): string {
         <p class="muted" id="ct-summary-subtitle" style="margin-top:6px;">Observed local traces only (never synthetic). Compatible with Tucana Lab calibration contracts.</p>
         <div class="metrics-strip">
           <div class="metric-cell">
-            <div class="metric-label">Cache &amp; Compaction</div>
+            <div class="metric-label" id="ct-lbl-cache">Cache &amp; Compaction</div>
             <div class="metric-value" id="ct-cache-val">No traces yet</div>
             <div class="metric-sub" id="ct-cache-sub">0 evals</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-label">Noul Loop Cuts</div>
+            <div class="metric-label" id="ct-lbl-loop">Noul Loop Cuts</div>
             <div class="metric-value" id="ct-loop-val">No traces yet</div>
             <div class="metric-sub" id="ct-loop-sub">0 evals</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-label">Verifiers</div>
+            <div class="metric-label" id="ct-lbl-verifier">Verifiers</div>
             <div class="metric-value" id="ct-verifier-val">No traces yet</div>
             <div class="metric-sub" id="ct-verifier-sub">0 runs</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-label">Choice Router</div>
+            <div class="metric-label" id="ct-lbl-router">Choice Router</div>
             <div class="metric-value" id="ct-router-val">No traces yet</div>
             <div class="metric-sub" id="ct-router-sub">0 routes</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-label">System 1 &amp; Sandbox</div>
+            <div class="metric-label" id="ct-lbl-s1-sandbox">System 1 &amp; Sandbox</div>
             <div class="metric-value" id="ct-s1-sandbox-val">No traces yet</div>
             <div class="metric-sub" id="ct-s1-sandbox-sub">0 evals</div>
           </div>
@@ -1120,10 +1169,18 @@ export function renderStandaloneControlTowerHtml(): string {
         wizModeStrictTitle: "Strict Shield",
         wizModeStrictDesc: "Blocks risky/unverified actions aggressively for sensitive repos.",
         wizLabelAgents: "3. Agents to Protect",
-        wizLabelS1: "4. Gray-Zone AI Helper (Optional, Works Offline $0)",
-        wizFootnote: "Works offline ($0) even without any local AI model running.",
+        wizIdeModeTip: "IDE / Agent mode: After activating, switch your IDE/agent from Request Review to Auto / Turbo so Tucana governs shell commands without duplicate manual prompts.",
+        wizLabelS1: "4. Gray-Zone Guard (Offline $0 Recommended)",
+        wizFootnote: "Full protection offline ($0): System 0 (<1 ms blocks), Loop Guard, and SHA-256 ledger are 100% active without local AI.",
+        wizS1OfflineChip: "Offline Shield ($0 · Recommended)",
         wizDismiss: "Skip for now",
         activateBtn: "Activate Protection",
+        activateToastSub: "Protection active! Hooks and Offline Shield ($0) are armed (Subscription Mode).",
+        activateToastApi: "Protection active! Hooks and local spend caps are armed.",
+        postActivateTitle: "Shield armed! Run a 10-second safe test:",
+        postActivateIdeTip: "Reminder: switch your IDE/agent from Request Review to Auto / Turbo mode.",
+        postActivateTryDangerBtn: "Test rm -rf / safely",
+        postActivateDismissBtn: "Dismiss",
         cardSubTitle: "Subscription & Token Savings",
         cardSpendTitle: "Today's Spend & Cap",
         editCap: "Edit",
@@ -1139,6 +1196,10 @@ export function renderStandaloneControlTowerHtml(): string {
         modeObserve: "Observe",
         s1SaveBtn: "Save",
         s1ModelPh: "Model (auto)",
+        s1OfflineHeading: "Offline Shield ($0 · Recommended)",
+        s1OfflineDetail: "System 0 (<1 ms), Loop Guard & SHA-256 ledger active. Gray-zone commands ask you.",
+        s1OfflineBtn: "Offline ($0)",
+        grokTooltip: "Grok uses shell guard + xAI rate cards (no native CLI hook)",
         statAgy: "Antigravity",
         statTokens: "Est. Tok Saved",
         statTokensActual: "Cached Tokens",
@@ -1170,6 +1231,11 @@ export function renderStandaloneControlTowerHtml(): string {
         simulatorNote: "Simulated safely: command was NOT executed.",
         ctSummaryTitle: "Control Tower Metrics (Advanced Engineering Telemetry)",
         ctSummarySubtitle: "Observed local traces only (never synthetic). Compatible with Tucana Lab calibration contracts.",
+        ctLblCache: "Cache & Compaction",
+        ctLblLoop: "Noul Loop Cuts",
+        ctLblVerifier: "Verifiers",
+        ctLblRouter: "Choice Router",
+        ctLblS1Sandbox: "System 1 & Sandbox",
         noTracesYet: "No traces yet",
         approveBtn: "Approve",
         approveAlwaysBtn: "Always Allow",
@@ -1239,10 +1305,18 @@ export function renderStandaloneControlTowerHtml(): string {
         wizModeStrictTitle: "Escudo Estricto",
         wizModeStrictDesc: "Bloquea comandos no verificados o sensibles con máxima cautela.",
         wizLabelAgents: "3. Agentes a Proteger",
-        wizLabelS1: "4. Asistente Zona Gris (Opcional, Funciona Offline $0)",
-        wizFootnote: "Funciona 100% offline ($0) incluso sin modelos locales activos.",
+        wizIdeModeTip: "Modo IDE / Agente: Tras activar, cambia tu IDE/agente de Request Review a Auto / Turbo para que Tucana gobierne los comandos sin doble confirmación manual.",
+        wizLabelS1: "4. Guardia Zona Gris (Offline $0 Recomendado)",
+        wizFootnote: "Protección completa offline ($0): Sistema 0 (bloqueos <1 ms), Loop Guard y ledger SHA-256 están 100% activos sin IA local.",
+        wizS1OfflineChip: "Escudo Offline ($0 · Recomendado)",
         wizDismiss: "Omitir por ahora",
         activateBtn: "Activar Protección",
+        activateToastSub: "¡Escudo activado! Hooks y Escudo Offline ($0) listos (Modo Suscripción).",
+        activateToastApi: "¡Escudo activado! Tus hooks y límites locales ya están listos.",
+        postActivateTitle: "¡Escudo activo! Haz una prueba segura en 10 segundos:",
+        postActivateIdeTip: "Recuerda: cambia tu IDE/agente de Request Review a modo Auto / Turbo.",
+        postActivateTryDangerBtn: "Probar rm -rf / sin riesgo",
+        postActivateDismissBtn: "Cerrar",
         cardSubTitle: "Ahorro y Suscripción",
         cardSpendTitle: "Gasto de Hoy y Tope",
         editCap: "Editar",
@@ -1258,6 +1332,10 @@ export function renderStandaloneControlTowerHtml(): string {
         modeObserve: "Observar",
         s1SaveBtn: "Guardar",
         s1ModelPh: "Modelo (auto)",
+        s1OfflineHeading: "Escudo Offline ($0 · Recomendado)",
+        s1OfflineDetail: "Sistema 0 (<1 ms), Loop Guard y ledger SHA-256 activos. Zona gris pregunta.",
+        s1OfflineBtn: "Sin red ($0)",
+        grokTooltip: "Grok usa shell guard + tarifas xAI (sin hook CLI nativo)",
         statAgy: "Antigravity",
         statTokens: "Tok. Ahorrados (est.)",
         statTokensActual: "Tokens en caché",
@@ -1289,6 +1367,11 @@ export function renderStandaloneControlTowerHtml(): string {
         simulatorNote: "Simulado de forma segura: el comando NO se ejecutó.",
         ctSummaryTitle: "Control Tower Metrics (Telemetría Avanzada)",
         ctSummarySubtitle: "Solo trazas locales observadas (nunca sintéticas). Compatible con los contratos de calibración de Tucana Lab.",
+        ctLblCache: "Caché y Compactación",
+        ctLblLoop: "Cortes de Bucle Noul",
+        ctLblVerifier: "Verificadores",
+        ctLblRouter: "Router Choice",
+        ctLblS1Sandbox: "Sistema 1 y Sandbox",
         noTracesYet: "Sin trazas aún",
         approveBtn: "Aprobar",
         approveAlwaysBtn: "Permitir siempre",
@@ -1310,6 +1393,8 @@ export function renderStandaloneControlTowerHtml(): string {
       USD: "$", MXN: "MX$", COP: "COL$", ARS: "ARS$", BRL: "R$", CLP: "CLP$", PEN: "S/", EUR: "€"
     };
 
+    const RISKY_MODEL_RE = /uncensored|heretic|abliterat|dolphin|josiefied|lorablated|roleplay/i;
+
     let statusCache = null;
     let telemetryCache = null;
     let updateCache = null;
@@ -1323,11 +1408,88 @@ export function renderStandaloneControlTowerHtml(): string {
     let wizBillingMode = "subscription";
     let wizMode = "active";
     let wizS1Preset = "offline";
-    let wizAgents = { antigravity: true, claude: true, codex: false, gemini: false };
+    let wizAgents = { antigravity: false, claude: false, codex: false, gemini: false };
     let threadEditedManually = false;
 
     function t(key) {
       return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
+    }
+
+    function collectRiskyModels(runtimes, extraModel) {
+      const seen = new Set();
+      const found = [];
+      const addModel = (modelId, forceInclude) => {
+        if (typeof modelId !== "string") return;
+        const trimmed = modelId.trim();
+        if (!trimmed || seen.has(trimmed)) return;
+        if (forceInclude || RISKY_MODEL_RE.test(trimmed)) {
+          seen.add(trimmed);
+          found.push(trimmed);
+        }
+      };
+      for (const rt of runtimes || []) {
+        if (!rt) continue;
+        for (const m of rt.riskyModels || []) addModel(m, true);
+        for (const m of rt.models || []) addModel(m, false);
+      }
+      if (Array.isArray(extraModel)) {
+        for (const m of extraModel) addModel(m, false);
+      } else {
+        addModel(extraModel, false);
+      }
+      return found;
+    }
+
+    function collectRiskyFromS1Response(res, extraModel) {
+      const seen = new Set();
+      const found = [];
+      const push = (m, force) => {
+        if (typeof m !== "string") return;
+        const trimmed = m.trim();
+        if (!trimmed || seen.has(trimmed)) return;
+        if (force || RISKY_MODEL_RE.test(trimmed)) {
+          seen.add(trimmed);
+          found.push(trimmed);
+        }
+      };
+      for (const m of (res && res.riskyModels) || []) push(m, true);
+      for (const m of (res && res.detectedModels) || []) push(m, false);
+      push(res && res.system1 && res.system1.model, false);
+      push(extraModel, false);
+      return found;
+    }
+
+    function formatRiskyModelsWarning(riskyModels, fallbackWarning) {
+      if (Array.isArray(riskyModels) && riskyModels.length > 0) {
+        const list = riskyModels.join(", ");
+        return currentLang === "es"
+          ? "Aviso de seguridad: modelo local sin censura/abliterado detectado (" + list + "). Puede aprobar comandos peligrosos. Usa Offline ($0) o un modelo instruct alineado."
+          : "Safety warning: uncensored/abliterated local model detected (" + list + "). It may misjudge risky commands. Use Offline ($0) or a safety-aligned instruct model.";
+      }
+      return fallbackWarning || "";
+    }
+
+    function updateWarningBox(el, riskyModels, fallbackWarning) {
+      if (!el) return;
+      const msg = formatRiskyModelsWarning(riskyModels, fallbackWarning);
+      if (!msg) {
+        el.textContent = "";
+        el.classList.add("hidden");
+      } else {
+        el.textContent = msg;
+        el.classList.remove("hidden");
+      }
+    }
+
+    function resolveActiveS1Preset(s1) {
+      if (!s1 || !s1.baseUrl) return "offline";
+      if (s1.runtimePreference === "api" || (s1.baseUrl && s1.baseUrl.includes("api.x.ai"))) {
+        return "xai";
+      }
+      if (s1.runtimePreference) return s1.runtimePreference;
+      if (s1.adapter === "local-ollama") return "ollama";
+      if (s1.baseUrl && s1.baseUrl.includes(":8080")) return "mlx";
+      return "lmstudio";
     }
 
     function applyTheme(nextTheme) {
@@ -1342,9 +1504,16 @@ export function renderStandaloneControlTowerHtml(): string {
     function syncOnboardingVisibility(wizardOpen) {
       document.getElementById("onboarding-wizard").classList.toggle("hidden", !wizardOpen);
       document.getElementById("reopen-wizard-btn").classList.toggle("hidden", wizardOpen);
+      document.getElementById("pause-resume-btn").classList.toggle("hidden", wizardOpen);
       document.getElementById("dashboard-bento").classList.toggle("hidden", wizardOpen);
+      const tryCard = document.getElementById("try-shield-card");
+      tryCard.classList.toggle("hidden", wizardOpen);
       document.getElementById("recent-activity-card").classList.toggle("hidden", wizardOpen);
       document.getElementById("control-tower-strip").classList.toggle("hidden", wizardOpen);
+      if (wizardOpen) {
+        tryCard.classList.remove("spotlight");
+        document.getElementById("post-activate-bar").classList.add("hidden");
+      }
     }
 
     function applyLanguage(nextLang) {
@@ -1389,10 +1558,15 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("wiz-mode-strict-title").textContent = t("wizModeStrictTitle");
       document.getElementById("wiz-mode-strict-desc").textContent = t("wizModeStrictDesc");
       document.getElementById("wiz-label-agents").textContent = t("wizLabelAgents");
+      document.getElementById("wiz-ide-mode-tip").textContent = t("wizIdeModeTip");
       document.getElementById("wiz-label-s1").textContent = t("wizLabelS1");
       document.getElementById("wiz-footnote").textContent = t("wizFootnote");
       document.getElementById("wiz-dismiss-btn").textContent = t("wizDismiss");
       document.getElementById("activate-btn").textContent = t("activateBtn");
+      document.getElementById("post-activate-title").textContent = t("postActivateTitle");
+      document.getElementById("post-activate-ide-tip").textContent = t("postActivateIdeTip");
+      document.getElementById("post-activate-try-danger-btn").textContent = t("postActivateTryDangerBtn");
+      document.getElementById("post-activate-dismiss-btn").textContent = t("postActivateDismissBtn");
       document.getElementById("card-spend-title").textContent =
         statusCache?.budget?.billingMode === "subscription" ? t("cardSubTitle") : t("cardSpendTitle");
       document.getElementById("toggle-edit-cap-btn").textContent = t("editCap");
@@ -1437,6 +1611,11 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("th-fb").textContent = t("thFb");
       document.getElementById("ct-summary-title").textContent = t("ctSummaryTitle");
       document.getElementById("ct-summary-subtitle").textContent = t("ctSummarySubtitle");
+      document.getElementById("ct-lbl-cache").textContent = t("ctLblCache");
+      document.getElementById("ct-lbl-loop").textContent = t("ctLblLoop");
+      document.getElementById("ct-lbl-verifier").textContent = t("ctLblVerifier");
+      document.getElementById("ct-lbl-router").textContent = t("ctLblRouter");
+      document.getElementById("ct-lbl-s1-sandbox").textContent = t("ctLblS1Sandbox");
       if (statusCache) {
         renderStatus(statusCache);
       }
@@ -1594,11 +1773,12 @@ export function renderStandaloneControlTowerHtml(): string {
       }
     }
 
-    function showFeedback(message, isError = false) {
+    function showFeedback(message, tone = false) {
       const el = document.getElementById("global-feedback");
+      const cls = tone === true || tone === "bad" ? "bad" : tone === "warn" ? "warn" : "ok";
       el.textContent = message;
-      el.classList.remove("hidden", "ok", "bad");
-      el.classList.add(isError ? "bad" : "ok");
+      el.classList.remove("hidden", "ok", "warn", "bad");
+      el.classList.add(cls);
     }
 
     async function apiJson(url, options) {
@@ -1707,7 +1887,7 @@ export function renderStandaloneControlTowerHtml(): string {
         if (agent.id === "grok") {
           const span = document.createElement("span");
           span.className = "check-pill";
-          span.title = "Grok uses shell guard + xAI rate cards (no native CLI hook)";
+          span.title = t("grokTooltip");
           span.textContent = "Grok (xAI) · Shell Guard / BYOK";
           row.appendChild(span);
           continue;
@@ -1730,7 +1910,7 @@ export function renderStandaloneControlTowerHtml(): string {
       s1Row.innerHTML = "";
       const runtimes = (status.detectedLocalModels && status.detectedLocalModels.runtimes) || [];
       const options = [
-        { id: "offline", label: currentLang === "es" ? "Solo Preguntar ($0 Offline)" : "Offline Ask-Me ($0)" },
+        { id: "offline", label: t("wizS1OfflineChip") },
       ];
       for (const rt of runtimes) {
         const suffix = rt.reachable
@@ -1758,6 +1938,10 @@ export function renderStandaloneControlTowerHtml(): string {
         });
         s1Row.appendChild(btn);
       }
+
+      const wizRisky = collectRiskyModels(runtimes, status.system1 && status.system1.model);
+      const wizWarnRt = runtimes.find((r) => r && r.warning);
+      updateWarningBox(document.getElementById("wiz-s1-warning"), wizRisky, wizWarnRt && wizWarnRt.warning);
     }
 
     function renderStatus(status) {
@@ -1778,16 +1962,24 @@ export function renderStandaloneControlTowerHtml(): string {
       pauseBtn.dataset.nextMode = modeKey === "dry-run" ? "active" : "dry-run";
 
       const pill = document.getElementById("status-pill");
+      const hasNativeHook = (status.agents || []).some((a) => a && a.hookSupported && a.hookConfigured);
       const count = status.recentTraceCount || 0;
       const unit = currentLang === "es" ? (count === 1 ? "traza" : "trazas") : (count === 1 ? "trace" : "traces");
-      const modeText =
-        modeKey === "dry-run"
-          ? (currentLang === "es" ? "OBSERVANDO" : "OBSERVING")
-          : modeKey === "strict"
-            ? (currentLang === "es" ? "ESTRICTO" : "STRICT")
-            : (currentLang === "es" ? "ESCUDO ACTIVO" : "ACTIVE SHIELD");
-      pill.textContent = modeText + " · " + count + " " + unit;
-      pill.className = "badge " + (modeKey === "dry-run" ? "pill-warn" : "pill-ok");
+      if (!hasNativeHook) {
+        pill.textContent = currentLang === "es"
+          ? "CONFIGURACIÓN PENDIENTE / SIN HOOKS"
+          : "SETUP REQUIRED / NO HOOKS";
+        pill.className = "badge pill-warn";
+      } else {
+        const modeText =
+          modeKey === "dry-run"
+            ? (currentLang === "es" ? "OBSERVANDO" : "OBSERVING")
+            : modeKey === "strict"
+              ? (currentLang === "es" ? "ESTRICTO" : "STRICT")
+              : (currentLang === "es" ? "ESCUDO ACTIVO" : "ACTIVE SHIELD");
+        pill.textContent = modeText + " · " + count + " " + unit;
+        pill.className = "badge " + (modeKey === "dry-run" ? "pill-warn" : "pill-ok");
+      }
 
       document.querySelectorAll("[data-live-mode]").forEach((btn) => {
         btn.setAttribute("aria-pressed", String(btn.dataset.liveMode === modeKey));
@@ -1948,32 +2140,33 @@ export function renderStandaloneControlTowerHtml(): string {
 
       // Gray-Zone Helper Card
       const s1 = status.system1;
-      const activeS1Preset = !s1 || !s1.baseUrl
-        ? "offline"
-        : s1.runtimePreference === "api" || (s1.baseUrl && s1.baseUrl.includes("api.x.ai"))
-          ? "xai"
-          : s1.runtimePreference || (s1.adapter === "local-ollama" ? "ollama" : "lmstudio");
+      const activeS1Preset = resolveActiveS1Preset(s1);
       document.getElementById("card-system1").textContent = s1?.baseUrl
         ? (activeS1Preset.toUpperCase() + (s1.model ? " · " + s1.model : ""))
-        : (currentLang === "es" ? "Solo Preguntar ($0)" : "Offline Ask-Me ($0)");
+        : t("s1OfflineHeading");
       document.getElementById("card-s1-detail").textContent = s1?.baseUrl
         ? s1.baseUrl
-        : (currentLang === "es" ? "Escala comandos en zona gris sin depender de red." : "Asks you on gray-zone commands. Zero network dependency.");
+        : t("s1OfflineDetail");
       document.getElementById("s1-url-input").value = s1?.baseUrl || status.defaults.lmstudioUrl;
       document.getElementById("s1-model-input").value = s1?.model || "";
 
+      const runtimes = (status.detectedLocalModels && status.detectedLocalModels.runtimes) || [];
       const liveS1Row = document.getElementById("live-s1-presets");
       liveS1Row.innerHTML = "";
       const liveChoices = [
-        { id: "offline", label: "Offline ($0)" },
+        { id: "offline", label: t("s1OfflineBtn") },
         { id: "ollama", label: "Ollama" },
         { id: "lmstudio", label: "LM Studio" },
-        { id: "xai", label: "xAI Grok" },
       ];
+      if (runtimes.some((r) => r && r.runtime === "mlx") || activeS1Preset === "mlx") {
+        liveChoices.push({ id: "mlx", label: "Apple Silicon MLX" });
+      }
+      liveChoices.push({ id: "xai", label: "xAI Grok" });
       for (const ch of liveChoices) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "btn btn-xs" + (activeS1Preset === ch.id ? " btn-active" : "");
+        b.dataset.liveS1 = ch.id;
         b.textContent = ch.label;
         b.addEventListener("click", async () => {
           try {
@@ -1981,27 +2174,39 @@ export function renderStandaloneControlTowerHtml(): string {
               ? { preset: "offline" }
               : ch.id === "xai"
                 ? { preset: "xai" }
-                : ch.id === "ollama"
-                  ? { preset: "ollama", url: status.defaults.ollamaUrl }
-                  : { preset: "lmstudio", url: status.defaults.lmstudioUrl };
+                : ch.id === "mlx"
+                  ? { preset: "mlx", url: (status.defaults && status.defaults.mlxUrl) || "http://127.0.0.1:8080/v1" }
+                  : ch.id === "ollama"
+                    ? { preset: "ollama", url: status.defaults.ollamaUrl }
+                    : { preset: "lmstudio", url: status.defaults.lmstudioUrl };
             const res = await apiJson("/api/tucana/system1", {
               method: "POST",
               body: JSON.stringify(payload),
             });
             await loadStatus(false);
-            showFeedback(
-              ch.id === "offline"
-                ? (currentLang === "es" ? "Asistente en modo Solo Preguntar ($0 offline)." : "Gray-zone helper set to Offline Ask-Me ($0).")
-                : res.reachable
-                  ? (currentLang === "es" ? "Conectado " : "Connected ") + ch.label + ": " + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
-                  : (currentLang === "es" ? "Guardado " + ch.label + " (servidor apagado o falta API key)." : "Saved " + ch.label + " (server currently offline or missing key).")
-            );
+            const risky = collectRiskyFromS1Response(res);
+            if (ch.id !== "offline" && (risky.length > 0 || res.warning)) {
+              const warnMsg = formatRiskyModelsWarning(risky, res.warning);
+              showFeedback(warnMsg, "warn");
+              updateWarningBox(document.getElementById("live-s1-warning"), risky, res.warning);
+            } else {
+              showFeedback(
+                ch.id === "offline"
+                  ? (currentLang === "es" ? "Escudo en modo Offline ($0)." : "Gray-zone helper set to Offline Shield ($0).")
+                  : res.reachable
+                    ? (currentLang === "es" ? "Conectado " : "Connected ") + ch.label + ": " + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
+                    : (currentLang === "es" ? "Guardado " + ch.label + " (servidor apagado o falta API key)." : "Saved " + ch.label + " (server currently offline or missing key).")
+              );
+            }
           } catch (err) {
             showFeedback(err.message, true);
           }
         });
         liveS1Row.appendChild(b);
       }
+      const liveRisky = collectRiskyModels(runtimes, s1 && s1.model);
+      const liveWarnRt = runtimes.find((r) => r && r.warning);
+      updateWarningBox(document.getElementById("live-s1-warning"), liveRisky, liveWarnRt && liveWarnRt.warning);
 
       const completedLocally = localStorage.getItem(ONBOARDING_KEY) === "true";
       const completed = completedLocally || status.onboardingCompleted === true;
@@ -2373,7 +2578,9 @@ export function renderStandaloneControlTowerHtml(): string {
       const qs = (runProbe ? "probe=1" : "probe=0") + "&acceptLang=" + encodeURIComponent(navigator.language || "");
       const status = await apiJson("/api/tucana/status?" + qs);
       if (initializeWizard) {
-        wizCurrency = status.budget.currency || status.detectedLocale?.currency || "USD";
+        wizCurrency = status.budgetConfigured === true
+          ? (status.budget.currency || "USD")
+          : (status.detectedLocale?.currency || status.budget.currency || "USD");
         wizBillingMode = status.budget.billingMode === "api" ? "api" : "subscription";
         syncWizBillingModeUi();
         wizMode = status.system0 === "dry-run" ? "dry-run" : (status.profile === "strict" ? "strict" : "active");
@@ -2382,26 +2589,18 @@ export function renderStandaloneControlTowerHtml(): string {
         });
         const agents = status.agents || [];
         const agy = agents.find((a) => a.id === "antigravity");
+        const claude = agents.find((a) => a.id === "claude");
         const codex = agents.find((a) => a.id === "codex");
         const gemini = agents.find((a) => a.id === "gemini");
         wizAgents = {
           antigravity: Boolean(agy && (agy.installed || agy.hookConfigured)),
-          claude: true,
+          claude: Boolean(claude && (claude.installed || claude.hookConfigured)),
           codex: Boolean(codex && (codex.installed || codex.hookConfigured)),
           gemini: Boolean(gemini && (gemini.installed || gemini.hookConfigured)),
         };
-        const runtimes = (status.detectedLocalModels && status.detectedLocalModels.runtimes) || [];
-        const reachableWithModels = runtimes.find((r) => r.reachable && r.models.length > 0);
-        const reachableAny = runtimes.find((r) => r.reachable);
-        if (status.system1?.runtimePreference && status.system1.runtimePreference !== "api") {
-          wizS1Preset = status.system1.runtimePreference;
-        } else if (reachableWithModels) {
-          wizS1Preset = reachableWithModels.runtime;
-        } else if (reachableAny) {
-          wizS1Preset = reachableAny.runtime;
-        } else {
-          wizS1Preset = "offline";
-        }
+        wizS1Preset = status.system1 && status.system1.baseUrl
+          ? resolveActiveS1Preset(status.system1)
+          : "offline";
         statusCache = status;
         if (status.budget.dailyLimitLocal !== null && status.budget.dailyLimitLocal !== undefined) {
           setWizardDailyValue(status.budget.dailyLimitLocal);
@@ -2718,12 +2917,31 @@ export function renderStandaloneControlTowerHtml(): string {
         syncOnboardingVisibility(false);
         if (res.status) renderStatus(res.status);
         if (res.telemetry) renderTelemetry(res.telemetry);
-        showFeedback(currentLang === "es" ? "¡Escudo activado! Tus hooks y límites ya están listos." : "Protection active! Hooks and local spend caps are armed.");
+        const postBar = document.getElementById("post-activate-bar");
+        if (postBar) postBar.classList.remove("hidden");
+        const effectiveBilling = (res.status && res.status.budget && res.status.budget.billingMode) || wizBillingMode;
+        showFeedback(effectiveBilling === "subscription" ? t("activateToastSub") : t("activateToastApi"));
       } catch (err) {
         showFeedback(err.message, true);
       } finally {
         btn.disabled = false;
       }
+    });
+
+    document.getElementById("post-activate-try-danger-btn").addEventListener("click", () => {
+      const tryCard = document.getElementById("try-shield-card");
+      if (tryCard) {
+        tryCard.classList.add("spotlight");
+        if (typeof tryCard.scrollIntoView === "function") {
+          tryCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+      void runTrySimulator("dangerous");
+    });
+
+    document.getElementById("post-activate-dismiss-btn").addEventListener("click", () => {
+      const postBar = document.getElementById("post-activate-bar");
+      if (postBar) postBar.classList.add("hidden");
     });
 
     document.getElementById("wiz-dismiss-btn").addEventListener("click", async () => {
@@ -2825,20 +3043,52 @@ export function renderStandaloneControlTowerHtml(): string {
           body: JSON.stringify({ url, ...(model ? { model } : {}) }),
         });
         await loadStatus(false);
-        showFeedback(
-          res.reachable
-            ? (currentLang === "es" ? "¡Conectado! Modelos: " : "Connected! Models: ") + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
-            : (currentLang === "es" ? "Configuración guardada (servidor apagado o falta API key): " : "Saved config (endpoint unreachable or requires key): ") + (res.probeError || "offline"),
-          !res.reachable
-        );
+        const risky = collectRiskyFromS1Response(res, model);
+        if (risky.length > 0 || res.warning) {
+          const warnMsg = formatRiskyModelsWarning(risky, res.warning);
+          showFeedback(warnMsg, "warn");
+          updateWarningBox(document.getElementById("live-s1-warning"), risky, res.warning);
+        } else {
+          showFeedback(
+            res.reachable
+              ? (currentLang === "es" ? "¡Conectado! Modelos: " : "Connected! Models: ") + (res.detectedModels.join(", ") || (currentLang === "es" ? "listo" : "ready"))
+              : (currentLang === "es" ? "Configuración guardada (servidor apagado o falta API key): " : "Saved config (endpoint unreachable or requires key): ") + (res.probeError || "offline"),
+            !res.reachable
+          );
+        }
       } catch (err) {
         showFeedback(err.message, true);
       }
     });
 
     document.getElementById("scan-local-ai-btn").addEventListener("click", async () => {
-      await loadStatus(true);
-      showFeedback(currentLang === "es" ? "Escaneo de IA local finalizado." : "Local AI scan finished.");
+      try {
+        await loadStatus(true);
+        const runtimes = (statusCache && statusCache.detectedLocalModels && statusCache.detectedLocalModels.runtimes) || [];
+        const riskyModels = collectRiskyModels(runtimes, statusCache && statusCache.system1 && statusCache.system1.model);
+        const warnRt = runtimes.find((r) => r && r.warning);
+        if (riskyModels.length > 0 || (warnRt && warnRt.warning)) {
+          showFeedback(formatRiskyModelsWarning(riskyModels, warnRt && warnRt.warning), "warn");
+          return;
+        }
+        const reachableRuntimes = runtimes.filter((r) => r && r.reachable);
+        if (reachableRuntimes.length === 0) {
+          showFeedback(
+            currentLang === "es"
+              ? "Escaneo finalizado: sin runtimes locales activos. Escudo Offline ($0) activo."
+              : "Local AI scan finished: no active runtimes detected. Offline Shield ($0) active."
+          );
+          return;
+        }
+        const summary = reachableRuntimes
+          .map((r) => r.label + (r.models && r.models.length > 0 ? " (" + r.models.join(", ") + ")" : " (online)"))
+          .join("; ");
+        showFeedback(
+          (currentLang === "es" ? "IA local detectada: " : "Local AI detected: ") + summary
+        );
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
     });
 
     document.querySelectorAll("[data-try-scenario]").forEach((btn) => {

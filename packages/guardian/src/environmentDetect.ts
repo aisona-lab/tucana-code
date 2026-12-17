@@ -26,6 +26,46 @@ export interface DetectedAgentCli {
   readonly hookConfigPath: string | null;
 }
 
+export const RISKY_LOCAL_MODEL_PATTERN =
+  /uncensored|heretic|abliterat|dolphin|josiefied|lorablated|roleplay/iu;
+
+export function isRiskyLocalModelId(modelId: string): boolean {
+  return RISKY_LOCAL_MODEL_PATTERN.test(modelId.trim());
+}
+
+export function findRiskyLocalModels(models: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const risky: string[] = [];
+  for (const raw of models) {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    if (isRiskyLocalModelId(trimmed)) {
+      seen.add(trimmed);
+      risky.push(trimmed);
+    }
+  }
+  return risky;
+}
+
+export function formatRiskyLocalModelWarning(
+  models: ReadonlyArray<string>,
+  lang: "en" | "es" = "en",
+): string {
+  const unique = Array.from(new Set(models.map((m) => m.trim()).filter((m) => m.length > 0)));
+  if (unique.length === 0) return "";
+  const list = unique.join(", ");
+  if (lang === "es") {
+    return `Modelo local riesgoso detectado (${list}): modelos uncensored/abliterated pueden debilitar la alineación de seguridad. Recomendado: Offline ($0) con \`tucana-code system1 set --off\` o un modelo instruct con alineación de seguridad.`;
+  }
+  return `Risky local model detected (${list}): uncensored/abliterated models can weaken safety alignment. Recommended: Offline ($0) via \`tucana-code system1 set --off\` or a safety-aligned instruct model.`;
+}
+
+export function isEphemeralNpxPath(filePath: string): boolean {
+  const normalized = filePath.trim().replace(/\\/g, "/");
+  if (!normalized) return false;
+  return /(?:^|\/)_npx(?:\/|$)/i.test(normalized);
+}
+
 export interface DetectedLocalRuntime {
   readonly runtime: "ollama" | "lmstudio" | "mlx";
   readonly label: string;
@@ -34,6 +74,8 @@ export interface DetectedLocalRuntime {
   readonly reachable: boolean;
   readonly models: ReadonlyArray<string>;
   readonly error?: string;
+  readonly riskyModels?: ReadonlyArray<string>;
+  readonly warning?: string;
 }
 
 export interface LocalRuntimeProbeSnapshot {
@@ -322,6 +364,26 @@ export async function resolveGuiSafeNodePath(
   return null;
 }
 
+async function tryResolveNonNpxTucanaEntrypoint(
+  candidate: string,
+): Promise<ResolvedTucanaEntrypoint | null> {
+  const resolvedFound = NodePath.resolve(candidate);
+  if (isEphemeralNpxPath(resolvedFound)) {
+    return null;
+  }
+  const realPath = await NodeFSP.realpath(resolvedFound).catch(() => resolvedFound);
+  if (isEphemeralNpxPath(realPath)) {
+    return null;
+  }
+  const shebangInfo = await inspectExecutableShebang(realPath);
+  return {
+    foundPath: resolvedFound,
+    realPath,
+    kind: shebangInfo.isNodeScript ? "node_script" : "native_binary",
+    shebangInfo,
+  };
+}
+
 export async function resolveGuiSafeTucanaEntrypoint(
   options?: GuiSafeBinarySearchOptions,
 ): Promise<ResolvedTucanaEntrypoint | null> {
@@ -330,43 +392,28 @@ export async function resolveGuiSafeTucanaEntrypoint(
   const exts = executableExtensions(platform, options?.pathExtEnv);
   const pathEnv = options?.pathEnv !== undefined ? options.pathEnv : (process.env.PATH ?? "");
 
-  let foundPath: string | null = null;
   if (pathEnv) {
-    foundPath = await findBinaryInPath("tucana-code", {
-      pathEnv,
-      platform,
-      ...(options?.pathExtEnv !== undefined ? { pathExtEnv: options.pathExtEnv } : {}),
-    });
-  }
-
-  if (!foundPath) {
-    const standardDirs = await listStandardNodeBinDirs({
-      ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
-      platform,
-      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
-    });
-    for (const dir of standardDirs) {
+    for (const dir of pathEnv.split(NodePath.delimiter)) {
       const candidate = await findBinaryInDir(dir, "tucana-code", exts);
-      if (candidate) {
-        foundPath = candidate;
-        break;
-      }
+      if (!candidate) continue;
+      const resolved = await tryResolveNonNpxTucanaEntrypoint(candidate);
+      if (resolved) return resolved;
     }
   }
 
-  if (!foundPath) {
-    return null;
+  const standardDirs = await listStandardNodeBinDirs({
+    ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+    platform,
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+  });
+  for (const dir of standardDirs) {
+    const candidate = await findBinaryInDir(dir, "tucana-code", exts);
+    if (!candidate) continue;
+    const resolved = await tryResolveNonNpxTucanaEntrypoint(candidate);
+    if (resolved) return resolved;
   }
 
-  const resolvedFound = NodePath.resolve(foundPath);
-  const realPath = await NodeFSP.realpath(resolvedFound).catch(() => resolvedFound);
-  const shebangInfo = await inspectExecutableShebang(realPath);
-  return {
-    foundPath: resolvedFound,
-    realPath,
-    kind: shebangInfo.isNodeScript ? "node_script" : "native_binary",
-    shebangInfo,
-  };
+  return null;
 }
 
 export function resolveCodexHooksFilePath(options?: {
@@ -592,6 +639,9 @@ export async function detectLocalSystem1Runtimes(options?: {
         timeoutMs,
         ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       });
+      const riskyModels = findRiskyLocalModels(probe.models);
+      const warning =
+        riskyModels.length > 0 ? formatRiskyLocalModelWarning(riskyModels) : undefined;
       return {
         runtime: target.runtime,
         label: target.label,
@@ -600,6 +650,7 @@ export async function detectLocalSystem1Runtimes(options?: {
         reachable: probe.reachable,
         models: probe.models,
         ...(probe.error ? { error: probe.error } : {}),
+        ...(riskyModels.length > 0 ? { riskyModels, ...(warning ? { warning } : {}) } : {}),
       };
     }),
   );
