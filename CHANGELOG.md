@@ -3,6 +3,18 @@
 All notable changes to **Tucana Code** (`tucana-code` / `@tucana/guardian`) are documented in this file.
 Shared `schemas/*` and `@tucana/jev-core` bridge contracts remain at schema `v0.1.0` (`7/7` parity with `tucana-lab`).
 
+## [0.3.4] - 2026-12-20
+
+### Fixed & Hardened
+- **Antigravity `PreToolUse` Escalation Enforcement (`hooks.ts`):**
+  - `handleAntigravityPreToolHook` now emits `force_ask` on active escalations and Loop Guard events so cached prefix permissions cannot silently bypass fail-safe confirmation cards, while keeping `allow` in observe (`dryRun`) mode and `deny` on hard blocks.
+- **Honest Dry-Run Indicators in Control Tower (`controlTowerHtml.ts`):**
+  - Control Tower (`http://127.0.0.1:5733`) now displays an explicit `DRY-RUN` / `OBSERVACIÓN` pill next to verdicts on observed traces.
+- **Startup Agent Reconciliation & Stale Hook Pruning (`environmentDetect.ts`, `hooks.ts`, `friendlyCli.ts`, `doctor.ts`, `launcher.ts`, `standaloneServer.ts`, `controlTowerHtml.ts`):**
+  - Verifies real CLI and Antigravity App presence across `PATH` and standard macOS/Linux install paths (including `~/.claude/local/claude`, `~/.local/bin`, `~/.bun/bin`, Homebrew, `nvm`, `fnm`, and `volta`).
+  - Automatically reconciles orphaned Tucana hooks on startup (such as leftover pre-v0.3.3 `~/.claude/settings.json` when Claude Code is absent), cleanly removing Tucana-only config files while preserving all non-Tucana user settings untouched.
+  - Prevents uninstalled agents from ever reporting `Protected` (`Protegido`) in CLI `status`, `doctor`, `/api/tucana/status`, or Control Tower UI, surfacing `stale_hook` explicitly if an orphaned hook remains on disk.
+
 ## [0.3.3] - 2026-12-17
 
 ### Fixed & Improved

@@ -5,6 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { reconcileOrphanedAgentHooks } from "@tucana/guardian";
 
 import { compareSemver } from "./releaseUpdater.ts";
 import { DEFAULT_WEB_PORT, startStandaloneWebServer } from "./standaloneServer.ts";
@@ -689,6 +690,14 @@ export async function runTucanaLauncher(
     await openOrPrint(parsed.url);
     return;
   }
+
+  // Reconcile stale orphaned Tucana hooks on startup before reusing or launching Control Tower.
+  await reconcileOrphanedAgentHooks({
+    env,
+    platform,
+    ...(env.HOME?.trim() ? { homeDir: env.HOME.trim() } : {}),
+    ...(env.PATH !== undefined ? { pathEnv: env.PATH } : {}),
+  }).catch(() => {});
 
   // 2. Opt-in legacy worktree server + apps/web UI only when --workspace (or TUCANA_WORKSPACE_UI=1) is set
   if (parsed.workspace) {

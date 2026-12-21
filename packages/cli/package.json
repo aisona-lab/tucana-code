@@ -1,6 +1,6 @@
 {
   "name": "tucana-code",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": false,
   "description": "Local-first safety shield, loop guard, subscription savings tracker, and multi-currency spend cap for Antigravity App, Claude Code, Codex, Gemini CLI & Grok.",
   "keywords": [

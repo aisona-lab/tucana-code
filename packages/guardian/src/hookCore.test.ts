@@ -166,7 +166,7 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
       }),
       { traceFilePath, budgetFilePath, stateFilePath, configFilePath, profile: "balanced", homeDir: dir },
     );
-    expect(agyAsk.decision).toBe("ask");
+    expect(agyAsk.decision).toBe("force_ask");
     expect(agyAsk.reason).toContain("sensitive_path.dotenv");
 
     const agyStrict = await handleAntigravityPreToolHook(
@@ -649,7 +649,7 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
         expect(pre.decision).toBe("allow");
         expect(post).toEqual({});
       } else {
-        expect(pre.decision).toBe("ask");
+        expect(pre.decision).toBe("force_ask");
         expect(pre.reason).toContain("oscillation");
         expect(post.systemMessage).toContain("oscillation");
       }
@@ -1114,7 +1114,7 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
       }),
       hookOptsEn,
     );
-    expect(agyEn.decision).toBe("ask");
+    expect(agyEn.decision).toBe("force_ask");
     assertCleanUserCopy(agyEn.reason, expectedEn);
 
     const claudeEn = await handleClaudePreToolHook(
@@ -1198,7 +1198,7 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
       }),
       hookOptsEs,
     );
-    expect(agyEs.decision).toBe("ask");
+    expect(agyEs.decision).toBe("force_ask");
     assertCleanUserCopy(agyEs.reason, expectedEs);
 
     const claudeEs = await handleClaudePreToolHook(

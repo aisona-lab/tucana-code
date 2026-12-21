@@ -21,7 +21,11 @@ import {
   type GuardCommandResult,
   type GuardianLanguage,
 } from "./guardian.ts";
-import { inspectAgentHookStatus, syncAllNativeHooksDryRun } from "./hooks.ts";
+import {
+  inspectAgentHookStatus,
+  resolveEffectiveAgentHookStatus,
+  syncAllNativeHooksDryRun,
+} from "./hooks.ts";
 import { initTucana, resolveDefaultClaudeSettingsPath } from "./init.ts";
 import {
   appendApprovedSystem0Rule,
@@ -469,11 +473,18 @@ export async function readFriendlyStatusSummary(options?: {
   readonly codexHooksPath?: string;
   readonly geminiSettingsPath?: string;
   readonly antigravityHooksPath?: string;
+  readonly homeDir?: string;
   readonly pathEnv?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly antigravityAppPaths?: ReadonlyArray<string>;
 }): Promise<TucanaCliStatusSummary> {
   const configFilePath = resolveDefaultConfigPath(options?.configFilePath);
   const budgetFilePath = options?.budgetFilePath ?? resolveDefaultBudgetPath();
   const traceFilePath = options?.traceFilePath ?? resolveDefaultTracePath();
+  const homeDir = options?.homeDir?.trim() || undefined;
+  const env = options?.env ?? process.env;
 
   const [
     config,
@@ -494,28 +505,48 @@ export async function readFriendlyStatusSummary(options?: {
     }),
     detectInstalledAgentClis({
       ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(homeDir ? { homeDir } : {}),
+      env,
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
       ...(options?.claudeSettingsPath ? { claudeSettingsPath: options.claudeSettingsPath } : {}),
       ...(options?.codexHooksPath ? { codexHooksPath: options.codexHooksPath } : {}),
       ...(options?.geminiSettingsPath ? { geminiSettingsPath: options.geminiSettingsPath } : {}),
     }),
-    detectAntigravityApp(
-      options?.antigravityHooksPath ? { hooksFilePath: options.antigravityHooksPath } : undefined,
-    ),
+    detectAntigravityApp({
+      ...(homeDir ? { homeDir } : {}),
+      env,
+      ...(options?.antigravityHooksPath ? { hooksFilePath: options.antigravityHooksPath } : {}),
+      ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+      ...(options?.antigravityAppPaths !== undefined
+        ? { appPaths: options.antigravityAppPaths }
+        : {}),
+    }),
     inspectAgentHookStatus({
       agent: "claude",
       ...(options?.claudeSettingsPath ? { configPath: options.claudeSettingsPath } : {}),
+      ...(homeDir ? { homeDir } : {}),
+      env,
     }),
     inspectAgentHookStatus({
       agent: "codex",
       ...(options?.codexHooksPath ? { configPath: options.codexHooksPath } : {}),
+      ...(homeDir ? { homeDir } : {}),
+      env,
     }),
     inspectAgentHookStatus({
       agent: "gemini",
       ...(options?.geminiSettingsPath ? { configPath: options.geminiSettingsPath } : {}),
+      ...(homeDir ? { homeDir } : {}),
+      env,
     }),
     inspectAgentHookStatus({
       agent: "antigravity",
       ...(options?.antigravityHooksPath ? { configPath: options.antigravityHooksPath } : {}),
+      ...(homeDir ? { homeDir } : {}),
+      env,
     }),
   ]);
 
@@ -544,15 +575,19 @@ export async function readFriendlyStatusSummary(options?: {
     codex: codexHook,
     gemini: geminiHook,
   };
-  const xaiConfigured = Boolean(process.env.XAI_API_KEY?.trim());
+  const effectiveAntigravityHook = resolveEffectiveAgentHookStatus(
+    antigravityHook,
+    detectedAntigravity.installed,
+  );
+  const xaiConfigured = Boolean(env.XAI_API_KEY?.trim());
   const agents = [
     {
       id: "antigravity" as const,
       label: detectedAntigravity.label,
       installed: detectedAntigravity.installed,
       integrationKind: "native_hook" as const,
-      status: antigravityHook.status,
-      detail: antigravityHook.detail,
+      status: effectiveAntigravityHook.status,
+      detail: effectiveAntigravityHook.detail,
     },
     ...detectedAgents.map((agent) => {
       if (agent.id === "grok") {
@@ -567,14 +602,14 @@ export async function readFriendlyStatusSummary(options?: {
             : "Shell Guard (`tucana-code run`) + xAI rate cards ready",
         };
       }
-      const hook = hookByAgent[agent.id];
+      const effectiveHook = resolveEffectiveAgentHookStatus(hookByAgent[agent.id], agent.installed);
       return {
         id: agent.id,
         label: agent.label,
         installed: agent.installed,
         integrationKind: agent.integrationKind,
-        status: hook.status,
-        detail: hook.detail,
+        status: effectiveHook.status,
+        detail: effectiveHook.detail,
       };
     }),
   ];
@@ -646,17 +681,19 @@ export function formatFriendlyStatusOutput(summary: TucanaCliStatusSummary): str
 
   const agentTags = summary.agents.map((agent) => {
     const shortStatus =
-      agent.status === "protected"
-        ? "protected"
-        : agent.status === "observing"
-          ? "observing"
-          : agent.status === "disabled_in_agent"
-            ? "hooks disabled"
-            : agent.status === "shell_guard_byok"
-              ? "Shell Guard / BYOK"
-              : agent.installed
-                ? "needs init"
-                : "not installed";
+      agent.status === "stale_hook"
+        ? "not installed (stale hook)"
+        : agent.status === "shell_guard_byok"
+          ? "Shell Guard / BYOK"
+          : !agent.installed
+            ? "not installed"
+            : agent.status === "protected"
+              ? "protected"
+              : agent.status === "observing"
+                ? "observing"
+                : agent.status === "disabled_in_agent"
+                  ? "hooks disabled"
+                  : "needs init";
     return `${agent.label} [${shortStatus}]`;
   });
 
@@ -701,6 +738,7 @@ export async function runStatusCli(args: ReadonlyArray<string>): Promise<void> {
   const claudeSettingsPath = readFlagValue(args, "--settings-file");
   const codexHooksPath = readFlagValue(args, "--codex-hooks-file");
   const geminiSettingsPath = readFlagValue(args, "--gemini-settings-file");
+  const antigravityHooksPath = readFlagValue(args, "--antigravity-hooks-file");
 
   const summary = await readFriendlyStatusSummary({
     ...(currencyOverride ? { currencyOverride } : {}),
@@ -710,6 +748,7 @@ export async function runStatusCli(args: ReadonlyArray<string>): Promise<void> {
     ...(claudeSettingsPath ? { claudeSettingsPath } : {}),
     ...(codexHooksPath ? { codexHooksPath } : {}),
     ...(geminiSettingsPath ? { geminiSettingsPath } : {}),
+    ...(antigravityHooksPath ? { antigravityHooksPath } : {}),
   });
 
   if (hasFlag(args, "--json")) {

@@ -6,6 +6,8 @@ import * as NodePath from "node:path";
 
 import type { Big4AgentId } from "./environmentDetect.ts";
 import {
+  detectAntigravityApp,
+  detectInstalledAgentClis,
   resolveAntigravityHooksFilePath,
   resolveCodexHooksFilePath,
   resolveGeminiSettingsFilePath,
@@ -37,7 +39,8 @@ export type AgentHookProtectionState =
   | "protected"
   | "observing"
   | "not_configured"
-  | "disabled_in_agent";
+  | "disabled_in_agent"
+  | "stale_hook";
 
 export interface AgentHookStatus {
   readonly agent: HookAgentId;
@@ -925,6 +928,329 @@ export async function inspectAgentHookStatus(options: {
   };
 }
 
+export function resolveEffectiveAgentHookStatus(
+  hookStatus: AgentHookStatus,
+  installed: boolean,
+): AgentHookStatus {
+  if (!installed) {
+    if (hookStatus.hookConfigured) {
+      return {
+        ...hookStatus,
+        status: "stale_hook",
+        detail: `Not installed (stale hook in ${hookStatus.configPath})`,
+      };
+    }
+    if (hookStatus.status !== "not_configured") {
+      return {
+        ...hookStatus,
+        status: "not_configured",
+      };
+    }
+  }
+  return hookStatus;
+}
+
+export interface ReconcileOrphanedHooksOptions {
+  readonly claudeSettingsPath?: string;
+  readonly codexHooksPath?: string;
+  readonly geminiSettingsPath?: string;
+  readonly antigravityHooksPath?: string;
+  readonly homeDir?: string;
+  readonly pathEnv?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly antigravityAppPaths?: ReadonlyArray<string>;
+}
+
+export interface ReconcileOrphanedHooksResult {
+  readonly prunedAgents: ReadonlyArray<HookAgentId>;
+  readonly removedFiles: ReadonlyArray<string>;
+  readonly updatedFiles: ReadonlyArray<string>;
+}
+
+function pruneTucanaFromHookList(entries: ReadonlyArray<unknown>): {
+  readonly modified: boolean;
+  readonly nextEntries: unknown[];
+} {
+  let modified = false;
+  const nextEntries: unknown[] = [];
+
+  for (const entry of entries) {
+    if (!isPlainObject(entry)) {
+      nextEntries.push(entry);
+      continue;
+    }
+
+    if (
+      typeof entry.command === "string" &&
+      !Array.isArray(entry.hooks) &&
+      isAnyTucanaHookCommand(entry.command)
+    ) {
+      modified = true;
+      continue;
+    }
+
+    if (Array.isArray(entry.hooks)) {
+      let entryModified = false;
+      const nextHooks: unknown[] = [];
+      for (const hookItem of entry.hooks) {
+        if (
+          isPlainObject(hookItem) &&
+          typeof hookItem.command === "string" &&
+          isAnyTucanaHookCommand(hookItem.command)
+        ) {
+          entryModified = true;
+          modified = true;
+          continue;
+        }
+        nextHooks.push(hookItem);
+      }
+
+      if (entryModified) {
+        if (nextHooks.length === 0) {
+          continue;
+        }
+        nextEntries.push({
+          ...entry,
+          hooks: nextHooks,
+        });
+      } else {
+        nextEntries.push(entry);
+      }
+      continue;
+    }
+
+    nextEntries.push(entry);
+  }
+
+  return { modified, nextEntries };
+}
+
+function pruneTucanaFromEventsObject(
+  container: Record<string, unknown>,
+  eventKeys: ReadonlyArray<string>,
+): {
+  readonly modified: boolean;
+  readonly nextContainer: Record<string, unknown>;
+} {
+  let modified = false;
+  const nextContainer: Record<string, unknown> = { ...container };
+
+  for (const key of eventKeys) {
+    const value = nextContainer[key];
+    if (!Array.isArray(value)) continue;
+    const pruned = pruneTucanaFromHookList(value);
+    if (!pruned.modified) continue;
+    modified = true;
+    if (pruned.nextEntries.length === 0) {
+      delete nextContainer[key];
+    } else {
+      nextContainer[key] = pruned.nextEntries;
+    }
+  }
+
+  return { modified, nextContainer };
+}
+
+async function persistOrRemovePrunedJsonFile(
+  filePath: string,
+  nextRoot: Record<string, unknown>,
+): Promise<"removed" | "updated"> {
+  if (Object.keys(nextRoot).length === 0) {
+    await NodeFSP.unlink(filePath);
+    return "removed";
+  }
+  await writeFileAtomic(filePath, JSON.stringify(nextRoot, null, 2) + "\n");
+  return "updated";
+}
+
+export async function reconcileOrphanedAgentHooks(
+  options?: ReconcileOrphanedHooksOptions,
+): Promise<ReconcileOrphanedHooksResult> {
+  const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
+  const env = options?.env ?? process.env;
+  const claudePath =
+    options?.claudeSettingsPath?.trim() ||
+    resolveDefaultClaudeSettingsPath(
+      options?.homeDir ? NodePath.join(homeDir, ".claude", "settings.json") : undefined,
+    );
+  const codexPath = resolveCodexHooksFilePath({
+    ...(options?.codexHooksPath ? { explicitPath: options.codexHooksPath } : {}),
+    homeDir,
+    env,
+  });
+  const geminiPath = resolveGeminiSettingsFilePath({
+    ...(options?.geminiSettingsPath ? { explicitPath: options.geminiSettingsPath } : {}),
+    homeDir,
+  });
+  const antigravityPath = resolveAntigravityHooksFilePath({
+    ...(options?.antigravityHooksPath ? { explicitPath: options.antigravityHooksPath } : {}),
+    homeDir,
+  });
+
+  const [detectedAgents, detectedAntigravity] = await Promise.all([
+    detectInstalledAgentClis({
+      homeDir,
+      env,
+      claudeSettingsPath: claudePath,
+      codexHooksPath: codexPath,
+      geminiSettingsPath: geminiPath,
+      ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+    }),
+    detectAntigravityApp({
+      homeDir,
+      env,
+      hooksFilePath: antigravityPath,
+      ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+      ...(options?.antigravityAppPaths !== undefined
+        ? { appPaths: options.antigravityAppPaths }
+        : {}),
+    }),
+  ]);
+
+  const installedByAgent: Record<HookAgentId, boolean> = {
+    antigravity: detectedAntigravity.installed,
+    claude: detectedAgents.find((a) => a.id === "claude")?.installed ?? false,
+    codex: detectedAgents.find((a) => a.id === "codex")?.installed ?? false,
+    gemini: detectedAgents.find((a) => a.id === "gemini")?.installed ?? false,
+  };
+
+  const prunedAgents: HookAgentId[] = [];
+  const removedFiles: string[] = [];
+  const updatedFiles: string[] = [];
+
+  // 1. Antigravity (~/.gemini/config/hooks.json -> tucana-guardian)
+  if (!installedByAgent.antigravity) {
+    try {
+      const raw = await NodeFSP.readFile(antigravityPath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (isPlainObject(parsed) && isPlainObject(parsed[ANTIGRAVITY_HOOK_KEY])) {
+        const prunedGroup = pruneTucanaFromEventsObject(parsed[ANTIGRAVITY_HOOK_KEY], [
+          "PreToolUse",
+          "PostToolUse",
+          "Stop",
+        ]);
+        if (prunedGroup.modified) {
+          const nextRoot: Record<string, unknown> = { ...parsed };
+          const remainingGroupKeys = Object.keys(prunedGroup.nextContainer).filter(
+            (key) => key !== "enabled",
+          );
+          if (remainingGroupKeys.length === 0) {
+            delete nextRoot[ANTIGRAVITY_HOOK_KEY];
+          } else {
+            nextRoot[ANTIGRAVITY_HOOK_KEY] = prunedGroup.nextContainer;
+          }
+          const outcome = await persistOrRemovePrunedJsonFile(antigravityPath, nextRoot);
+          prunedAgents.push("antigravity");
+          if (outcome === "removed") removedFiles.push(antigravityPath);
+          else updatedFiles.push(antigravityPath);
+        }
+      }
+    } catch {
+      // Best-effort: ignore absent, corrupt, or read-only files
+    }
+  }
+
+  // 2. Claude (~/.claude/settings.json -> hooks.PreToolUse|PostToolUse|Stop)
+  if (!installedByAgent.claude) {
+    try {
+      const raw = await NodeFSP.readFile(claudePath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (isPlainObject(parsed) && isPlainObject(parsed.hooks)) {
+        const prunedHooks = pruneTucanaFromEventsObject(parsed.hooks, [
+          "PreToolUse",
+          "PostToolUse",
+          "Stop",
+        ]);
+        if (prunedHooks.modified) {
+          const nextRoot: Record<string, unknown> = { ...parsed };
+          if (Object.keys(prunedHooks.nextContainer).length === 0) {
+            delete nextRoot.hooks;
+          } else {
+            nextRoot.hooks = prunedHooks.nextContainer;
+          }
+          const outcome = await persistOrRemovePrunedJsonFile(claudePath, nextRoot);
+          prunedAgents.push("claude");
+          if (outcome === "removed") removedFiles.push(claudePath);
+          else updatedFiles.push(claudePath);
+        }
+      }
+    } catch {
+      // Best-effort: ignore absent, corrupt, or read-only files
+    }
+  }
+
+  // 3. Codex (${CODEX_HOME}/hooks.json -> PreToolUse|PostToolUse or hooks.*)
+  if (!installedByAgent.codex) {
+    try {
+      const raw = await NodeFSP.readFile(codexPath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (isPlainObject(parsed)) {
+        const prunedTop = pruneTucanaFromEventsObject(parsed, ["PreToolUse", "PostToolUse"]);
+        let modified = prunedTop.modified;
+        const nextRoot: Record<string, unknown> = prunedTop.nextContainer;
+        if (isPlainObject(nextRoot.hooks)) {
+          const prunedNested = pruneTucanaFromEventsObject(nextRoot.hooks, [
+            "PreToolUse",
+            "PostToolUse",
+          ]);
+          if (prunedNested.modified) {
+            modified = true;
+            if (Object.keys(prunedNested.nextContainer).length === 0) {
+              delete nextRoot.hooks;
+            } else {
+              nextRoot.hooks = prunedNested.nextContainer;
+            }
+          }
+        }
+        if (modified) {
+          const outcome = await persistOrRemovePrunedJsonFile(codexPath, nextRoot);
+          prunedAgents.push("codex");
+          if (outcome === "removed") removedFiles.push(codexPath);
+          else updatedFiles.push(codexPath);
+        }
+      }
+    } catch {
+      // Best-effort: ignore absent, corrupt, or read-only files
+    }
+  }
+
+  // 4. Gemini (~/.gemini/settings.json -> hooks.BeforeTool|AfterTool)
+  if (!installedByAgent.gemini) {
+    try {
+      const raw = await NodeFSP.readFile(geminiPath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (isPlainObject(parsed) && isPlainObject(parsed.hooks)) {
+        const prunedHooks = pruneTucanaFromEventsObject(parsed.hooks, [
+          "BeforeTool",
+          "AfterTool",
+        ]);
+        if (prunedHooks.modified) {
+          const nextRoot: Record<string, unknown> = { ...parsed };
+          if (Object.keys(prunedHooks.nextContainer).length === 0) {
+            delete nextRoot.hooks;
+          } else {
+            nextRoot.hooks = prunedHooks.nextContainer;
+          }
+          const outcome = await persistOrRemovePrunedJsonFile(geminiPath, nextRoot);
+          prunedAgents.push("gemini");
+          if (outcome === "removed") removedFiles.push(geminiPath);
+          else updatedFiles.push(geminiPath);
+        }
+      }
+    } catch {
+      // Best-effort: ignore absent, corrupt, or read-only files
+    }
+  }
+
+  return { prunedAgents, removedFiles, updatedFiles };
+}
+
 export async function syncAllNativeHooksDryRun(options: {
   readonly mode: "active" | "dry-run";
   readonly claudeSettingsPath?: string;
@@ -1654,7 +1980,7 @@ export async function handleAntigravityPreToolHook(
   }
 
   return {
-    decision: result.effectiveDecision,
+    decision: result.effectiveDecision === "ask" ? "force_ask" : result.effectiveDecision,
     reason: result.reason,
   };
 }

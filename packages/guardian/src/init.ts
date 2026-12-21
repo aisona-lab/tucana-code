@@ -166,6 +166,7 @@ export interface EphemeralNpxInitGuardOptions {
   readonly execPath?: string;
   readonly homeDir?: string;
   readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly antigravityAppPaths?: ReadonlyArray<string>;
   readonly hookCommand?: string;
 }
 
@@ -846,8 +847,23 @@ export async function runInitCli(
 
   if (autoMode) {
     const [detectedAgents, detectedAntigravity] = await Promise.all([
-      detectInstalledAgentClis(),
-      detectAntigravityApp(),
+      detectInstalledAgentClis({
+        ...(guardOptions?.homeDir !== undefined ? { homeDir: guardOptions.homeDir } : {}),
+        ...(guardOptions?.pathEnv !== undefined ? { pathEnv: guardOptions.pathEnv } : {}),
+        ...(guardOptions?.systemBinDirs !== undefined
+          ? { systemBinDirs: guardOptions.systemBinDirs }
+          : {}),
+      }),
+      detectAntigravityApp({
+        ...(guardOptions?.homeDir !== undefined ? { homeDir: guardOptions.homeDir } : {}),
+        ...(guardOptions?.pathEnv !== undefined ? { pathEnv: guardOptions.pathEnv } : {}),
+        ...(guardOptions?.systemBinDirs !== undefined
+          ? { systemBinDirs: guardOptions.systemBinDirs }
+          : {}),
+        ...(guardOptions?.antigravityAppPaths !== undefined
+          ? { appPaths: guardOptions.antigravityAppPaths }
+          : {}),
+      }),
     ]);
     const claudeAgent = detectedAgents.find((a) => a.id === "claude");
     if (!skipClaudeHook && !settingsFilePath && !hookCommand) {
@@ -902,6 +918,13 @@ export async function runInitCli(
       ...(xai ? { xai: true } : {}),
       ...(localUrl ? { localUrl } : {}),
       ...(localModel ? { localModel } : {}),
+      ...(guardOptions?.pathEnv !== undefined ? { pathEnv: guardOptions.pathEnv } : {}),
+      ...(guardOptions?.argv1 !== undefined ? { argv1: guardOptions.argv1 } : {}),
+      ...(guardOptions?.execPath !== undefined ? { execPath: guardOptions.execPath } : {}),
+      ...(guardOptions?.homeDir !== undefined ? { homeDir: guardOptions.homeDir } : {}),
+      ...(guardOptions?.systemBinDirs !== undefined
+        ? { systemBinDirs: guardOptions.systemBinDirs }
+        : {}),
     });
 
     if (hasFlag(args, "--json")) {

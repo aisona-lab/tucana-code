@@ -1233,6 +1233,11 @@ describe("init, --dry-run observation mode, and doctor", () => {
 
     const mockHookScript = NodePath.join(dir, "mock-hook.mjs");
     await NodeFSP.writeFile(mockHookScript, "#!/usr/bin/env node\n", "utf8");
+    const mockClaudeDir = NodePath.join(dir, ".local", "bin");
+    await NodeFSP.mkdir(mockClaudeDir, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(mockClaudeDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", {
+      mode: 0o755,
+    });
 
     await initTucana({
       settingsFilePath: settingsPath,
@@ -1255,10 +1260,13 @@ describe("init, --dry-run observation mode, and doctor", () => {
     await NodeFSP.writeFile(tracePath, "", "utf8");
 
     const okReport = await runDoctor({
+      homeDir: dir,
       settingsFilePath: settingsPath,
       budgetFilePath: budgetPath,
       policyFilePath: policyPath,
       traceFilePath: tracePath,
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
     expect(okReport.ok).toBe(true);
     expect(okReport.summary.warn).toBe(0);
@@ -1389,10 +1397,13 @@ describe("init, --dry-run observation mode, and doctor", () => {
       hookCommand: "npx -y tucana-code hook claude-pretool",
     });
     const npxReport = await runDoctor({
+      homeDir: dir,
       settingsFilePath: settingsPath,
       budgetFilePath: NodePath.join(dir, "missing-budget.json"),
       policyFilePath: NodePath.join(dir, "missing-policy.json"),
       traceFilePath: NodePath.join(dir, "traces", "decision-trace.jsonl"),
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
     const hookCheck = npxReport.checks.find((c) => c.id === "claude_hook");
     expect(hookCheck?.status).toBe("WARN");
@@ -1948,7 +1959,13 @@ describe("v0.3.3 safety defaults, risky local model warnings, and ephemeral npx 
       delete process.env.CODEX_HOME;
 
       // 1) Zero-flag init in clean home with 0 agents
-      await runInitCli([], { argv1: "", pathEnv: "", systemBinDirs: [] });
+      await runInitCli([], {
+        argv1: "",
+        pathEnv: "",
+        homeDir: dir,
+        systemBinDirs: [],
+        antigravityAppPaths: [],
+      });
       expect(process.exitCode ?? 0).toBe(0);
       expect(fetchSpy).not.toHaveBeenCalled();
 
@@ -1966,9 +1983,12 @@ describe("v0.3.3 safety defaults, risky local model warnings, and ephemeral npx 
       expect(savedBudget.dailyLimitUsd).toBeNull();
       expect(savedBudget.threadLimitUsd).toBeNull();
 
-      // No phantom ~/.claude or ~/.claude/settings.json created
+      // No phantom ~/.claude, ~/.claude/settings.json, or Antigravity hooks.json created
       await expect(NodeFSP.stat(NodePath.join(dir, ".claude", "settings.json"))).rejects.toThrow();
       await expect(NodeFSP.stat(NodePath.join(dir, ".claude"))).rejects.toThrow();
+      await expect(
+        NodeFSP.stat(NodePath.join(dir, ".gemini", "config", "hooks.json")),
+      ).rejects.toThrow();
 
       // Clean 0-agent hint + 127.0.0.1:5733 + zero em-dashes
       expect(stdout).toContain("tucana-code run -- <cmd>");
@@ -1993,7 +2013,13 @@ describe("v0.3.3 safety defaults, risky local model warnings, and ephemeral npx 
           apiConfigPath,
           "--json",
         ],
-        { argv1: "", pathEnv: "", systemBinDirs: [] },
+        {
+          argv1: "",
+          pathEnv: "",
+          homeDir: dir,
+          systemBinDirs: [],
+          antigravityAppPaths: [],
+        },
       );
       const apiBudget = await readBudgetState(apiBudgetPath);
       expect(apiBudget.billingMode).toBe("api");

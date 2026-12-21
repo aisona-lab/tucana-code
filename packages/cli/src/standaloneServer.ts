@@ -28,6 +28,7 @@ import {
   readBudgetState,
   readControlTowerSnapshot,
   readTucanaConfig,
+  reconcileOrphanedAgentHooks,
   recordTraceFeedback,
   resolveAntigravityHooksFilePath,
   resolveCodexHooksFilePath,
@@ -37,6 +38,7 @@ import {
   resolveDefaultFeedbackPath,
   resolveDefaultPolicyPath,
   resolveDefaultTracePath,
+  resolveEffectiveAgentHookStatus,
   resolveGeminiSettingsFilePath,
   runDoctor,
   setBudgetPolicy,
@@ -64,7 +66,7 @@ import {
 
 export const DEFAULT_WEB_PORT = 5733;
 const DEFAULT_RUNTIME_PROBE_TTL_MS = 15_000;
-const FALLBACK_SERVER_VERSION = "0.3.3";
+const FALLBACK_SERVER_VERSION = "0.3.4";
 
 export interface StandaloneServerOptions {
   readonly port?: number;
@@ -78,6 +80,8 @@ export interface StandaloneServerOptions {
   readonly geminiSettingsPath?: string;
   readonly antigravityHooksPath?: string;
   readonly pathEnv?: string;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly antigravityAppPaths?: ReadonlyArray<string>;
   readonly probeLocalRuntimesImpl?: () => Promise<LocalRuntimeProbeSnapshot>;
   readonly probeCacheTtlMs?: number;
   readonly checkForReleaseUpdateImpl?: (opts: {
@@ -329,6 +333,8 @@ interface StatusBuildContext {
   readonly paths: ResolvedPaths;
   readonly version: string;
   readonly pathEnv?: string | undefined;
+  readonly systemBinDirs?: ReadonlyArray<string> | undefined;
+  readonly antigravityAppPaths?: ReadonlyArray<string> | undefined;
   readonly acceptLanguage?: string | undefined;
   readonly runtimeProbe: LocalRuntimeProbeSnapshot;
 }
@@ -355,21 +361,31 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
       settingsFilePath: paths.claudeSettingsPath,
       codexHooksFilePath: paths.codexHooksPath,
       geminiSettingsFilePath: paths.geminiSettingsPath,
+      antigravityHooksFilePath: paths.antigravityHooksPath,
       budgetFilePath: paths.budgetFilePath,
       traceFilePath: paths.traceFilePath,
       configFilePath: paths.configFilePath,
+      ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
       ...(ctx.pathEnv !== undefined ? { pathEnv: ctx.pathEnv } : {}),
+      ...(ctx.systemBinDirs !== undefined ? { systemBinDirs: ctx.systemBinDirs } : {}),
+      ...(ctx.antigravityAppPaths !== undefined
+        ? { antigravityAppPaths: ctx.antigravityAppPaths }
+        : {}),
     }),
     countRecentTraces(paths.traceFilePath),
     detectInstalledAgentClis({
       ...(ctx.pathEnv !== undefined ? { pathEnv: ctx.pathEnv } : {}),
       ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
+      ...(ctx.systemBinDirs !== undefined ? { systemBinDirs: ctx.systemBinDirs } : {}),
       claudeSettingsPath: paths.claudeSettingsPath,
       codexHooksPath: paths.codexHooksPath,
       geminiSettingsPath: paths.geminiSettingsPath,
     }),
     detectAntigravityApp({
       ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
+      ...(ctx.pathEnv !== undefined ? { pathEnv: ctx.pathEnv } : {}),
+      ...(ctx.systemBinDirs !== undefined ? { systemBinDirs: ctx.systemBinDirs } : {}),
+      ...(ctx.antigravityAppPaths !== undefined ? { appPaths: ctx.antigravityAppPaths } : {}),
       hooksFilePath: paths.antigravityHooksPath,
     }),
     inspectAgentHookStatus({ agent: "claude", configPath: paths.claudeSettingsPath }),
@@ -439,6 +455,10 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
     codex: codexHookStatus,
     gemini: geminiHookStatus,
   };
+  const effectiveAntigravityHook = resolveEffectiveAgentHookStatus(
+    antigravityHookStatus,
+    detectedAntigravity.installed,
+  );
   const agents = [
     {
       id: "antigravity" as const,
@@ -449,11 +469,11 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
       integrationKind: "native_hook" as const,
       hookSupported: true,
       hookConfigPath: paths.antigravityHooksPath,
-      hookConfigured: antigravityHookStatus.hookConfigured,
-      dryRun: antigravityHookStatus.dryRun,
-      status: antigravityHookStatus.status,
-      detail: antigravityHookStatus.detail,
-      ...(antigravityHookStatus.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
+      hookConfigured: effectiveAntigravityHook.hookConfigured,
+      dryRun: effectiveAntigravityHook.dryRun,
+      status: effectiveAntigravityHook.status,
+      detail: effectiveAntigravityHook.detail,
+      ...(effectiveAntigravityHook.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
     },
     ...detectedAgents.map((agent) => {
       if (agent.id === "grok") {
@@ -467,14 +487,14 @@ async function buildStatusPayload(ctx: StatusBuildContext) {
             : "Shell Guard (`tucana-code run -- <cmd>`) + xAI rate cards ready",
         };
       }
-      const hook = hookMap[agent.id];
+      const effectiveHook = resolveEffectiveAgentHookStatus(hookMap[agent.id], agent.installed);
       return {
         ...agent,
-        hookConfigured: hook.hookConfigured,
-        dryRun: hook.dryRun,
-        status: hook.status,
-        detail: hook.detail,
-        ...(hook.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
+        hookConfigured: effectiveHook.hookConfigured,
+        dryRun: effectiveHook.dryRun,
+        status: effectiveHook.status,
+        detail: effectiveHook.detail,
+        ...(effectiveHook.hooksDisabledInConfig ? { hooksDisabledInConfig: true } : {}),
       };
     }),
   ];
@@ -610,6 +630,27 @@ export async function startStandaloneWebServer(
   const requestedPort = options?.port ?? DEFAULT_WEB_PORT;
   const allowPortFallback = options?.allowPortFallback ?? options?.port === undefined;
   const serverVersion = options?.version?.trim() || FALLBACK_SERVER_VERSION;
+  const statusBaseContext = {
+    paths,
+    version: serverVersion,
+    pathEnv: options?.pathEnv,
+    systemBinDirs: options?.systemBinDirs,
+    antigravityAppPaths: options?.antigravityAppPaths,
+  };
+
+  await reconcileOrphanedAgentHooks({
+    claudeSettingsPath: paths.claudeSettingsPath,
+    codexHooksPath: paths.codexHooksPath,
+    geminiSettingsPath: paths.geminiSettingsPath,
+    antigravityHooksPath: paths.antigravityHooksPath,
+    ...(paths.isolatedHomeDir ? { homeDir: paths.isolatedHomeDir } : {}),
+    ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+    ...(options?.antigravityAppPaths !== undefined
+      ? { antigravityAppPaths: options.antigravityAppPaths }
+      : {}),
+  }).catch(() => {});
+
   const html = renderStandaloneControlTowerHtml();
   const probeCacheTtlMs = options?.probeCacheTtlMs ?? DEFAULT_RUNTIME_PROBE_TTL_MS;
 
@@ -773,9 +814,7 @@ export async function startStandaloneWebServer(
           response,
           200,
           await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             acceptLanguage: acceptLangParam || headerAcceptLang,
             runtimeProbe,
           }),
@@ -976,9 +1015,7 @@ export async function startStandaloneWebServer(
           response,
           200,
           await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
         );
@@ -1023,9 +1060,7 @@ export async function startStandaloneWebServer(
           response,
           200,
           await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
         );
@@ -1041,9 +1076,7 @@ export async function startStandaloneWebServer(
             reachable: false,
             detectedModels: [],
             status: await buildStatusPayload({
-              paths,
-              version: serverVersion,
-              pathEnv: options?.pathEnv,
+              ...statusBaseContext,
               runtimeProbe: await getRuntimeProbe("skip"),
             }),
           });
@@ -1062,9 +1095,7 @@ export async function startStandaloneWebServer(
         sendJson(response, 200, {
           ...result,
           status: await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
         });
@@ -1123,9 +1154,7 @@ export async function startStandaloneWebServer(
           ok: true,
           hookResult,
           status: await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
         });
@@ -1149,9 +1178,7 @@ export async function startStandaloneWebServer(
           response,
           200,
           await buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
         );
@@ -1303,9 +1330,7 @@ export async function startStandaloneWebServer(
 
         const [status, telemetry] = await Promise.all([
           buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
           readControlTowerSnapshot({
@@ -1353,9 +1378,7 @@ export async function startStandaloneWebServer(
         const budgetState = await readBudgetState(paths.budgetFilePath);
         const [status, telemetry] = await Promise.all([
           buildStatusPayload({
-            paths,
-            version: serverVersion,
-            pathEnv: options?.pathEnv,
+            ...statusBaseContext,
             runtimeProbe: await getRuntimeProbe("skip"),
           }),
           readControlTowerSnapshot({

@@ -15,6 +15,9 @@ import {
   detectPreferredLocale,
   evaluateSystem1Command,
   executeGuardedCommand,
+  findAgentCliBinary,
+  formatDoctorReport,
+  formatFriendlyStatusOutput,
   FRIENDLY_LOCAL_PRESETS,
   getFriendlyCurrencyPresets,
   guardCommand,
@@ -32,7 +35,10 @@ import {
   readAntigravitySessionState,
   readBudgetState,
   readControlTowerSnapshot,
+  readFriendlyStatusSummary,
   readTucanaConfig,
+  reconcileOrphanedAgentHooks,
+  resolveEffectiveAgentHookStatus,
   resolveHookCommandPrefix,
   resolveModelRateCard,
   runBudgetCli,
@@ -62,6 +68,9 @@ const ISOLATED_ENV_KEYS = [
   "OLLAMA_HOST",
   "JEV_API_KEY",
   "JEV_BASE_URL",
+  "ANTIGRAVITY_AGENT",
+  "ANTIGRAVITY_HOME",
+  "AGY_VERSION",
 ] as const;
 
 const savedEnv = new Map<string, string | undefined>();
@@ -280,6 +289,7 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
     const detected = await detectInstalledAgentClis({
       pathEnv: binDir,
       homeDir: dir,
+      systemBinDirs: [],
     });
     expect(detected.map((a) => [a.id, a.installed, a.integrationKind, a.hookSupported])).toEqual([
       ["claude", true, "native_hook", true],
@@ -487,7 +497,13 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
   it("installs Antigravity hooks, catches repeated loops, and computes subscription token/API savings", async () => {
     const dir = await makeTempDir();
     await NodeFSP.mkdir(NodePath.join(dir, ".gemini", "antigravity"), { recursive: true });
-    const detected = await detectAntigravityApp({ homeDir: dir });
+    const detected = await detectAntigravityApp({
+      homeDir: dir,
+      env: {},
+      pathEnv: "",
+      systemBinDirs: [],
+      appPaths: [],
+    });
     expect(detected.installed).toBe(true);
     expect(detected.hookConfigPath).toBe(NodePath.join(dir, ".gemini", "config", "hooks.json"));
 
@@ -579,7 +595,7 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
       }),
       { traceFilePath, budgetFilePath, stateFilePath, configFilePath },
     );
-    expect(loopRes.decision).toBe("ask");
+    expect(loopRes.decision).toBe("force_ask");
     expect(loopRes.reason).toContain("Loop Guard");
 
     const denyRes = await handleAntigravityPreToolHook(
@@ -834,6 +850,7 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
 
     const warnReport = await runDoctor({
       homeDir: dir,
+      env: {},
       settingsFilePath: claudeSettingsPath,
       codexHooksFilePath: codexHooksPath,
       geminiSettingsFilePath: geminiSettingsPath,
@@ -842,6 +859,8 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
       policyFilePath: policyPath,
       traceFilePath: tracePath,
       pathEnv: nvmShimDir,
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
 
     expect(warnReport.agents?.map((a) => a.id)).toEqual([
@@ -946,6 +965,7 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
 
     const okReport = await runDoctor({
       homeDir: dir,
+      env: {},
       settingsFilePath: claudeSettingsPath,
       codexHooksFilePath: codexHooksPath,
       geminiSettingsFilePath: geminiSettingsPath,
@@ -953,6 +973,8 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
       budgetFilePath: budgetPath,
       policyFilePath: policyPath,
       traceFilePath: tracePath,
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
 
     expect(okReport.ok).toBe(true);
@@ -978,6 +1000,7 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
 
     const failReport = await runDoctor({
       homeDir: dir,
+      env: {},
       settingsFilePath: claudeSettingsPath,
       codexHooksFilePath: codexHooksPath,
       geminiSettingsFilePath: geminiSettingsPath,
@@ -985,10 +1008,514 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
       budgetFilePath: budgetPath,
       policyFilePath: policyPath,
       traceFilePath: tracePath,
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
     expect(failReport.ok).toBe(false);
     const ledgerFail = failReport.checks.find((c) => c.id === "trace_ledger");
     expect(ledgerFail?.status).toBe("FAIL");
     expect(ledgerFail?.detail).toContain("line 3");
+  });
+
+  it("reports stale_hook before pruning and removes orphaned Tucana-only hook files when CLIs/App are absent", async () => {
+    const dir = await makeTempDir();
+    const claudeSettingsPath = NodePath.join(dir, ".claude", "settings.json");
+    const codexHooksPath = NodePath.join(dir, ".codex", "hooks.json");
+    const geminiSettingsPath = NodePath.join(dir, ".gemini", "settings.json");
+    const antigravityHooksPath = NodePath.join(dir, ".gemini", "config", "hooks.json");
+    const budgetFilePath = NodePath.join(dir, ".tucana-code", "budget.json");
+    const policyFilePath = NodePath.join(dir, ".tucana-code", "policy-calibration.json");
+    const traceFilePath = NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl");
+    const configFilePath = NodePath.join(dir, ".tucana-code", "config.json");
+
+    // Pre-v0.3.3 Tucana-only ~/.claude/settings.json + leftover Antigravity hooks.json (without ~/.gemini/antigravity dir)
+    const mockHookScript = NodePath.join(dir, "mock-bin.mjs");
+    await NodeFSP.writeFile(mockHookScript, "#!/usr/bin/env node\n", "utf8");
+    const absHookPrefix = `${process.execPath} ${mockHookScript}`;
+
+    await initTucana({
+      settingsFilePath: claudeSettingsPath,
+      hookCommand: `${absHookPrefix} hook claude-pretool`,
+    });
+    await installAntigravityHook({
+      hooksFilePath: antigravityHooksPath,
+      preToolCommand: `${absHookPrefix} hook antigravity-pretool`,
+      postToolCommand: `${absHookPrefix} hook antigravity-posttool`,
+      stopCommand: `${absHookPrefix} hook antigravity-stop`,
+    });
+
+    // Leftover hooks.json alone MUST NOT prove Antigravity is installed
+    const detectedAgy = await detectAntigravityApp({
+      homeDir: dir,
+      env: {},
+      hooksFilePath: antigravityHooksPath,
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      appPaths: [],
+    });
+    expect(detectedAgy.installed).toBe(false);
+
+    // Direct helper invariants
+    const rawClaudeHook = await inspectAgentHookStatus({
+      agent: "claude",
+      configPath: claudeSettingsPath,
+      homeDir: dir,
+    });
+    expect(rawClaudeHook.hookConfigured).toBe(true);
+    const effectiveStale = resolveEffectiveAgentHookStatus(rawClaudeHook, false);
+    expect(effectiveStale.status).toBe("stale_hook");
+    expect(effectiveStale.detail).toBe(`Not installed (stale hook in ${claudeSettingsPath})`);
+    const effectiveNotConfigured = resolveEffectiveAgentHookStatus(
+      { ...rawClaudeHook, hookConfigured: false, status: "disabled_in_agent" },
+      false,
+    );
+    expect(effectiveNotConfigured.status).toBe("not_configured");
+
+    // Before pruning: status and doctor MUST report stale_hook (never protected / [ON])
+    const statusBefore = await readFriendlyStatusSummary({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+      budgetFilePath,
+      traceFilePath,
+      configFilePath,
+    });
+    const claudeBefore = statusBefore.agents.find((a) => a.id === "claude");
+    const agyBefore = statusBefore.agents.find((a) => a.id === "antigravity");
+    expect(claudeBefore?.installed).toBe(false);
+    expect(claudeBefore?.status).toBe("stale_hook");
+    expect(claudeBefore?.detail).toContain("Not installed (stale hook in");
+    expect(agyBefore?.installed).toBe(false);
+    expect(agyBefore?.status).toBe("stale_hook");
+
+    const statusTextBefore = formatFriendlyStatusOutput(statusBefore);
+    expect(statusTextBefore).toContain("Claude Code [not installed (stale hook)]");
+    expect(statusTextBefore).toContain("Antigravity App [not installed (stale hook)]");
+    expect(statusTextBefore).not.toContain("[protected]");
+
+    const doctorBefore = await runDoctor({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      settingsFilePath: claudeSettingsPath,
+      codexHooksFilePath: codexHooksPath,
+      geminiSettingsFilePath: geminiSettingsPath,
+      antigravityHooksFilePath: antigravityHooksPath,
+      budgetFilePath,
+      policyFilePath,
+      traceFilePath,
+      configFilePath,
+    });
+    expect(doctorBefore.agents?.find((a) => a.id === "claude")?.status).toBe("stale_hook");
+    expect(doctorBefore.agents?.find((a) => a.id === "antigravity")?.status).toBe("stale_hook");
+    expect(doctorBefore.checks.find((c) => c.id === "claude_hook")?.status).toBe("WARN");
+    const doctorTextBefore = formatDoctorReport(doctorBefore);
+    expect(doctorTextBefore).toContain("[WARN] Claude Code");
+    expect(doctorTextBefore).toContain("[WARN] Antigravity App");
+    expect(doctorTextBefore).not.toContain("[ON]");
+
+    // Reconcile orphaned hooks -> removes empty Tucana-only files cleanly
+    const reconciled = await reconcileOrphanedAgentHooks({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+    });
+    expect(reconciled.prunedAgents).toEqual(["antigravity", "claude"]);
+    expect(reconciled.removedFiles).toEqual([antigravityHooksPath, claudeSettingsPath]);
+    expect(reconciled.updatedFiles).toEqual([]);
+    await expect(NodeFSP.stat(claudeSettingsPath)).rejects.toThrow();
+    await expect(NodeFSP.stat(antigravityHooksPath)).rejects.toThrow();
+
+    // After pruning: status reports not_configured and re-running reconcile is a no-op
+    const statusAfter = await readFriendlyStatusSummary({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+      budgetFilePath,
+      traceFilePath,
+      configFilePath,
+    });
+    expect(statusAfter.agents.find((a) => a.id === "claude")?.status).toBe("not_configured");
+    expect(statusAfter.agents.find((a) => a.id === "antigravity")?.status).toBe("not_configured");
+
+    const secondPass = await reconcileOrphanedAgentHooks({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+    });
+    expect(secondPass).toEqual({
+      prunedAgents: [],
+      removedFiles: [],
+      updatedFiles: [],
+    });
+  });
+
+  it("prunes ONLY Tucana hook entries from user-populated agent configs while preserving all non-Tucana keys intact", async () => {
+    const dir = await makeTempDir();
+    const claudeSettingsPath = NodePath.join(dir, ".claude", "settings.json");
+    const codexHooksPath = NodePath.join(dir, ".codex", "hooks.json");
+    const geminiSettingsPath = NodePath.join(dir, ".gemini", "settings.json");
+    const antigravityHooksPath = NodePath.join(dir, ".gemini", "config", "hooks.json");
+
+    await NodeFSP.mkdir(NodePath.dirname(claudeSettingsPath), { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(codexHooksPath), { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(geminiSettingsPath), { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(antigravityHooksPath), { recursive: true });
+
+    const claudeUserSettings = {
+      theme: "dark",
+      permissions: {
+        allow: ["Read", "Glob"],
+        deny: ["WebFetch"],
+      },
+      env: {
+        MY_CUSTOM_FLAG: "preserve-me",
+      },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Edit",
+            hooks: [{ type: "command", command: "eslint --fix" }],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              { type: "command", command: "echo user-pre-bash" },
+              {
+                type: "command",
+                command: "/opt/node/bin/node /opt/tucana/bin.mjs hook claude-pretool",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "tucana-code hook claude-pretool --dry-run" }],
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "tucana-code hook claude-posttool" }],
+          },
+        ],
+        Stop: [{ type: "command", command: "tucana-code hook claude-stop" }],
+      },
+    };
+    await NodeFSP.writeFile(
+      claudeSettingsPath,
+      JSON.stringify(claudeUserSettings, null, 2) + "\n",
+      "utf8",
+    );
+
+    const codexUserHooks = {
+      customUserField: { keep: true },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              { type: "command", command: "echo keep-codex" },
+              { type: "command", command: "tucana-code hook codex-pretool" },
+            ],
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "tucana-code hook codex-posttool" }],
+          },
+        ],
+      },
+    };
+    await NodeFSP.writeFile(
+      codexHooksPath,
+      JSON.stringify(codexUserHooks, null, 2) + "\n",
+      "utf8",
+    );
+
+    const geminiUserSettings = {
+      theme: "solarized",
+      hooksConfig: { enabled: true },
+      hooks: {
+        BeforeTool: [
+          {
+            matcher: "run_shell_command",
+            hooks: [{ name: "tucana-guard", type: "command", command: "tucana-code hook gemini-beforetool" }],
+          },
+        ],
+      },
+    };
+    await NodeFSP.writeFile(
+      geminiSettingsPath,
+      JSON.stringify(geminiUserSettings, null, 2) + "\n",
+      "utf8",
+    );
+
+    const agyUserHooks = {
+      "custom-user-hook": {
+        enabled: true,
+        PostToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "echo ok" }] }],
+      },
+      "tucana-guardian": {
+        enabled: true,
+        PreToolUse: [
+          {
+            matcher: "run_command",
+            hooks: [{ type: "command", command: "tucana-code hook antigravity-pretool", timeout: 10 }],
+          },
+        ],
+        Stop: [{ type: "command", command: "tucana-code hook antigravity-stop", timeout: 5 }],
+      },
+    };
+    await NodeFSP.writeFile(
+      antigravityHooksPath,
+      JSON.stringify(agyUserHooks, null, 2) + "\n",
+      "utf8",
+    );
+
+    const result = await reconcileOrphanedAgentHooks({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+    });
+
+    expect(result.prunedAgents).toEqual(["antigravity", "claude", "codex", "gemini"]);
+    expect(result.removedFiles).toEqual([]);
+    expect(result.updatedFiles).toEqual([
+      antigravityHooksPath,
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+    ]);
+
+    const nextClaude = JSON.parse(await NodeFSP.readFile(claudeSettingsPath, "utf8")) as unknown;
+    expect(nextClaude).toEqual({
+      theme: "dark",
+      permissions: {
+        allow: ["Read", "Glob"],
+        deny: ["WebFetch"],
+      },
+      env: {
+        MY_CUSTOM_FLAG: "preserve-me",
+      },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Edit",
+            hooks: [{ type: "command", command: "eslint --fix" }],
+          },
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "echo user-pre-bash" }],
+          },
+        ],
+      },
+    });
+
+    const nextCodex = JSON.parse(await NodeFSP.readFile(codexHooksPath, "utf8")) as unknown;
+    expect(nextCodex).toEqual({
+      customUserField: { keep: true },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "echo keep-codex" }],
+          },
+        ],
+      },
+    });
+
+    const nextGemini = JSON.parse(await NodeFSP.readFile(geminiSettingsPath, "utf8")) as unknown;
+    expect(nextGemini).toEqual({
+      theme: "solarized",
+      hooksConfig: { enabled: true },
+    });
+
+    const nextAgy = JSON.parse(await NodeFSP.readFile(antigravityHooksPath, "utf8")) as unknown;
+    expect(nextAgy).toEqual({
+      "custom-user-hook": {
+        enabled: true,
+        PostToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "echo ok" }] }],
+      },
+    });
+
+    // Best-effort resilience: corrupt JSON file must never throw or be deleted
+    const corruptClaudePath = NodePath.join(dir, ".claude", "corrupt.json");
+    await NodeFSP.writeFile(corruptClaudePath, "{not-valid-json", "utf8");
+    const corruptRes = await reconcileOrphanedAgentHooks({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      claudeSettingsPath: corruptClaudePath,
+      codexHooksPath: NodePath.join(dir, "missing-codex.json"),
+      geminiSettingsPath: NodePath.join(dir, "missing-gemini.json"),
+      antigravityHooksPath: NodePath.join(dir, "missing-agy.json"),
+    });
+    expect(corruptRes).toEqual({ prunedAgents: [], removedFiles: [], updatedFiles: [] });
+    expect(await NodeFSP.readFile(corruptClaudePath, "utf8")).toBe("{not-valid-json");
+  });
+
+  it("detects CLIs & Antigravity outside minimal GUI PATH=/usr/bin:/bin and does NOT prune their hooks", async () => {
+    const dir = await makeTempDir();
+    const claudeLocalBin = NodePath.join(dir, ".claude", "local", "claude");
+    const codexLocalBin = NodePath.join(dir, ".local", "bin", "codex");
+    const geminiBunBin = NodePath.join(dir, ".bun", "bin", "gemini");
+    const fakeBrewDir = NodePath.join(dir, "fake-homebrew", "bin");
+    const grokBrewBin = NodePath.join(fakeBrewDir, "grok");
+    const npmGlobalExtra = NodePath.join(dir, ".npm-global", "bin", "custom-agent");
+    const fakeAppBundle = NodePath.join(dir, "FakeApplications", "Antigravity.app");
+
+    for (const binPath of [
+      claudeLocalBin,
+      codexLocalBin,
+      geminiBunBin,
+      grokBrewBin,
+      npmGlobalExtra,
+    ]) {
+      await NodeFSP.mkdir(NodePath.dirname(binPath), { recursive: true });
+      await NodeFSP.writeFile(binPath, "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    }
+    await NodeFSP.mkdir(fakeAppBundle, { recursive: true });
+
+    expect(
+      await findAgentCliBinary("custom-agent", {
+        homeDir: dir,
+        pathEnv: "/usr/bin:/bin",
+        systemBinDirs: [],
+      }),
+    ).toBe(npmGlobalExtra);
+
+    const detected = await detectInstalledAgentClis({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [fakeBrewDir],
+    });
+    expect(detected.map((a) => [a.id, a.installed, a.resolvedPath])).toEqual([
+      ["claude", true, claudeLocalBin],
+      ["codex", true, codexLocalBin],
+      ["gemini", true, geminiBunBin],
+      ["grok", true, grokBrewBin],
+    ]);
+
+    const detectedAgyBundle = await detectAntigravityApp({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      appPaths: [fakeAppBundle],
+    });
+    expect(detectedAgyBundle.installed).toBe(true);
+
+    // Install hooks for all 4 native agents and confirm reconciliation does NOT prune any of them
+    const claudeSettingsPath = NodePath.join(dir, ".claude", "settings.json");
+    const codexHooksPath = NodePath.join(dir, ".codex", "hooks.json");
+    const geminiSettingsPath = NodePath.join(dir, ".gemini", "settings.json");
+    const antigravityHooksPath = NodePath.join(dir, ".gemini", "config", "hooks.json");
+    const budgetFilePath = NodePath.join(dir, ".tucana-code", "budget.json");
+    const traceFilePath = NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl");
+    const configFilePath = NodePath.join(dir, ".tucana-code", "config.json");
+
+    await initTucana({
+      settingsFilePath: claudeSettingsPath,
+      hookCommand: "tucana-code hook claude-pretool",
+    });
+    await installCodexHook({
+      hooksFilePath: codexHooksPath,
+      hookCommand: "tucana-code hook codex-pretool",
+    });
+    await installGeminiHook({
+      settingsFilePath: geminiSettingsPath,
+      hookCommand: "tucana-code hook gemini-beforetool",
+    });
+    await installAntigravityHook({
+      hooksFilePath: antigravityHooksPath,
+      preToolCommand: "tucana-code hook antigravity-pretool",
+      postToolCommand: "tucana-code hook antigravity-posttool",
+      stopCommand: "tucana-code hook antigravity-stop",
+    });
+
+    const reconciled = await reconcileOrphanedAgentHooks({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [fakeBrewDir],
+      antigravityAppPaths: [fakeAppBundle],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+    });
+    expect(reconciled).toEqual({
+      prunedAgents: [],
+      removedFiles: [],
+      updatedFiles: [],
+    });
+
+    const summary = await readFriendlyStatusSummary({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [fakeBrewDir],
+      antigravityAppPaths: [fakeAppBundle],
+      claudeSettingsPath,
+      codexHooksPath,
+      geminiSettingsPath,
+      antigravityHooksPath,
+      budgetFilePath,
+      traceFilePath,
+      configFilePath,
+    });
+    for (const id of ["antigravity", "claude", "codex", "gemini"] as const) {
+      const agent = summary.agents.find((a) => a.id === id);
+      expect(agent?.installed).toBe(true);
+      expect(agent?.status).toBe("protected");
+    }
+
+    // Also verify `agy` executable detection when appPaths is empty and ~/.gemini/antigravity is absent
+    const agyBin = NodePath.join(dir, ".local", "bin", "agy");
+    await NodeFSP.writeFile(agyBin, "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const detectedAgyCli = await detectAntigravityApp({
+      homeDir: dir,
+      env: {},
+      pathEnv: "/usr/bin:/bin",
+      systemBinDirs: [],
+      appPaths: [],
+    });
+    expect(detectedAgyCli.installed).toBe(true);
   });
 });

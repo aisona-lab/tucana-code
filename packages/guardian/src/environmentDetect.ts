@@ -98,6 +98,15 @@ export interface GuiSafeBinarySearchOptions {
   readonly systemBinDirs?: ReadonlyArray<string>;
 }
 
+export interface AgentCliBinarySearchOptions {
+  readonly pathEnv?: string;
+  readonly homeDir?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly pathExtEnv?: string;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly extraDirs?: ReadonlyArray<string>;
+}
+
 export interface ExecutableShebangInfo {
   readonly isScript: boolean;
   readonly isNodeScript: boolean;
@@ -298,6 +307,59 @@ export async function findBinaryInPath(
   return null;
 }
 
+export async function findAgentCliBinary(
+  binaryName: string,
+  options?: AgentCliBinarySearchOptions,
+): Promise<string | null> {
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS module.
+  const platform = options?.platform ?? process.platform;
+  const exts = executableExtensions(platform, options?.pathExtEnv);
+  const pathEnv = options?.pathEnv !== undefined ? options.pathEnv : (process.env.PATH ?? "");
+  const checkedDirs = new Set<string>();
+
+  if (pathEnv) {
+    for (const rawDir of pathEnv.split(NodePath.delimiter)) {
+      const dir = rawDir.trim();
+      if (!dir || checkedDirs.has(dir)) continue;
+      checkedDirs.add(dir);
+      const found = await findBinaryInDir(dir, binaryName, exts);
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
+  const standardNodeDirs = await listStandardNodeBinDirs({
+    homeDir,
+    platform,
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+  });
+
+  const fallbackDirs = [
+    ...(binaryName.toLowerCase() === "claude"
+      ? [NodePath.join(homeDir, ".claude", "local")]
+      : []),
+    ...(options?.extraDirs ?? []),
+    NodePath.join(homeDir, ".local", "bin"),
+    NodePath.join(homeDir, ".bun", "bin"),
+    NodePath.join(homeDir, ".npm-global", "bin"),
+    ...standardNodeDirs,
+  ];
+
+  for (const rawDir of fallbackDirs) {
+    const dir = rawDir.trim();
+    if (!dir || checkedDirs.has(dir)) continue;
+    checkedDirs.add(dir);
+    const found = await findBinaryInDir(dir, binaryName, exts);
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+}
+
 export async function resolveGuiSafeNodePath(
   options?: GuiSafeBinarySearchOptions & { readonly preferredDir?: string },
 ): Promise<string | null> {
@@ -470,27 +532,64 @@ export async function detectAntigravityApp(options?: {
   readonly homeDir?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly hooksFilePath?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly pathEnv?: string;
+  readonly pathExtEnv?: string;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly appPaths?: ReadonlyArray<string>;
 }): Promise<DetectedAntigravityApp> {
   const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
   const env = options?.env ?? process.env;
+  // oxlint-disable-next-line tucana/no-global-process-runtime -- Zero-Effect pure Node/TS module.
+  const platform = options?.platform ?? process.platform;
   const hooksFilePath = resolveAntigravityHooksFilePath({
     ...(options?.hooksFilePath ? { explicitPath: options.hooksFilePath } : {}),
     homeDir,
   });
   const antigravityDirPath = NodePath.join(homeDir, ".gemini", "antigravity");
-  const hasDir = await NodeFSP.stat(antigravityDirPath)
-    .then((s) => s.isDirectory())
-    .catch(() => false);
-  const hasHooksFile = await NodeFSP.stat(hooksFilePath)
-    .then((s) => s.isFile())
-    .catch(() => false);
   const hasEnvMarker = Boolean(
     env.ANTIGRAVITY_AGENT?.trim() || env.ANTIGRAVITY_HOME?.trim() || env.AGY_VERSION?.trim(),
   );
+  const appPaths =
+    options?.appPaths !== undefined
+      ? options.appPaths
+      : platform === "darwin"
+        ? [
+            "/Applications/Antigravity.app",
+            NodePath.join(homeDir, "Applications", "Antigravity.app"),
+          ]
+        : [];
+  const binaryOpts: AgentCliBinarySearchOptions = {
+    homeDir,
+    platform,
+    ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+    ...(options?.pathExtEnv !== undefined ? { pathExtEnv: options.pathExtEnv } : {}),
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+  };
+
+  const [hasDir, appExistsResults, antigravityBin, agyBin] = await Promise.all([
+    NodeFSP.stat(antigravityDirPath)
+      .then((s) => s.isDirectory())
+      .catch(() => false),
+    Promise.all(
+      appPaths.map(async (appPath) => {
+        const trimmed = appPath.trim();
+        if (!trimmed) return false;
+        return NodeFSP.stat(trimmed)
+          .then((s) => s.isDirectory() || s.isFile())
+          .catch(() => false);
+      }),
+    ),
+    findAgentCliBinary("antigravity", binaryOpts),
+    findAgentCliBinary("agy", binaryOpts),
+  ]);
+  const hasAppBundle = appExistsResults.some(Boolean);
+
   return {
     id: "antigravity",
     label: "Antigravity App",
-    installed: hasDir || hasHooksFile || hasEnvMarker,
+    installed:
+      hasDir || hasEnvMarker || hasAppBundle || antigravityBin !== null || agyBin !== null,
     hookConfigPath: hooksFilePath,
     antigravityDirPath,
   };
@@ -501,6 +600,8 @@ export async function detectInstalledAgentClis(options?: {
   readonly homeDir?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
+  readonly pathExtEnv?: string;
+  readonly systemBinDirs?: ReadonlyArray<string>;
   readonly claudeSettingsPath?: string;
   readonly codexHooksPath?: string;
   readonly geminiSettingsPath?: string;
@@ -519,16 +620,19 @@ export async function detectInstalledAgentClis(options?: {
     homeDir,
   });
 
-  const pathOpts = {
+  const searchOpts: AgentCliBinarySearchOptions = {
+    homeDir,
     ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
     ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+    ...(options?.pathExtEnv !== undefined ? { pathExtEnv: options.pathExtEnv } : {}),
+    ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
   };
 
   const [claudePath, codexPath, geminiPath, grokPath] = await Promise.all([
-    findBinaryInPath("claude", pathOpts),
-    findBinaryInPath("codex", pathOpts),
-    findBinaryInPath("gemini", pathOpts),
-    findBinaryInPath("grok", pathOpts),
+    findAgentCliBinary("claude", searchOpts),
+    findAgentCliBinary("codex", searchOpts),
+    findAgentCliBinary("gemini", searchOpts),
+    findAgentCliBinary("grok", searchOpts),
   ]);
 
   return [

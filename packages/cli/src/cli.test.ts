@@ -182,6 +182,9 @@ describe("packages/cli dispatch and browser launcher", () => {
       host: "127.0.0.1",
       tucanaHome,
       claudeSettingsPath,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
     });
     cleanups.push(server.close);
 
@@ -264,7 +267,7 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('class="theme-icon"');
     expect(html).toContain('class="flag-icon"');
-    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.3</button>');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.4</button>');
     expect(html).toContain(
       'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
     );
@@ -403,13 +406,22 @@ describe("packages/cli dispatch and browser launcher", () => {
       startStandaloneWebServer({ port: 0, host: "0.0.0.0", tucanaHome }),
     ).rejects.toThrow(/loopback/i);
 
+    const fakeBinDir = NodePath.join(tmpDir, "bin");
+    await NodeFSP.mkdir(fakeBinDir, { recursive: true });
+    for (const binName of ["antigravity", "claude", "codex", "gemini"]) {
+      const binPath = NodePath.join(fakeBinDir, binName);
+      await NodeFSP.writeFile(binPath, "#!/usr/bin/env sh\nexit 0\n", { mode: 0o755 });
+    }
+
     let probeCount = 0;
     const server = await startStandaloneWebServer({
       port: 0,
       host: "127.0.0.1",
       tucanaHome,
       claudeSettingsPath,
-      pathEnv: "",
+      pathEnv: fakeBinDir,
+      systemBinDirs: [],
+      antigravityAppPaths: [],
       probeLocalRuntimesImpl: async () => {
         probeCount += 1;
         return {
@@ -690,7 +702,7 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('data-lang-switch="en"');
     expect(html).toContain('data-lang-switch="es"');
-    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.3</button>');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.4</button>');
     expect(html).toContain(
       'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
     );
@@ -1148,6 +1160,63 @@ describe("packages/cli dispatch and browser launcher", () => {
     api.applyLanguage("es");
     expect(getById("card-limits").textContent).toContain("Ahorros estimados");
 
+    // Honest DRY-RUN / OBSERVACIÓN indicator next to verdict pill only when tags include "dry_run"
+    api.applyLanguage("en");
+    const dryRunTelemetry = {
+      ...mixedTelemetry,
+      recentTraces: [
+        ...mixedTelemetry.recentTraces,
+        {
+          traceId: "t-dry-esc",
+          timestamp: "2026-12-13T12:00:04.000Z",
+          schemaName: "bash_command_safety",
+          verdict: "escalate",
+          summary: "python3 -m unittest discover",
+          tags: ["agent:antigravity", "dry_run"],
+        },
+        {
+          traceId: "t-dry-block",
+          timestamp: "2026-12-13T12:00:05.000Z",
+          schemaName: "bash_command_safety",
+          verdict: "block",
+          summary: "rm -rf /tmp/*",
+          tags: ["agent:antigravity", "dry_run"],
+        },
+      ],
+    };
+    api.renderTelemetry(dryRunTelemetry);
+    const dryTbodyEn = getById("traces-body");
+    expect(dryTbodyEn.children.length).toBe(6);
+    expect(dryTbodyEn.children[0]!.children[2]!.children.length).toBe(1);
+    expect(dryTbodyEn.children[1]!.children[2]!.children.length).toBe(1);
+    expect(dryTbodyEn.children[2]!.children[2]!.children.length).toBe(1);
+
+    const dryEscDecEn = dryTbodyEn.children[4]!.children[2]!;
+    expect(dryEscDecEn.children.length).toBe(2);
+    expect(dryEscDecEn.children[0]!.textContent).toBe("ESCALATE");
+    expect(dryEscDecEn.children[1]!.className).toBe("badge pill-muted");
+    expect(dryEscDecEn.children[1]!.dataset.dryRun).toBe("true");
+    expect(dryEscDecEn.children[1]!.textContent).toBe("DRY-RUN");
+    expect(dryEscDecEn.children[1]!.title).toBe(
+      "Observed only (dry-run): logged without blocking or prompting",
+    );
+
+    const dryBlockDecEn = dryTbodyEn.children[5]!.children[2]!;
+    expect(dryBlockDecEn.children.length).toBe(2);
+    expect(dryBlockDecEn.children[0]!.textContent).toBe("BLOCK");
+    expect(dryBlockDecEn.children[1]!.className).toBe("badge pill-muted");
+    expect(dryBlockDecEn.children[1]!.dataset.dryRun).toBe("true");
+    expect(dryBlockDecEn.children[1]!.textContent).toBe("DRY-RUN");
+
+    api.applyLanguage("es");
+    const dryTbodyEs = getById("traces-body");
+    expect(dryTbodyEs.children[4]!.children[2]!.children[1]!.textContent).toBe("OBSERVACIÓN");
+    expect(dryTbodyEs.children[4]!.children[2]!.children[1]!.title).toBe(
+      "Solo observación (dry-run): registrado sin bloquear ni pedir confirmación",
+    );
+    expect(dryTbodyEs.children[5]!.children[2]!.children[1]!.textContent).toBe("OBSERVACIÓN");
+    api.applyLanguage("en");
+
     // Release update banner contracts: EN/ES, npm-global, git-dev-link, homebrew, and zero em-dashes
     expect(html).toContain('id="update-banner"');
     expect(html).toContain('id="app-version-pill"');
@@ -1236,6 +1305,9 @@ describe("packages/cli dispatch and browser launcher", () => {
       host: "127.0.0.1",
       version: "0.3.1",
       tucanaHome,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
       checkForReleaseUpdateImpl: async ({ currentVersion, force }) => ({
         status: "update_available",
         currentVersion,
@@ -1522,7 +1594,7 @@ describe("packages/cli dispatch and browser launcher", () => {
 
     const makeFreshStatus = (overrides: Record<string, unknown> = {}) => ({
       mode: "standalone",
-      version: "0.3.3",
+      version: "0.3.4",
       system0: "active",
       profile: "balanced",
       language: "en",
@@ -2092,13 +2164,15 @@ globalThis.__ctTest = {
     const server = await startStandaloneWebServer({
       port: 0,
       host: "127.0.0.1",
-      version: "0.3.3",
+      version: "0.3.4",
       tucanaHome,
       claudeSettingsPath,
       antigravityHooksPath,
       codexHooksPath,
       geminiSettingsPath,
       pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
       probeLocalRuntimesImpl: async () => ({
         checkedAt: "2026-12-17T00:00:00.000Z",
         runtimes: [],
@@ -2117,7 +2191,7 @@ globalThis.__ctTest = {
       defaults: { mlxUrl: string };
       claudeHookInstalled: boolean;
     };
-    expect(initialStatus.version).toBe("0.3.3");
+    expect(initialStatus.version).toBe("0.3.4");
     expect(initialStatus.budgetConfigured).toBe(false);
     expect(initialStatus.detectedLocale).toEqual({ language: "es", currency: "MXN" });
     expect(initialStatus.defaults.mlxUrl).toBe("http://127.0.0.1:8080/v1");
@@ -2167,7 +2241,7 @@ globalThis.__ctTest = {
         return true;
       }) as typeof process.stdout.write;
       try {
-        await dispatchTucanaCli(args, { version: "0.3.3" });
+        await dispatchTucanaCli(args, { version: "0.3.4" });
       } finally {
         process.stdout.write = originalWrite;
       }
@@ -2175,7 +2249,7 @@ globalThis.__ctTest = {
     };
 
     const topHelp = await captureHelp(["--help"]);
-    expect(topHelp).toContain("v0.3.3");
+    expect(topHelp).toContain("v0.3.4");
     expect(topHelp).toContain("http://127.0.0.1:5733");
     expect(topHelp).not.toContain("http://localhost:5733");
     expect(topHelp).toContain("Antigravity");
@@ -2185,5 +2259,467 @@ globalThis.__ctTest = {
     const launcherHelp = await captureHelp(["open", "--help"]);
     expect(launcherHelp).toContain("http://127.0.0.1:5733");
     expect(launcherHelp).not.toContain("http://localhost:5733");
+  });
+
+  it("renders stale_hook amber badges and excludes uninstalled agents from Control Tower topbar shield count", () => {
+    const html = renderStandaloneControlTowerHtml();
+    expect(html).not.toContain("\u2014");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/u.exec(html);
+    expect(scriptMatch?.[1]).toBeTruthy();
+    const scriptBody = scriptMatch![1]!;
+
+    class MockEl {
+      tagName: string;
+      id = "";
+      textContent = "";
+      placeholder = "";
+      value = "";
+      type = "";
+      title = "";
+      colSpan = 1;
+      disabled = false;
+      checked = false;
+      style: Record<string, string> = {};
+      dataset: Record<string, string> = {};
+      attributes: Record<string, string> = {};
+      children: MockEl[] = [];
+      options: MockEl[] = [];
+      private classes = new Set<string>();
+
+      constructor(tagName: string, id = "") {
+        this.tagName = tagName.toUpperCase();
+        this.id = id;
+      }
+
+      get className(): string {
+        return Array.from(this.classes).join(" ");
+      }
+
+      set className(val: string) {
+        this.classes = new Set(val.split(/\s+/).filter(Boolean));
+      }
+
+      get innerHTML(): string {
+        return "";
+      }
+
+      set innerHTML(val: string) {
+        if (val === "") this.children = [];
+      }
+
+      classList = {
+        add: (...names: string[]) => {
+          for (const n of names) this.classes.add(n);
+        },
+        remove: (...names: string[]) => {
+          for (const n of names) this.classes.delete(n);
+        },
+        toggle: (name: string, force?: boolean) => {
+          if (force === true) this.classes.add(name);
+          else if (force === false) this.classes.delete(name);
+          else if (this.classes.has(name)) this.classes.delete(name);
+          else this.classes.add(name);
+        },
+        contains: (name: string) => this.classes.has(name),
+      };
+
+      setAttribute(name: string, value: string): void {
+        this.attributes[name] = value;
+      }
+
+      getAttribute(name: string): string | null {
+        return this.attributes[name] ?? null;
+      }
+
+      removeAttribute(name: string): void {
+        delete this.attributes[name];
+        if (name === "title") this.title = "";
+      }
+
+      appendChild(child: MockEl): MockEl {
+        this.children.push(child);
+        if (this.tagName === "SELECT" && child.tagName === "OPTION") {
+          this.options.push(child);
+        }
+        return child;
+      }
+
+      append(...nodes: Array<MockEl | string>): void {
+        for (const node of nodes) {
+          if (typeof node === "string") this.textContent += node;
+          else this.appendChild(node);
+        }
+      }
+
+      addEventListener(): void {}
+    }
+
+    const elementsById = new Map<string, MockEl>();
+    const getById = (id: string): MockEl => {
+      let el = elementsById.get(id);
+      if (!el) {
+        el = new MockEl(id === "currency-select" ? "select" : "div", id);
+        elementsById.set(id, el);
+      }
+      return el;
+    };
+
+    const storage = new Map<string, string>([["tucana_language", "en"]]);
+    const sandbox = {
+      document: {
+        documentElement: { dataset: {} as Record<string, string>, lang: "en" },
+        visibilityState: "visible",
+        getElementById: getById,
+        createElement: (tag: string) => new MockEl(tag),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      window: { setInterval: () => 0 },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storage.delete(k);
+        },
+      },
+      navigator: { language: "en-US" },
+      fetch: () => new Promise(() => {}),
+      Intl,
+      Date,
+      Number,
+      Math,
+      Set,
+      Array,
+      Object,
+      String,
+      Boolean,
+      JSON,
+      Promise,
+      encodeURIComponent,
+      __ctTest: undefined as
+        | {
+            renderStatus: (status: unknown) => void;
+            applyLanguage: (lang: string) => void;
+          }
+        | undefined,
+    };
+
+    NodeVM.runInNewContext(
+      `${scriptBody}\nglobalThis.__ctTest = { renderStatus, applyLanguage };`,
+      sandbox,
+    );
+    const api = sandbox.__ctTest!;
+
+    const basePayload = {
+      version: "0.3.4",
+      system0: "active",
+      profile: "balanced",
+      onboardingCompleted: true,
+      budgetConfigured: true,
+      recentTraceCount: 0,
+      defaults: {
+        currencies: ["USD"],
+        lmstudioUrl: "http://127.0.0.1:1234/v1",
+        mlxUrl: "http://127.0.0.1:8080/v1",
+        ollamaUrl: "http://127.0.0.1:11434/v1",
+      },
+      currencyPresets: { USD: [] },
+      system1: null,
+      budget: {
+        currency: "USD",
+        billingMode: "subscription",
+        formattedSubscriptionMonthly: "$20.00",
+        subscriptionMonthlyLocal: 20,
+        dailyLimitLocal: null,
+        threadLimitLocal: null,
+        todaySpendUsd: 0,
+        dailyLimitUsd: null,
+        summary: "$0.00 today",
+      },
+    };
+
+    // 1. Uninstalled agents with stale_hook or erroneous status="protected" must NEVER show green Protected or count toward topbar shield
+    api.renderStatus({
+      ...basePayload,
+      agents: [
+        {
+          id: "antigravity",
+          label: "Antigravity App",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: true,
+          status: "protected",
+        },
+        {
+          id: "claude",
+          label: "Claude Code",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: true,
+          status: "stale_hook",
+        },
+        {
+          id: "codex",
+          label: "Codex CLI",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: false,
+          status: "protected",
+        },
+      ],
+    });
+
+    const pill = getById("status-pill");
+    expect(pill.dataset.activeAgents).toBe("0");
+    expect(pill.classList.contains("pill-warn")).toBe(true);
+    expect(pill.classList.contains("pill-ok")).toBe(false);
+    expect(pill.textContent).toBe("SETUP REQUIRED / NO HOOKS");
+
+    const rowsEn = getById("big4-agent-list").children;
+    expect(rowsEn.length).toBe(3);
+
+    // Antigravity uninstalled + hookConfigured=true (even if status="protected") -> amber stale_hook
+    const agyBadgeEn = rowsEn[0]!.children[0]!.children[0]!.children[1]!;
+    const agySubEn = rowsEn[0]!.children[0]!.children[1]!;
+    expect(agyBadgeEn.classList.contains("pill-warn")).toBe(true);
+    expect(agyBadgeEn.classList.contains("pill-ok")).toBe(false);
+    expect(agyBadgeEn.textContent).toBe("Not installed (stale hook)");
+    expect(agySubEn.textContent).toBe("App not detected · Stale hook on disk");
+
+    // Claude uninstalled + status="stale_hook" -> amber stale_hook
+    const claudeBadgeEn = rowsEn[1]!.children[0]!.children[0]!.children[1]!;
+    const claudeSubEn = rowsEn[1]!.children[0]!.children[1]!;
+    expect(claudeBadgeEn.classList.contains("pill-warn")).toBe(true);
+    expect(claudeBadgeEn.classList.contains("pill-ok")).toBe(false);
+    expect(claudeBadgeEn.textContent).toBe("Not installed (stale hook)");
+    expect(claudeSubEn.textContent).toBe("CLI not installed · Stale hook on disk");
+
+    // Codex uninstalled + hookConfigured=false + erroneous status="protected" -> NEVER green Protected
+    const codexBadgeEn = rowsEn[2]!.children[0]!.children[0]!.children[1]!;
+    expect(codexBadgeEn.classList.contains("pill-ok")).toBe(false);
+    expect(codexBadgeEn.textContent).toBe("Not hooked");
+
+    // Switch to ES and verify Spanish labels
+    api.applyLanguage("es");
+    expect(pill.textContent).toBe("CONFIGURACIÓN PENDIENTE / SIN HOOKS");
+    const rowsEs = getById("big4-agent-list").children;
+    expect(rowsEs[0]!.children[0]!.children[0]!.children[1]!.textContent).toBe(
+      "No instalado (hook obsoleto)",
+    );
+    expect(rowsEs[0]!.children[0]!.children[1]!.textContent).toBe(
+      "App no detectada · Hook obsoleto en disco",
+    );
+    expect(rowsEs[1]!.children[0]!.children[0]!.children[1]!.textContent).toBe(
+      "No instalado (hook obsoleto)",
+    );
+    expect(rowsEs[1]!.children[0]!.children[1]!.textContent).toBe(
+      "CLI no instalado · Hook obsoleto en disco",
+    );
+
+    // 2. Mixed: 1 installed protected + 1 uninstalled stale_hook -> activeAgents === "1"
+    api.applyLanguage("en");
+    api.renderStatus({
+      ...basePayload,
+      agents: [
+        {
+          id: "antigravity",
+          label: "Antigravity App",
+          installed: true,
+          hookSupported: true,
+          hookConfigured: true,
+          status: "protected",
+        },
+        {
+          id: "claude",
+          label: "Claude Code",
+          installed: false,
+          hookSupported: true,
+          hookConfigured: true,
+          status: "stale_hook",
+        },
+      ],
+    });
+    expect(pill.dataset.activeAgents).toBe("1");
+    expect(pill.classList.contains("pill-ok")).toBe(true);
+    expect(pill.textContent).toBe("ACTIVE SHIELD · 0 traces");
+    const mixedRows = getById("big4-agent-list").children;
+    expect(mixedRows[0]!.children[0]!.children[0]!.children[1]!.classList.contains("pill-ok")).toBe(
+      true,
+    );
+    expect(mixedRows[0]!.children[0]!.children[0]!.children[1]!.textContent).toBe("Protected");
+    expect(
+      mixedRows[1]!.children[0]!.children[0]!.children[1]!.classList.contains("pill-warn"),
+    ).toBe(true);
+    expect(mixedRows[1]!.children[0]!.children[0]!.children[1]!.textContent).toBe(
+      "Not installed (stale hook)",
+    );
+  });
+
+  it("reconciles orphaned Tucana-only Claude hook on standalone server startup and reports stale_hook if a hook remains while CLI is absent", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-reconcile-cli-"));
+    tempDirs.push(tmpDir);
+    const tucanaHome = NodePath.join(tmpDir, ".tucana-code");
+    const claudeSettingsPath = NodePath.join(tmpDir, ".claude", "settings.json");
+
+    // Pre-v0.3.3 leftover Tucana-only ~/.claude/settings.json while Claude CLI is NOT installed
+    await NodeFSP.mkdir(NodePath.dirname(claudeSettingsPath), { recursive: true });
+    await NodeFSP.writeFile(
+      claudeSettingsPath,
+      JSON.stringify(
+        {
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Bash",
+                hooks: [{ type: "command", command: "tucana-code hook claude-pretool" }],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    const server = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      tucanaHome,
+      claudeSettingsPath,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      probeLocalRuntimesImpl: async () => ({
+        checkedAt: "2026-12-20T00:00:00.000Z",
+        runtimes: [],
+        xaiConfigured: false,
+      }),
+    });
+    cleanups.push(server.close);
+
+    // 1. Orphaned Tucana-only file was cleanly removed on startup
+    await expect(NodeFSP.access(claudeSettingsPath)).rejects.toThrow();
+
+    const statusRes = await fetch(`${server.url}/api/tucana/status?probe=0`);
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      claudeHookInstalled: boolean;
+      agents: Array<{
+        id: string;
+        installed: boolean;
+        hookConfigured: boolean;
+        status: string;
+      }>;
+    };
+    const claudeAgent = statusJson.agents.find((a) => a.id === "claude");
+    expect(statusJson.claudeHookInstalled).toBe(false);
+    expect(claudeAgent?.installed).toBe(false);
+    expect(claudeAgent?.hookConfigured).toBe(false);
+    expect(claudeAgent?.status).toBe("not_configured");
+    expect(claudeAgent?.status).not.toBe("protected");
+
+    // 2. If a stale hook appears on disk while Claude CLI is absent, /api/tucana/status reports stale_hook (never protected)
+    await NodeFSP.writeFile(
+      claudeSettingsPath,
+      JSON.stringify(
+        {
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Bash",
+                hooks: [{ type: "command", command: "tucana-code hook claude-pretool" }],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    const staleRes = await fetch(`${server.url}/api/tucana/status?probe=0`);
+    expect(staleRes.status).toBe(200);
+    const staleJson = (await staleRes.json()) as {
+      agents: Array<{
+        id: string;
+        installed: boolean;
+        hookConfigured: boolean;
+        status: string;
+      }>;
+    };
+    const staleClaude = staleJson.agents.find((a) => a.id === "claude");
+    expect(staleClaude?.installed).toBe(false);
+    expect(staleClaude?.hookConfigured).toBe(true);
+    expect(staleClaude?.status).toBe("stale_hook");
+    expect(staleClaude?.status).not.toBe("protected");
+
+    // 3. Startup reconciliation preserves non-Tucana user keys while pruning Tucana's hook
+    const tmpDir2 = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-reconcile-keep-"));
+    tempDirs.push(tmpDir2);
+    const tucanaHome2 = NodePath.join(tmpDir2, ".tucana-code");
+    const claudeSettingsPath2 = NodePath.join(tmpDir2, ".claude", "settings.json");
+    await NodeFSP.mkdir(NodePath.dirname(claudeSettingsPath2), { recursive: true });
+    await NodeFSP.writeFile(
+      claudeSettingsPath2,
+      JSON.stringify(
+        {
+          theme: "dark",
+          permissions: { allow: ["Read"] },
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Bash",
+                hooks: [
+                  { type: "command", command: "tucana-code hook claude-pretool" },
+                  { type: "command", command: "echo user-custom-hook" },
+                ],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    const server2 = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      tucanaHome: tucanaHome2,
+      claudeSettingsPath: claudeSettingsPath2,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      probeLocalRuntimesImpl: async () => ({
+        checkedAt: "2026-12-20T00:00:00.000Z",
+        runtimes: [],
+        xaiConfigured: false,
+      }),
+    });
+    cleanups.push(server2.close);
+
+    const preserved = JSON.parse(await NodeFSP.readFile(claudeSettingsPath2, "utf8")) as {
+      theme?: string;
+      permissions?: { allow?: string[] };
+      hooks?: { PreToolUse?: Array<{ hooks?: Array<{ command?: string }> }> };
+    };
+    expect(preserved.theme).toBe("dark");
+    expect(preserved.permissions).toEqual({ allow: ["Read"] });
+    expect(preserved.hooks?.PreToolUse?.[0]?.hooks).toEqual([
+      { type: "command", command: "echo user-custom-hook" },
+    ]);
+
+    const status2Res = await fetch(`${server2.url}/api/tucana/status?probe=0`);
+    const status2Json = (await status2Res.json()) as {
+      agents: Array<{ id: string; installed: boolean; hookConfigured: boolean; status: string }>;
+    };
+    const claude2 = status2Json.agents.find((a) => a.id === "claude");
+    expect(claude2?.installed).toBe(false);
+    expect(claude2?.hookConfigured).toBe(false);
+    expect(claude2?.status).toBe("not_configured");
   });
 });

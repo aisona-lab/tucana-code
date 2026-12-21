@@ -215,6 +215,7 @@ export function renderStandaloneControlTowerHtml(): string {
     .pill-warn { background: var(--status-uncertain-bg); color: var(--status-uncertain); border-color: transparent; }
     .pill-bad { background: var(--status-block-bg); color: var(--status-block); border-color: transparent; }
     .pill-info { background: var(--accent-focus-bg); color: var(--accent-focus); border-color: var(--border-subtle); }
+    .pill-muted { background: var(--bg-canvas); color: var(--text-secondary); border-color: var(--border-subtle); }
     .card {
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
@@ -741,7 +742,7 @@ export function renderStandaloneControlTowerHtml(): string {
         <div>
           <div class="brand-title-row">
             <h1>Tucana Code</h1>
-            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.3</button>
+            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.4</button>
           </div>
           <div class="muted" id="brand-tagline">Safety shield &amp; token saver for Antigravity, Claude, Codex, Gemini &amp; Grok</div>
         </div>
@@ -1227,6 +1228,8 @@ export function renderStandaloneControlTowerHtml(): string {
         thCmd: "Command / Detail",
         thFb: "Review",
         simBadge: "Simulator",
+        dryRunBadge: "DRY-RUN",
+        dryRunBadgeTitle: "Observed only (dry-run): logged without blocking or prompting",
         noTraces: "No activity recorded yet. Click a simulator button above or run commands in Antigravity.",
         simulatorNote: "Simulated safely: command was NOT executed.",
         ctSummaryTitle: "Control Tower Metrics (Advanced Engineering Telemetry)",
@@ -1363,6 +1366,8 @@ export function renderStandaloneControlTowerHtml(): string {
         thCmd: "Comando / Detalle",
         thFb: "Revisión",
         simBadge: "Simulador",
+        dryRunBadge: "OBSERVACIÓN",
+        dryRunBadgeTitle: "Solo observación (dry-run): registrado sin bloquear ni pedir confirmación",
         noTraces: "Sin actividad aún: prueba el simulador arriba o usa Antigravity App.",
         simulatorNote: "Simulado de forma segura: el comando NO se ejecutó.",
         ctSummaryTitle: "Control Tower Metrics (Telemetría Avanzada)",
@@ -1962,7 +1967,15 @@ export function renderStandaloneControlTowerHtml(): string {
       pauseBtn.dataset.nextMode = modeKey === "dry-run" ? "active" : "dry-run";
 
       const pill = document.getElementById("status-pill");
-      const hasNativeHook = (status.agents || []).some((a) => a && a.hookSupported && a.hookConfigured);
+      const activeProtectedAgentCount = (status.agents || []).filter(
+        (a) =>
+          a &&
+          a.hookSupported &&
+          Boolean(a.installed) &&
+          (a.status === "protected" || a.status === "observing"),
+      ).length;
+      const hasNativeHook = activeProtectedAgentCount > 0;
+      pill.dataset.activeAgents = String(activeProtectedAgentCount);
       const count = status.recentTraceCount || 0;
       const unit = currentLang === "es" ? (count === 1 ? "traza" : "trazas") : (count === 1 ? "trace" : "traces");
       if (!hasNativeHook) {
@@ -2039,7 +2052,14 @@ export function renderStandaloneControlTowerHtml(): string {
       for (const agent of status.agents || []) {
         const row = document.createElement("div");
         row.className = "agent-row";
+        row.dataset.agentId = agent.id || "";
         row.title = agent.detail || "";
+
+        const isGrok = agent.id === "grok";
+        const isStaleHook = !isGrok && (agent.status === "stale_hook" || (!agent.installed && Boolean(agent.hookConfigured)));
+        const isProtected = !isGrok && Boolean(agent.installed) && agent.status === "protected";
+        const isObserving = !isGrok && Boolean(agent.installed) && agent.status === "observing";
+        const isDisabledInAgent = !isGrok && !isStaleHook && agent.status === "disabled_in_agent";
 
         const meta = document.createElement("div");
         meta.className = "agent-meta";
@@ -2049,49 +2069,67 @@ export function renderStandaloneControlTowerHtml(): string {
         nameText.textContent = agent.label;
         const statusBadge = document.createElement("span");
         statusBadge.className = "badge " + (
-          agent.status === "protected" ? "pill-ok"
-          : agent.status === "observing" || agent.status === "disabled_in_agent" ? "pill-warn"
+          isProtected ? "pill-ok"
+          : (isObserving || isDisabledInAgent || isStaleHook) ? "pill-warn"
           : ""
         );
+        statusBadge.dataset.agentStatus =
+          isProtected ? "protected"
+          : isObserving ? "observing"
+          : isStaleHook ? "stale_hook"
+          : isDisabledInAgent ? "disabled_in_agent"
+          : agent.status === "shell_guard_byok" ? "shell_guard_byok"
+          : "not_configured";
         statusBadge.style.padding = "1px 7px";
         statusBadge.style.fontSize = "11px";
         statusBadge.textContent =
-          agent.status === "protected" ? (currentLang === "es" ? "Protegido" : "Protected")
-          : agent.status === "observing" ? (currentLang === "es" ? "Observando" : "Observing")
-          : agent.status === "disabled_in_agent" ? (currentLang === "es" ? "Hooks desactivados" : "Hooks Disabled")
+          isProtected ? (currentLang === "es" ? "Protegido" : "Protected")
+          : isObserving ? (currentLang === "es" ? "Observando" : "Observing")
+          : isStaleHook ? (currentLang === "es" ? "No instalado (hook obsoleto)" : "Not installed (stale hook)")
+          : isDisabledInAgent ? (currentLang === "es" ? "Hooks desactivados" : "Hooks Disabled")
           : agent.status === "shell_guard_byok" ? "Shell Guard / BYOK"
           : (currentLang === "es" ? "Sin hook" : "Not hooked");
         nameLine.append(nameText, statusBadge);
 
       const sub = document.createElement("div");
       sub.className = "agent-sub";
-      if (agent.id === "grok") {
+      if (isGrok) {
         sub.textContent = currentLang === "es"
           ? "Comandos individuales: tucana-code run -- <cmd>"
           : "Individual shell commands: tucana-code run -- <cmd>";
       } else if (agent.id === "antigravity") {
-        const appTag = agent.installed
-          ? (currentLang === "es" ? "App detectada" : "App detected")
-          : (currentLang === "es" ? "Hook ~/.gemini/config" : "~/.gemini/config hook");
-        const hookMsg =
-          agent.status === "protected"
-            ? (currentLang === "es" ? "PreToolUse + Loop Guard activos" : "PreToolUse + Loop Guard active")
-            : agent.status === "observing"
-              ? (currentLang === "es" ? "Solo observando (dry-run)" : "Observing only (dry-run)")
-              : agent.status === "disabled_in_agent"
-                ? (currentLang === "es" ? "Hook desactivado en hooks.json" : "Hook disabled in hooks.json")
-                : (currentLang === "es" ? "Listo para proteger en 1 clic" : "Ready for 1-click hook");
-        sub.textContent = appTag + " · " + hookMsg;
+        if (isStaleHook) {
+          sub.textContent = currentLang === "es"
+            ? "App no detectada · Hook obsoleto en disco"
+            : "App not detected · Stale hook on disk";
+        } else {
+          const appTag = agent.installed
+            ? (currentLang === "es" ? "App detectada" : "App detected")
+            : (currentLang === "es" ? "Hook ~/.gemini/config" : "~/.gemini/config hook");
+          const hookMsg =
+            isProtected
+              ? (currentLang === "es" ? "PreToolUse + Loop Guard activos" : "PreToolUse + Loop Guard active")
+              : isObserving
+                ? (currentLang === "es" ? "Solo observando (dry-run)" : "Observing only (dry-run)")
+                : isDisabledInAgent
+                  ? (currentLang === "es" ? "Hook desactivado en hooks.json" : "Hook disabled in hooks.json")
+                  : (currentLang === "es" ? "Listo para proteger en 1 clic" : "Ready for 1-click hook");
+          sub.textContent = appTag + " · " + hookMsg;
+        }
+      } else if (isStaleHook) {
+        sub.textContent = currentLang === "es"
+          ? "CLI no instalado · Hook obsoleto en disco"
+          : "CLI not installed · Stale hook on disk";
       } else {
         const cliTag = agent.installed
           ? (currentLang === "es" ? "CLI detectado" : "CLI detected")
           : (currentLang === "es" ? "CLI no detectado" : "CLI not on PATH");
         const hookMsg =
-          agent.status === "protected"
+          isProtected
             ? (currentLang === "es" ? "Hook activo (<1 ms)" : "Auto-hook active (<1 ms)")
-            : agent.status === "observing"
+            : isObserving
               ? (currentLang === "es" ? "Solo observando (dry-run)" : "Observing only (dry-run)")
-              : agent.status === "disabled_in_agent"
+              : isDisabledInAgent
                 ? (currentLang === "es" ? "Habilita hooksConfig en Gemini" : "Enable hooksConfig in Gemini")
                 : (currentLang === "es" ? "Listo para instalar hook" : "Ready for 1-click hook");
         sub.textContent = cliTag + " · " + hookMsg;
@@ -2495,6 +2533,17 @@ export function renderStandaloneControlTowerHtml(): string {
         decBadge.style.padding = "2px 8px";
         decBadge.textContent = v.toUpperCase();
         decTd.appendChild(decBadge);
+        if (tags.includes("dry_run")) {
+          const dryBadge = document.createElement("span");
+          dryBadge.className = "badge pill-muted";
+          dryBadge.dataset.dryRun = "true";
+          dryBadge.style.marginLeft = "6px";
+          dryBadge.style.padding = "1px 6px";
+          dryBadge.style.fontSize = "10px";
+          dryBadge.textContent = t("dryRunBadge");
+          dryBadge.title = t("dryRunBadgeTitle");
+          decTd.appendChild(dryBadge);
+        }
 
         const sumTd = document.createElement("td");
         sumTd.className = "cmd-cell";
@@ -2593,10 +2642,10 @@ export function renderStandaloneControlTowerHtml(): string {
         const codex = agents.find((a) => a.id === "codex");
         const gemini = agents.find((a) => a.id === "gemini");
         wizAgents = {
-          antigravity: Boolean(agy && (agy.installed || agy.hookConfigured)),
-          claude: Boolean(claude && (claude.installed || claude.hookConfigured)),
-          codex: Boolean(codex && (codex.installed || codex.hookConfigured)),
-          gemini: Boolean(gemini && (gemini.installed || gemini.hookConfigured)),
+          antigravity: Boolean(agy && agy.installed),
+          claude: Boolean(claude && claude.installed),
+          codex: Boolean(codex && codex.installed),
+          gemini: Boolean(gemini && gemini.installed),
         };
         wizS1Preset = status.system1 && status.system1.baseUrl
           ? resolveActiveS1Preset(status.system1)

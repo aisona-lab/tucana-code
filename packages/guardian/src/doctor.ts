@@ -18,7 +18,12 @@ import {
   resolveCodexHooksFilePath,
   resolveGeminiSettingsFilePath,
 } from "./environmentDetect.ts";
-import { ANTIGRAVITY_HOOK_KEY, inspectAgentHookStatus, type AgentHookStatus } from "./hooks.ts";
+import {
+  ANTIGRAVITY_HOOK_KEY,
+  inspectAgentHookStatus,
+  resolveEffectiveAgentHookStatus,
+  type AgentHookStatus,
+} from "./hooks.ts";
 import { isTucanaHookCommand, resolveDefaultClaudeSettingsPath } from "./init.ts";
 import {
   parsePolicyCalibrationJson,
@@ -82,6 +87,10 @@ export interface RunDoctorOptions {
   readonly configFilePath?: string;
   readonly homeDir?: string;
   readonly pathEnv?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly systemBinDirs?: ReadonlyArray<string>;
+  readonly antigravityAppPaths?: ReadonlyArray<string>;
   readonly fetchImpl?: typeof fetch;
   readonly verifyTraceChainImpl?: (
     traceFilePath: string,
@@ -167,6 +176,7 @@ async function resolveExecutableBinary(
 async function checkClaudeHook(
   settingsFilePath?: string,
   pathEnvOverride?: string,
+  claudeInstalled?: boolean,
 ): Promise<DoctorCheck> {
   const settingsPath = resolveDefaultClaudeSettingsPath(settingsFilePath);
   let raw: string;
@@ -290,6 +300,15 @@ async function checkClaudeHook(
         detail: `Hook script "${scriptPath}" referenced by "${foundCommand}" is missing or unreadable.`,
       };
     }
+  }
+
+  if (claudeInstalled === false) {
+    return {
+      id: "claude_hook",
+      name: "Claude PreToolUse hook",
+      status: "WARN",
+      detail: `Stale hook configured in ${settingsPath}, but Claude Code CLI was not detected; run \`tucana-code\` to reconcile or remove the unused hook.`,
+    };
   }
 
   return {
@@ -883,12 +902,14 @@ async function checkTraceWritable(traceFilePath?: string): Promise<DoctorCheck> 
 
 export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorReport> {
   const homeDir = options?.homeDir?.trim() || NodeOS.homedir();
+  const env = options?.env ?? process.env;
   const effectiveClaudeSettingsPath =
     options?.settingsFilePath ??
     (options?.homeDir ? NodePath.join(homeDir, ".claude", "settings.json") : undefined);
   const effectiveCodexHooksPath = resolveCodexHooksFilePath({
     ...(options?.codexHooksFilePath ? { explicitPath: options.codexHooksFilePath } : {}),
     homeDir,
+    env,
   });
   const effectiveGeminiSettingsPath = resolveGeminiSettingsFilePath({
     ...(options?.geminiSettingsFilePath ? { explicitPath: options.geminiSettingsFilePath } : {}),
@@ -902,35 +923,36 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
   });
 
   const [
-    checks,
     detectedAntigravity,
     detectedAgents,
     antigravityHookStatus,
     claudeHookStatus,
     codexHookStatus,
     geminiHookStatus,
+    hookGuiCheck,
+    system0Check,
+    system1Check,
+    configCheck,
+    traceWritableCheck,
+    traceLedgerCheck,
   ] = await Promise.all([
-    Promise.all([
-      checkClaudeHook(effectiveClaudeSettingsPath, options?.pathEnv),
-      checkHookGuiPath({
-        ...(effectiveClaudeSettingsPath ? { claudeSettingsPath: effectiveClaudeSettingsPath } : {}),
-        codexHooksPath: effectiveCodexHooksPath,
-        geminiSettingsPath: effectiveGeminiSettingsPath,
-        antigravityHooksPath: effectiveAntigravityHooksPath,
-      }),
-      Promise.resolve(checkSystem0Latency()),
-      checkSystem1Status(options),
-      checkConfigFiles(options),
-      checkTraceWritable(options?.traceFilePath),
-      checkTraceLedger(options),
-    ]),
     detectAntigravityApp({
       homeDir,
+      env,
       hooksFilePath: effectiveAntigravityHooksPath,
+      ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
+      ...(options?.antigravityAppPaths !== undefined
+        ? { appPaths: options.antigravityAppPaths }
+        : {}),
     }),
     detectInstalledAgentClis({
       ...(options?.pathEnv !== undefined ? { pathEnv: options.pathEnv } : {}),
       homeDir,
+      env,
+      ...(options?.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options?.systemBinDirs !== undefined ? { systemBinDirs: options.systemBinDirs } : {}),
       ...(effectiveClaudeSettingsPath ? { claudeSettingsPath: effectiveClaudeSettingsPath } : {}),
       codexHooksPath: effectiveCodexHooksPath,
       geminiSettingsPath: effectiveGeminiSettingsPath,
@@ -939,38 +961,73 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
       agent: "antigravity",
       configPath: effectiveAntigravityHooksPath,
       homeDir,
+      env,
     }),
     inspectAgentHookStatus({
       agent: "claude",
       ...(effectiveClaudeSettingsPath ? { configPath: effectiveClaudeSettingsPath } : {}),
       homeDir,
+      env,
     }),
     inspectAgentHookStatus({
       agent: "codex",
       configPath: effectiveCodexHooksPath,
       homeDir,
+      env,
     }),
     inspectAgentHookStatus({
       agent: "gemini",
       configPath: effectiveGeminiSettingsPath,
       homeDir,
+      env,
     }),
+    checkHookGuiPath({
+      ...(effectiveClaudeSettingsPath ? { claudeSettingsPath: effectiveClaudeSettingsPath } : {}),
+      codexHooksPath: effectiveCodexHooksPath,
+      geminiSettingsPath: effectiveGeminiSettingsPath,
+      antigravityHooksPath: effectiveAntigravityHooksPath,
+    }),
+    Promise.resolve(checkSystem0Latency()),
+    checkSystem1Status(options),
+    checkConfigFiles(options),
+    checkTraceWritable(options?.traceFilePath),
+    checkTraceLedger(options),
   ]);
+
+  const claudeInstalled = detectedAgents.find((a) => a.id === "claude")?.installed ?? false;
+  const claudeHookCheck = await checkClaudeHook(
+    effectiveClaudeSettingsPath,
+    options?.pathEnv,
+    claudeInstalled,
+  );
+  const checks: DoctorCheck[] = [
+    claudeHookCheck,
+    hookGuiCheck,
+    system0Check,
+    system1Check,
+    configCheck,
+    traceWritableCheck,
+    traceLedgerCheck,
+  ];
 
   const hookByAgent: Record<"claude" | "codex" | "gemini", AgentHookStatus> = {
     claude: claudeHookStatus,
     codex: codexHookStatus,
     gemini: geminiHookStatus,
   };
-  const xaiConfigured = Boolean(process.env.XAI_API_KEY?.trim());
+  const effectiveAntigravityHook = resolveEffectiveAgentHookStatus(
+    antigravityHookStatus,
+    detectedAntigravity.installed,
+  );
+  const xaiConfigured = Boolean(env.XAI_API_KEY?.trim());
   const agents: DoctorAgentSummary[] = [
     {
       id: "antigravity",
       label: detectedAntigravity.label,
       installed: detectedAntigravity.installed,
       integrationKind: "native_hook",
-      status: antigravityHookStatus.status,
-      detail: antigravityHookStatus.detail,
+      status: effectiveAntigravityHook.status,
+      detail: effectiveAntigravityHook.detail,
     },
     ...detectedAgents.map((agent): DoctorAgentSummary => {
       if (agent.id === "grok") {
@@ -985,14 +1042,14 @@ export async function runDoctor(options?: RunDoctorOptions): Promise<DoctorRepor
             : "Shell Guard (`tucana-code run -- <cmd>`) + xAI rate cards ready (set XAI_API_KEY for BYOK)",
         };
       }
-      const hook = hookByAgent[agent.id];
+      const effectiveHook = resolveEffectiveAgentHookStatus(hookByAgent[agent.id], agent.installed);
       return {
         id: agent.id,
         label: agent.label,
         installed: agent.installed,
         integrationKind: "native_hook",
-        status: hook.status,
-        detail: hook.detail,
+        status: effectiveHook.status,
+        detail: effectiveHook.detail,
       };
     }),
   ];
@@ -1023,15 +1080,19 @@ export function formatDoctorReport(report: DoctorReport): string {
     lines.push("", "Agent Integrations:");
     for (const agent of report.agents) {
       const tag =
-        agent.status === "protected"
-          ? "[ON]  "
-          : agent.status === "observing"
-            ? "[OBS] "
-            : agent.status === "disabled_in_agent"
-              ? "[WARN]"
-              : agent.status === "shell_guard_byok"
-                ? "[BYOK]"
-                : "[--]  ";
+        agent.status === "stale_hook"
+          ? "[WARN]"
+          : agent.status === "shell_guard_byok"
+            ? "[BYOK]"
+            : !agent.installed
+              ? "[--]  "
+              : agent.status === "protected"
+                ? "[ON]  "
+                : agent.status === "observing"
+                  ? "[OBS] "
+                  : agent.status === "disabled_in_agent"
+                    ? "[WARN]"
+                    : "[--]  ";
       const installedTag =
         agent.id === "antigravity"
           ? agent.installed
@@ -1039,7 +1100,7 @@ export function formatDoctorReport(report: DoctorReport): string {
             : "not detected"
           : agent.installed
             ? "installed"
-            : "not on PATH";
+            : "not installed";
       lines.push(`  ${tag} ${agent.label} (${installedTag}): ${agent.detail}`);
     }
   }

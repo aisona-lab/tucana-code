@@ -176,7 +176,7 @@ export async function dispatchTucanaCli(
     readonly runUpdateCliImpl?: typeof runUpdateCli;
   },
 ): Promise<void> {
-  const version = options?.version ?? "0.3.3";
+  const version = options?.version ?? "0.3.4";
   const invokeGuardian = options?.runGuardianCliImpl ?? runGuardianCli;
   const invokeLauncher = options?.runLauncherImpl ?? runTucanaLauncher;
   const invokeUpdate = options?.runUpdateCliImpl ?? runUpdateCli;
