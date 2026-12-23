@@ -10,6 +10,8 @@ export * from "./guardian.ts";
 export * from "./hooks.ts";
 export * from "./init.ts";
 export * from "./policy.ts";
+export * from "./policyCli.ts";
+export * from "./ratchet.ts";
 export * from "./system0.ts";
 export * from "./system1.ts";
 export * from "./system1Cli.ts";

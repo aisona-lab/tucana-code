@@ -4,6 +4,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { resolveTucanaHome } from "./budget.ts";
+import {
+  findRuleMetadataInState,
+  isCommandVetoedInState,
+  isPromotionBlockedCommand,
+  readRatchetState,
+  resolveRatchetStatePath,
+  resolveRepoPolicyPath,
+  resolveRepoScope,
+} from "./ratchet.ts";
 import { validatePromotableExactCommand } from "./system0.ts";
 
 export const POLICY_CALIBRATION_SCHEMA_VERSION = "0.1.0" as const;
@@ -66,6 +75,21 @@ export interface LoadedPolicyCalibration {
   readonly autoAllowMin: number;
   readonly autoBlockMax: number;
   readonly approvedRules: ReadonlyArray<ApprovedSystem0Rule>;
+}
+
+export interface LoadEffectivePolicyCalibrationOptions {
+  readonly cwd?: string;
+  readonly policyFilePath?: string;
+  readonly tucanaHome?: string;
+  readonly nowMs?: number;
+}
+
+export interface EffectivePolicyCalibration extends LoadedPolicyCalibration {
+  readonly globalFilePath: string;
+  readonly repoFilePath: string | null;
+  readonly repoKey: string | null;
+  readonly expiredRuleIds: ReadonlyArray<string>;
+  readonly undoneRuleIds: ReadonlyArray<string>;
 }
 
 export interface AppendApprovedSystem0RuleInput {
@@ -340,6 +364,128 @@ export async function loadPolicyCalibration(
 }
 
 /**
+ * Loads effective policy calibration (explicit file, or merged global + per-repo policy),
+ * filtering expired allow rules and undone/vetoed entries via `policy-ratchet-state.json`.
+ * Block always wins over allow, and stricter thresholds win across layers.
+ */
+export async function loadEffectivePolicyCalibration(
+  options?: LoadEffectivePolicyCalibrationOptions,
+): Promise<EffectivePolicyCalibration> {
+  const nowMs = options?.nowMs ?? Date.now();
+  const explicit = options?.policyFilePath?.trim();
+  const explicitPath = explicit && explicit.length > 0 ? explicit : undefined;
+
+  const stateFilePath = resolveRatchetStatePath({
+    ...(explicitPath ? { policyFilePath: explicitPath } : {}),
+    ...(options?.tucanaHome ? { tucanaHome: options.tucanaHome } : {}),
+  });
+  const state = await readRatchetState(stateFilePath);
+
+  const expiredRuleIds: string[] = [];
+  const undoneRuleIds: string[] = [];
+
+  const filterPolicyRules = (
+    policy: LoadedPolicyCalibration,
+    activeRepoKey?: string,
+  ): ApprovedSystem0Rule[] => {
+    const kept: ApprovedSystem0Rule[] = [];
+    for (const rule of policy.approvedRules) {
+      const meta = findRuleMetadataInState(state, rule.id, policy.filePath, activeRepoKey);
+      if (meta?.undone === true) {
+        undoneRuleIds.push(rule.id);
+        continue;
+      }
+      if (rule.action === "allow") {
+        if (meta?.vetoed === true || isCommandVetoedInState(state, rule.command, activeRepoKey)) {
+          continue;
+        }
+        if (meta?.expiresAt) {
+          const expiresEpoch = Date.parse(meta.expiresAt);
+          if (Number.isFinite(expiresEpoch) && expiresEpoch <= nowMs) {
+            expiredRuleIds.push(rule.id);
+            continue;
+          }
+        }
+      }
+      kept.push(rule);
+    }
+    return kept;
+  };
+
+  if (explicitPath) {
+    const explicitPolicy = await loadPolicyCalibration(explicitPath);
+    const filteredRules = filterPolicyRules(explicitPolicy);
+    return {
+      loaded: explicitPolicy.loaded,
+      filePath: explicitPolicy.filePath,
+      globalFilePath: explicitPolicy.filePath,
+      repoFilePath: null,
+      repoKey: null,
+      autoAllowMin: explicitPolicy.autoAllowMin,
+      autoBlockMax: explicitPolicy.autoBlockMax,
+      approvedRules: filteredRules,
+      expiredRuleIds,
+      undoneRuleIds,
+    };
+  }
+
+  const globalPath = options?.tucanaHome
+    ? NodePath.join(resolveTucanaHome(options.tucanaHome), "policy-calibration.json")
+    : resolveDefaultPolicyPath();
+  const repoScope = resolveRepoScope(options?.cwd);
+  const repoPath = resolveRepoPolicyPath(options?.cwd, options?.tucanaHome);
+
+  const [globalPolicy, repoPolicy] = await Promise.all([
+    loadPolicyCalibration(globalPath),
+    loadPolicyCalibration(repoPath),
+  ]);
+
+  const byCommand = new Map<string, ApprovedSystem0Rule>();
+  for (const rule of filterPolicyRules(globalPolicy, repoScope.repoKey)) {
+    byCommand.set(rule.command, rule);
+  }
+  for (const rule of filterPolicyRules(repoPolicy, repoScope.repoKey)) {
+    const existing = byCommand.get(rule.command);
+    if (!existing) {
+      byCommand.set(rule.command, rule);
+      continue;
+    }
+    // Block always wins over allow across global & repo layers.
+    if (existing.action === "block" && rule.action === "allow") {
+      continue;
+    }
+    byCommand.set(rule.command, rule);
+  }
+
+  const loaded = globalPolicy.loaded || repoPolicy.loaded;
+  let autoAllowMin = DEFAULT_AUTO_ALLOW_MIN;
+  let autoBlockMax = DEFAULT_AUTO_BLOCK_MAX;
+  if (globalPolicy.loaded && repoPolicy.loaded) {
+    autoAllowMin = Math.max(globalPolicy.autoAllowMin, repoPolicy.autoAllowMin);
+    autoBlockMax = Math.min(globalPolicy.autoBlockMax, repoPolicy.autoBlockMax);
+  } else if (repoPolicy.loaded) {
+    autoAllowMin = repoPolicy.autoAllowMin;
+    autoBlockMax = repoPolicy.autoBlockMax;
+  } else if (globalPolicy.loaded) {
+    autoAllowMin = globalPolicy.autoAllowMin;
+    autoBlockMax = globalPolicy.autoBlockMax;
+  }
+
+  return {
+    loaded,
+    filePath: repoPolicy.loaded ? repoPolicy.filePath : globalPolicy.filePath,
+    globalFilePath: globalPolicy.filePath,
+    repoFilePath: repoPolicy.filePath,
+    repoKey: repoScope.repoKey,
+    autoAllowMin,
+    autoBlockMax,
+    approvedRules: Array.from(byCommand.values()),
+    expiredRuleIds,
+    undoneRuleIds,
+  };
+}
+
+/**
  * Promotes an exact command to schema-valid `policy-calibration.json` (`0.1.0`,
  * `additionalProperties: false`). Refuses `HARD_BLOCK_RULES` and commands with
  * unquoted redirections, subshells, newlines, pipes, semicolons, backticks, `$()`, or chaining.
@@ -355,6 +501,15 @@ export async function appendApprovedSystem0Rule(
   const validation = validatePromotableExactCommand(input.command);
   if (!validation.ok) {
     throw new Error(validation.reason);
+  }
+
+  if (action === "allow") {
+    const blockCheck = isPromotionBlockedCommand(validation.normalized);
+    if (blockCheck.blocked) {
+      throw new Error(
+        `Refused to promote command blocked by safety ratchet (${blockCheck.category}): ${validation.normalized}`,
+      );
+    }
   }
 
   const explicitPath = input.policyFilePath?.trim();

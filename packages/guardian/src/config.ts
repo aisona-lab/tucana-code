@@ -9,6 +9,8 @@ import type { GuardianProfile } from "./policy.ts";
 
 export type System1RuntimePreference = "auto" | "mlx" | "ollama" | "lmstudio" | "api";
 
+export type CalibrationMode = "auto" | "shadow";
+
 export interface SavedSystem1Config {
   readonly adapter?: JevAdapterKind;
   readonly baseUrl?: string;
@@ -21,6 +23,7 @@ export interface SavedSystem1Config {
 export interface TucanaConfigFile {
   readonly system0?: "active" | "dry-run";
   readonly profile?: GuardianProfile;
+  readonly calibration_mode?: CalibrationMode;
   readonly onboardingCompleted?: boolean;
   readonly language?: "es" | "en";
   readonly system1?: SavedSystem1Config;
@@ -116,8 +119,14 @@ export async function readTucanaConfig(configFilePath?: string): Promise<TucanaC
     return {};
   }
   const system1 = normalizeSavedSystem1(parsed.system1);
+  const { calibration_mode: rawCalibrationMode, ...restParsed } = parsed;
+  const calibrationMode: CalibrationMode | undefined =
+    rawCalibrationMode === "auto" || rawCalibrationMode === "shadow"
+      ? rawCalibrationMode
+      : undefined;
   const config: TucanaConfigFile = {
-    ...parsed,
+    ...restParsed,
+    ...(calibrationMode ? { calibration_mode: calibrationMode } : {}),
     ...(system1 ? { system1 } : {}),
   };
   try {
@@ -194,13 +203,14 @@ export async function updateTucanaSystem1Config(
 }
 
 /**
- * Atomically persists `system0`, `profile`, `onboardingCompleted`, and/or `language`
- * to `~/.tucana-code/config.json` while preserving unrelated keys.
+ * Atomically persists `system0`, `profile`, `calibration_mode`, `onboardingCompleted`,
+ * and/or `language` to `~/.tucana-code/config.json` while preserving unrelated keys.
  */
 export async function updateTucanaModeConfig(
   patch: {
     readonly system0?: "active" | "dry-run";
     readonly profile?: GuardianProfile;
+    readonly calibration_mode?: CalibrationMode;
     readonly onboardingCompleted?: boolean;
     readonly language?: "es" | "en";
   },
@@ -212,6 +222,7 @@ export async function updateTucanaModeConfig(
     ...existing,
     ...(patch.system0 !== undefined ? { system0: patch.system0 } : {}),
     ...(patch.profile !== undefined ? { profile: patch.profile } : {}),
+    ...(patch.calibration_mode !== undefined ? { calibration_mode: patch.calibration_mode } : {}),
     ...(patch.onboardingCompleted !== undefined
       ? { onboardingCompleted: patch.onboardingCompleted }
       : {}),

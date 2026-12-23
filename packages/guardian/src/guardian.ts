@@ -15,7 +15,7 @@ import {
   type LocalCurrency,
 } from "./budget.ts";
 import { readTucanaConfigCached } from "./config.ts";
-import { loadPolicyCalibration, type GuardianProfile } from "./policy.ts";
+import { loadEffectivePolicyCalibration, type GuardianProfile } from "./policy.ts";
 import { evaluateSystem0Command } from "./system0.ts";
 import { evaluateSystem1Command, type System1Config } from "./system1.ts";
 import { appendChainedDecisionTraceJsonl } from "./traceLedger.ts";
@@ -139,7 +139,10 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
     input.language ?? (savedConfig?.language === "es" ? "es" : "en");
   const traceFilePath = input.traceFilePath ?? resolveDefaultTracePath();
   const budgetFilePath = input.budgetFilePath ?? resolveDefaultBudgetPath();
-  const policy = await loadPolicyCalibration(input.policyFilePath);
+  const policy = await loadEffectivePolicyCalibration({
+    ...(input.cwd ? { cwd: input.cwd } : {}),
+    ...(input.policyFilePath ? { policyFilePath: input.policyFilePath } : {}),
+  });
   const timestamp = new Date().toISOString();
 
   const budget = await checkKillSwitch({

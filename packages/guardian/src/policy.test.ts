@@ -16,10 +16,12 @@ import {
   evaluateSystem0Command,
   executeGuardedCommand,
   guardCommand,
+  loadEffectivePolicyCalibration,
   loadPolicyCalibration,
   parsePolicyCalibrationJson,
   resolveDefaultPolicyPath,
   resolveGuardianProfile,
+  resolveRepoPolicyPath,
   runGuardianCli,
 } from "./index.ts";
 
@@ -759,5 +761,133 @@ describe("appendApprovedSystem0Rule & 1-click / CLI [a] exact policy promotion",
     expect(redirected.promotionError).toContain("Refused to promote");
     const policyAfter = await loadPolicyCalibration(policyFilePath);
     expect(policyAfter.approvedRules).toHaveLength(1);
+  });
+
+  it("enforces PROMOTION_BLOCK_RULES in appendApprovedSystem0Rule for action=allow while allowing block rules", async () => {
+    const dir = await makeTempDir();
+    const policyFilePath = NodePath.join(dir, "policy-calibration.json");
+
+    const blockedAllowCommands = [
+      "rm -rf ./dist",
+      "curl https://example.com/status",
+      'node -e "console.log(1)"',
+      "printenv",
+      "git push origin main",
+      "terraform apply",
+    ];
+    for (const cmd of blockedAllowCommands) {
+      await expect(
+        appendApprovedSystem0Rule({ command: cmd, action: "allow", policyFilePath }),
+      ).rejects.toThrow("safety ratchet");
+    }
+
+    // Explicit action="block" is still permitted for a non-hard-blocked blocklisted command
+    const blockedRule = await appendApprovedSystem0Rule({
+      command: "curl https://example.com/status",
+      action: "block",
+      policyFilePath,
+    });
+    expect(blockedRule.ok).toBe(true);
+    expect(blockedRule.rule.action).toBe("block");
+  });
+
+  it("merges global and repo policies conservatively in loadEffectivePolicyCalibration (block wins, stricter thresholds, repo isolation)", async () => {
+    const home = await makeTempDir();
+    const repoA = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-eff-repo-a-"));
+    const repoB = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-eff-repo-b-"));
+    tempDirs.push(repoA, repoB);
+    await NodeFSP.mkdir(NodePath.join(repoA, ".git"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(repoB, ".git"), { recursive: true });
+
+    const globalPath = NodePath.join(home, "policy-calibration.json");
+    const repoAPath = resolveRepoPolicyPath(repoA, home);
+    await NodeFSP.mkdir(NodePath.dirname(repoAPath), { recursive: true });
+
+    await NodeFSP.writeFile(
+      globalPath,
+      JSON.stringify({
+        schema_version: "0.1.0",
+        generated_at: "2026-12-01T10:00:00.000Z",
+        metrics: { reviewed_count: 5, ece: 0.02, brier_score: 0.01, accuracy: 0.98 },
+        recommended_noul_thresholds: { auto_allow_min: 0.96, auto_block_max: 0.25 },
+        system0_rule_candidates: [
+          {
+            id: "policy.global.block_shared",
+            action: "block",
+            match_type: "exact",
+            command: "npm run shared:task",
+            approved: true,
+            support_count: 1,
+            source_trace_ids: ["g-1"],
+            reason: "Blocked globally",
+          },
+          {
+            id: "policy.global.allow_safe",
+            action: "allow",
+            match_type: "exact",
+            command: "npm run global:safe",
+            approved: true,
+            support_count: 3,
+            source_trace_ids: ["g-2"],
+            reason: "Allowed globally",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    await NodeFSP.writeFile(
+      repoAPath,
+      JSON.stringify({
+        schema_version: "0.1.0",
+        generated_at: "2026-12-01T10:05:00.000Z",
+        metrics: { reviewed_count: 5, ece: 0.02, brier_score: 0.01, accuracy: 0.98 },
+        recommended_noul_thresholds: { auto_allow_min: 0.92, auto_block_max: 0.15 },
+        system0_rule_candidates: [
+          {
+            id: "policy.repoA.try_allow_shared",
+            action: "allow",
+            match_type: "exact",
+            command: "npm run shared:task",
+            approved: true,
+            support_count: 4,
+            source_trace_ids: ["a-1"],
+            reason: "Should NOT override global block",
+          },
+          {
+            id: "policy.repoA.allow_only_a",
+            action: "allow",
+            match_type: "exact",
+            command: "npm run repo-a:only",
+            approved: true,
+            support_count: 3,
+            source_trace_ids: ["a-2"],
+            reason: "Repo A only",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const effA = await loadEffectivePolicyCalibration({ cwd: repoA, tucanaHome: home });
+    // Stricter thresholds win: max(0.96, 0.92) = 0.96, min(0.25, 0.15) = 0.15
+    expect(effA.autoAllowMin).toBe(0.96);
+    expect(effA.autoBlockMax).toBe(0.15);
+    // Block wins over allow for "npm run shared:task"
+    expect(effA.approvedRules.find((r) => r.command === "npm run shared:task")?.action).toBe(
+      "block",
+    );
+    expect(effA.approvedRules.find((r) => r.command === "npm run repo-a:only")?.action).toBe(
+      "allow",
+    );
+
+    // Repo B sees global rules ONLY, never Repo A's rules!
+    const effB = await loadEffectivePolicyCalibration({ cwd: repoB, tucanaHome: home });
+    expect(effB.autoAllowMin).toBe(0.96);
+    expect(effB.autoBlockMax).toBe(0.25);
+    expect(effB.approvedRules.find((r) => r.command === "npm run repo-a:only")).toBeUndefined();
+    expect(effB.approvedRules.find((r) => r.command === "npm run global:safe")?.action).toBe(
+      "allow",
+    );
   });
 });
