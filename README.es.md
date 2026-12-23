@@ -36,6 +36,9 @@ tucana-code
 
 *(Instalación alternativa: `curl -fsSL https://raw.githubusercontent.com/aisona-lab/tucana-code/main/install.sh | bash`)*
 
+- **Cómo se conecta:** Ejecuta `tucana-code init --auto` **una sola vez**. Tucana se conecta automáticamente por hooks nativos a **Antigravity App, Claude Code, Codex CLI y Gemini CLI** — sigues usando tus agentes igual que siempre (sin envolver comandos a mano). Para terminal libre o **xAI Grok**, puedes usar `tucana-code run -- <cmd>`.
+- **Precio y planes:** Tucana Code es **100% gratis y MIT** (sin suscripción ni cuenta de Tucana). Funciona tanto con **tu suscripción actual** (Antigravity, Claude Pro, ChatGPT Plus — *Modo Suscripción*) como con **API keys de pago por uso** (*Topes de gasto API*).
+
 ---
 
 ## Por qué Tucana

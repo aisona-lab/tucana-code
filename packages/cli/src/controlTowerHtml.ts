@@ -771,7 +771,7 @@ export function renderStandaloneControlTowerHtml(): string {
         <div>
           <div class="brand-title-row">
             <h1>Tucana Code</h1>
-            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.4</button>
+            <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.4.0</button>
           </div>
           <div class="muted" id="brand-tagline">Safe Turbo mode that learns your repo across Antigravity, Claude, Codex, Gemini &amp; Grok</div>
         </div>

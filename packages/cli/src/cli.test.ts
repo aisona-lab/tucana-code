@@ -267,7 +267,7 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('class="theme-icon"');
     expect(html).toContain('class="flag-icon"');
-    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.4</button>');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.4.0</button>');
     expect(html).toContain(
       'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
     );
@@ -702,7 +702,7 @@ describe("packages/cli dispatch and browser launcher", () => {
     expect(html).toContain('data-theme-switch="space"');
     expect(html).toContain('data-lang-switch="en"');
     expect(html).toContain('data-lang-switch="es"');
-    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.3.4</button>');
+    expect(html).toContain('id="app-version-pill" title="Check for updates">v0.4.0</button>');
     expect(html).toContain(
       'id="wiz-subtitle">Protect Antigravity App and terminal CLIs while tracking saved tokens &amp; shadow API value.</p>',
     );

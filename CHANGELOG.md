@@ -3,6 +3,25 @@
 All notable changes to **Tucana Code** (`tucana-code` / `@tucana/guardian`) are documented in this file.
 Shared `schemas/*` and `@tucana/jev-core` bridge contracts remain at schema `v0.1.0` (`7/7` parity with `tucana-lab`).
 
+## [0.4.0] - 2026-12-23
+
+### Added
+- **Headless Asymmetric Safety Ratchet (`ratchet.ts`, `policyCli.ts`, `policy.ts`, `config.ts`):**
+  - Pure TypeScript per-repo safety ratchet with 3-approval or 1-click `Always Allow` exact promotion, 5-category permanent non-promotion blocklist, immediate Deny veto and revocation, 30-day TTL sidecar state (`policy-ratchet-state.json`), 20-snapshot Undo/Rollback, tighten-only Noul thresholds with explicit `[Apply]` relaxation gate, and Enterprise `calibration_mode: "shadow"`.
+  - Byte-for-byte cross-language parity with `tucana-lab` (`--ratchet asymmetric`) and `tucana-code policy status|calibrate|undo|rollback`.
+- **Implicit `force_ask` Feedback Capture (`hookCore.ts`, `hooks.ts`, `friendlyCli.ts`, `cli.ts`, `standaloneServer.ts`):**
+  - Automatically appends (`O_APPEND`) human `force_ask` / `ask`, interactive TTY, and Control Tower resolutions into `feedback.jsonl` without mutating `decision-trace.jsonl`, triggering headless recalibration.
+- **Control Tower Policy API & 1-Click Undo UI (`standaloneServer.ts`, `controlTowerHtml.ts`):**
+  - Added `/api/tucana/policy/*` endpoints and learned-rules Undo/Rollback/Apply controls in Control Tower (`http://127.0.0.1:5733`), plus `tucanaHome` forwarding on `/api/tucana/try`.
+- **Trust & Defense-in-Depth Docs (`SECURITY.md`, `NOTICE`, `docs/srt-integration.md`):**
+  - Published zero-telemetry security disclosure, MIT attribution notices, and Anthropic `srt` integration guide.
+
+### Fixed & Improved
+- **Safe Read-Only System 0 Rules & Release Notes Cleanup (`system0.ts`, `releaseUpdater.ts`):**
+  - Added safe read-only rules (`node --check`, `bash -n`, `diff`, `tree`, safe `echo` in `&&` chains) while keeping `benchmarks/v0.2/tasks.json` untouched, and stripped HTML comments from rendered GitHub release notes.
+- **Simplified Safe Turbo Positioning (`README.md`, `README.es.md`, `packages/cli/README.md`, `packages/cli/package.json`, `dispatch.ts`, `controlTowerHtml.ts`):**
+  - Removed the giant README banner and stale `v0.3` headers, introduced the minimalist logo + seatbelt/traffic-light explanation, clarified free/MIT native-hook setup vs. optional CLI wrapper (`tucana-code run`), and documented `Tucana Lab` and `Tucana Zeta` (in development).
+
 ## [0.3.4] - 2026-12-20
 
 ### Fixed & Hardened

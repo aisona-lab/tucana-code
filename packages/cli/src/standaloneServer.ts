@@ -72,7 +72,7 @@ import {
 
 export const DEFAULT_WEB_PORT = 5733;
 const DEFAULT_RUNTIME_PROBE_TTL_MS = 15_000;
-const FALLBACK_SERVER_VERSION = "0.3.4";
+const FALLBACK_SERVER_VERSION = "0.4.0";
 
 export interface StandaloneServerOptions {
   readonly port?: number;
