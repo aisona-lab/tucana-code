@@ -6,7 +6,7 @@ export function renderStandaloneControlTowerHtml(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tucana Code - Local Safety &amp; Spend Control Tower</title>
+  <title>Tucana Code - Safe Turbo Mode &amp; Control Tower</title>
   <style>
     :root, :root[data-theme="light"] {
       color-scheme: light;
@@ -773,7 +773,7 @@ export function renderStandaloneControlTowerHtml(): string {
             <h1>Tucana Code</h1>
             <button type="button" class="badge version-pill" id="app-version-pill" title="Check for updates">v0.3.4</button>
           </div>
-          <div class="muted" id="brand-tagline">Safety shield &amp; token saver for Antigravity, Claude, Codex, Gemini &amp; Grok</div>
+          <div class="muted" id="brand-tagline">Safe Turbo mode that learns your repo across Antigravity, Claude, Codex, Gemini &amp; Grok</div>
         </div>
       </div>
 
@@ -1195,7 +1195,7 @@ export function renderStandaloneControlTowerHtml(): string {
         updateSuccessToast: "Updated Control Tower to",
         copyBtn: "Copy",
         copiedBtn: "Copied ✓",
-        tagline: "Safety shield & token saver for Antigravity, Claude, Codex, Gemini & Grok",
+        tagline: "Safe Turbo mode that learns your repo across Antigravity, Claude, Codex, Gemini & Grok",
         langGroupLabel: "Language",
         themeGroupLabel: "Theme",
         themeLightTitle: "Tucana Light (Paper)",
@@ -1351,7 +1351,7 @@ export function renderStandaloneControlTowerHtml(): string {
         updateSuccessToast: "Control Tower actualizado a",
         copyBtn: "Copiar",
         copiedBtn: "Copiado ✓",
-        tagline: "Escudo de seguridad y ahorro de tokens para Antigravity, Claude, Codex, Gemini y Grok",
+        tagline: "Modo Turbo seguro que aprende tu repo en Antigravity, Claude, Codex, Gemini y Grok",
         langGroupLabel: "Idioma",
         themeGroupLabel: "Tema",
         themeLightTitle: "Tucana Light (Papel)",

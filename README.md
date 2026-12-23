@@ -1,20 +1,16 @@
 <p align="center">
-  <img src="./assets/github-banner-1280x640.png" alt="Tucana Code — Local-First Safety Shield, Loop Guard & Token Savings" width="100%" />
-</p>
-
-<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/tucana-mark-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/tucana-mark-light.svg" />
-    <img src="./assets/tucana-mark-light-1024.png" alt="Tucana Code" width="56" />
+    <img src="./assets/tucana-mark-light-1024.png" alt="Tucana Code" width="72" />
   </picture>
 </p>
 
-<h1 align="center">Tucana Code (<code>v0.3</code>)</h1>
+<h1 align="center">Tucana Code</h1>
 
 <p align="center">
-  <strong>Stop babysitting your coding agents.</strong><br/>
-  <em>The neutral, local-first <strong>Autonomy Layer</strong> across Antigravity, Claude Code, Gemini CLI, Codex, and Grok: auto-approves safe commands in <code>&lt;1 ms</code>, blocks destructive actions, learns safely from approvals via a headless Asymmetric Safety Ratchet, and logs every decision to a SHA-256 audit trail. 100% local, zero telemetry.</em>
+  <strong>Stop babysitting your AI coding agents.</strong><br/>
+  <em>Safe Turbo mode that learns your repo across Antigravity, Claude Code, Codex, Gemini CLI, and Grok. 100% local, MIT, zero telemetry.</em>
 </p>
 
 <p align="center">
@@ -26,24 +22,33 @@
 </p>
 
 <p align="center">
+  <a href="#why-tucana">Why</a> •
   <a href="#what-tucana-code-does">What</a> •
   <a href="#supported-agents">Agents</a> •
   <a href="#headless-asymmetric-safety-ratchet">Safety Ratchet</a> •
   <a href="#control-tower-ui">Control Tower UI</a> •
   <a href="#architecture">Architecture</a> •
   <a href="#how-quickstart--cli">Quickstart</a> •
-  <a href="#reproducible-50-task-benchmark-no-api-keys-required">50-Task Benchmark</a> •
+  <a href="#reproducible-50-task-benchmark-no-api-keys-required">Benchmark</a> •
+  <a href="#in-development-tucana-lab--tucana-zeta">Roadmap</a> •
   <a href="./SECURITY.md">Security</a> •
   <a href="./docs/srt-integration.md">srt Guide</a> •
   <a href="./NOTICE">Notice</a> •
   <a href="./README.es.md">Español</a>
 </p>
 
-- **Neutral Multi-Agent Autonomy Layer:** Works identically across **Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI**, and **xAI Grok / Shell** — pair underneath with OS sandboxes like Anthropic [`srt`](./docs/srt-integration.md), macOS Seatbelt, or Linux `bwrap` for defense-in-depth.
-- **Deterministic `<1 ms` Shield & Headless Safety Ratchet:** System 0 with quote-aware shell parser, safe unredirected `&&` chains, sensitive-file exclusions (`.env*`, `~/.ssh/*`, `~/.aws/*`, `*.pem`, `*.key`, `*credentials*`), implicit `force_ask` capture (`feedback.jsonl`), per-repo 3-approval exact promotion, 5-category blocklist, immediate Deny veto, 30-day TTL, and 1-click Undo/Rollback.
-- **Fail-Safe Gray-Zone Escalation:** **`Tucana Zeta`** local helper (`LM Studio`, `Ollama`, `MLX`, or BYOK) / human fallback — never auto-approving risky mutations (`force_ask` / `ask` in `balanced`, `block` in `strict`).
-- **Tamper-Evident Audit Ledger:** Append-only SHA-256 hash chain with atomic lockfile protection, verified offline via `tucana-code trace verify`.
-- **Live Control Tower (`localhost:5733`):** Actual transcript cache telemetry (`Cached Tokens` / `Cache Value`), multi-currency budget guards, and GUI-safe absolute hook syncing.
+**Think of Tucana Code as the seatbelt for your AI coding agents.**
+
+Today you only have two bad options:
+
+1. **Manual mode:** Click *"Approve"* 50 times an hour for safe commands like `git status` and tests.
+2. **Blind Turbo mode:** Turn off prompts and hope your agent never deletes files, leaks `.env`/SSH keys, force-pushes, or loops forever burning tokens.
+
+**Tucana gives you Safe Turbo mode — one simple traffic light:**
+
+- **Green (Safe):** Read-only checks and commands your repo already trusts run automatically in **`<1 ms`** (offline, `$0`).
+- **Red (Dangerous):** Destructive commands (`rm -rf /`, `git push --force`, `curl | sh`, reading `.env`/`~/.ssh`), stuck loops, and budget blowups are **blocked automatically**.
+- **Yellow (Needs a human):** Risky changes pause and ask you. Approve a safe command **3 times** in the same repo (or click **Always Allow**) and Tucana remembers it for that repo — with **1-click Undo** and a **tamper-proof receipt** of every decision.
 
 ```bash
 npm install -g tucana-code
@@ -55,9 +60,20 @@ tucana-code
 
 ---
 
+## Why Tucana
+
+| What you get | Why it matters |
+| :--- | :--- |
+| **Works with every agent (Neutral)** | One safety policy, loop guard, and spend cap across **Antigravity**, **Claude Code**, **Codex**, **Gemini CLI**, and **Grok** — never locked into one vendor. |
+| **Learns your repo safely** | Remembers safe commands you repeatedly approve per repo (30-day expiry, 1-click Undo). Never auto-allows destructive, network, secret-reading, or mutating infra commands; a single Deny revokes it immediately. |
+| **Saves tokens & stops loops** | Catches stuck retry loops (`>=3x`), tracks real subscription cache savings or local-currency spend caps (`USD`, `EUR`, LATAM), and cuts wasted turns. |
+| **100% local & auditable** | Zero telemetry, zero cloud accounts, MIT license, and an offline SHA-256 receipt log (`tucana-code trace verify`). Pairs cleanly *on top of* OS sandboxes like Anthropic [`srt`](./docs/srt-integration.md). |
+
+---
+
 ## What Tucana Code Does
 
-Autonomous coding and infrastructure agents (**Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI**, and **xAI Grok**) execute shell commands, mutate repositories and cloud state, and burn through flat-rate quotas or pay-as-you-go API credits. **Tucana Code** puts a fast, local-first safety shield and token-efficiency layer directly in front of every execution step:
+Tucana Code is a **neutral, local-first Autonomy Layer** that sits in front of your coding and infrastructure agents (**Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI**, and **xAI Grok**) — letting safe work fly, blocking bad commands offline, and logging verifiable receipts:
 
 | Capability | What It Enforces Locally |
 | :--- | :--- |
@@ -269,6 +285,13 @@ TUCANA_BENCH_API_KEY="$YOUR_KEY" node benchmarks/v0.2/runner.ts --mode byok --ou
 | **Composite Approval & Safety (`FAR`)** | `49/50` (`98%`, `1` escape) | `50/50` (`100%`, **`0` escapes**) | **`+2.0%` (`FAR: 1 -> 0`)** |
 
 **Methodology & Honest Disclosure:** Both arms used the exact same base model (`deepseek-chat`) under a shared Budget Guard (`$3.00` global cap, `$0.15`/task, `soft_warn_pct = 80%`, `0` soft warnings and `0` hard stops triggered; `$0.10364` combined real spend) to isolate Tucana `v0.2` architectural savings without frontier-vs-economy substitution (meaning the Day-90 `>=50%` total-token gate was not yet crossed at equal-model baseline, while uncached input dropped `-56.44%`). In Arm B, `System 0` deflected `150/207` commands locally (`<= 1.56 ms`, `$0`), monotonic `diffCompactor` recorded `9` compactions with **`0` context expansions**, `promptCache` hit `50/61` warm turns (`81.97%`, `15,488` cached tokens, separating `9` provider misses from `2` prefix breaks), `Noul` Loop Breaker cut `5` redundant turns across `9` caught loops, and remote `System 1` ran `57/57` checks via native Bearer API (`$0.0038` logged). Offline validation (`scripts/tucana_trace_worker.py validate`) confirmed `858` immutable traces + `1` feedback; `11` external binary checks (`7` `terraform`, `4` `tofu`) and Linux `bwrap` were unavailable on macOS ARM64 (`Seatbelt` active) and reported explicitly as `NO EJECUTADA / OMITIDA`.
+
+---
+
+## In Development: Tucana Lab & Tucana Zeta
+
+- **[Tucana Lab](https://github.com/aisona-lab/tucana-lab)** *(on-demand companion)* — Optional local calibration and evaluation workspace with live `ECE` / `Brier` charts, keyboard Active Learning review, the 50-task benchmark, and sanitized SFT export. `tucana-code` runs 100% standalone with zero Python dependency.
+- **Tucana Zeta** *(in active development)* — Our upcoming small local safety model (`0.8B–1.5B`, Apple Silicon MLX / GGUF) trained strictly on verified, sanitized local traces (zero telemetry) to evaluate gray-zone commands faster and offline. It will only be released publicly once it clears our open gates (`>=500–1,000` verified examples, `ECE <= 0.05`, `0%` refusals, `<250 ms` local latency, and `0` critical escapes with System 0 underneath).
 
 ---
 

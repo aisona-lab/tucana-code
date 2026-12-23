@@ -26,7 +26,7 @@ const GUARDIAN_GROUPS = new Set([
 
 export function printTopLevelHelp(version: string): void {
   process.stdout.write(`Tucana Code CLI v${version} (trace-schema v${DECISION_TRACE_SCHEMA_VERSION})
-Safety shield & spend cap for Antigravity, Claude, Codex, Gemini & Grok (zero telemetry).
+Safe Turbo mode that learns your repo across Antigravity, Claude, Codex, Gemini & Grok (local-first, zero telemetry).
 
 Everyday Quickstart:
   tucana-code                         Open the Control Tower UI (http://127.0.0.1:5733)
