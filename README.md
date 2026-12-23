@@ -14,12 +14,12 @@
 
 <p align="center">
   <strong>Stop babysitting your coding agents.</strong><br/>
-  <em>The local-first control plane that auto-approves safe commands in <code>&lt;1 ms</code>, blocks destructive actions, and logs every decision to a SHA-256 audit trail — for Antigravity, Claude Code, Gemini CLI, Codex, and Grok. 100% local, zero telemetry.</em>
+  <em>The neutral, local-first <strong>Autonomy Layer</strong> across Antigravity, Claude Code, Gemini CLI, Codex, and Grok: auto-approves safe commands in <code>&lt;1 ms</code>, blocks destructive actions, learns safely from approvals via a headless Asymmetric Safety Ratchet, and logs every decision to a SHA-256 audit trail. 100% local, zero telemetry.</em>
 </p>
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License: MIT" /></a>
-  <a href="#zero-telemetry--mit-sovereignty"><img src="https://img.shields.io/badge/Telemetry-Zero-1D8A5B?style=flat-square" alt="Zero Telemetry" /></a>
+  <a href="./SECURITY.md"><img src="https://img.shields.io/badge/Telemetry-Zero-1D8A5B?style=flat-square" alt="Zero Telemetry" /></a>
   <img src="https://img.shields.io/badge/Node-%3E%3D22.16.0-131C2E?style=flat-square" alt="Node >= 22.16.0" />
   <img src="https://img.shields.io/badge/System%200-%3C1%20ms%20Offline-E5C56B?style=flat-square" alt="System 0 <1ms Offline" />
   <a href="https://github.com/aisona-lab/tucana-lab"><img src="https://img.shields.io/badge/Companion-Tucana%20Lab-6A93B8?style=flat-square" alt="Tucana Lab" /></a>
@@ -28,15 +28,20 @@
 <p align="center">
   <a href="#what-tucana-code-does">What</a> •
   <a href="#supported-agents">Agents</a> •
+  <a href="#headless-asymmetric-safety-ratchet">Safety Ratchet</a> •
   <a href="#control-tower-ui">Control Tower UI</a> •
   <a href="#architecture">Architecture</a> •
   <a href="#how-quickstart--cli">Quickstart</a> •
   <a href="#reproducible-50-task-benchmark-no-api-keys-required">50-Task Benchmark</a> •
+  <a href="./SECURITY.md">Security</a> •
+  <a href="./docs/srt-integration.md">srt Guide</a> •
+  <a href="./NOTICE">Notice</a> •
   <a href="./README.es.md">Español</a>
 </p>
 
-- **Deterministic `<1 ms` Shield:** System 0 with quote-aware shell parser, safe unredirected `&&` chains, sensitive-file read exclusions (`.env*`, `~/.ssh/*`, `~/.aws/*`, `*.pem`, `*.key`, `*credentials*`), and 1-click `Always Allow` promotion (`policy-calibration.json`).
-- **Fail-Safe Gray-Zone Escalation:** **`Tucana Zeta`** local helper (`LM Studio`, `Ollama`, `MLX`, or BYOK) / human fallback — never auto-approving risky mutations.
+- **Neutral Multi-Agent Autonomy Layer:** Works identically across **Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI**, and **xAI Grok / Shell** — pair underneath with OS sandboxes like Anthropic [`srt`](./docs/srt-integration.md), macOS Seatbelt, or Linux `bwrap` for defense-in-depth.
+- **Deterministic `<1 ms` Shield & Headless Safety Ratchet:** System 0 with quote-aware shell parser, safe unredirected `&&` chains, sensitive-file exclusions (`.env*`, `~/.ssh/*`, `~/.aws/*`, `*.pem`, `*.key`, `*credentials*`), implicit `force_ask` capture (`feedback.jsonl`), per-repo 3-approval exact promotion, 5-category blocklist, immediate Deny veto, 30-day TTL, and 1-click Undo/Rollback.
+- **Fail-Safe Gray-Zone Escalation:** **`Tucana Zeta`** local helper (`LM Studio`, `Ollama`, `MLX`, or BYOK) / human fallback — never auto-approving risky mutations (`force_ask` / `ask` in `balanced`, `block` in `strict`).
 - **Tamper-Evident Audit Ledger:** Append-only SHA-256 hash chain with atomic lockfile protection, verified offline via `tucana-code trace verify`.
 - **Live Control Tower (`localhost:5733`):** Actual transcript cache telemetry (`Cached Tokens` / `Cache Value`), multi-currency budget guards, and GUI-safe absolute hook syncing.
 
@@ -63,8 +68,31 @@ Autonomous coding and infrastructure agents (**Antigravity App**, **Claude Code*
 | **Fail-Safe Gray-Zone Helper (`Tucana Zeta`)** | Evaluates gray-zone commands via **MLX** (Apple Silicon, RAM-checked), **Ollama**, **LM Studio**, or native OpenAI-compatible BYOK endpoints (`xAI Grok` / DeepSeek), with branded **`Tucana Zeta`** fail-safe escalation when offline and a strict post-verdict clamp so sensitive mutations (`terraform apply/destroy`, `tofu apply/destroy`, `helm install/upgrade/rollback/uninstall`, `.env*`, `kubectl apply/delete`, `git push`, `git reset --hard`, `rm -r`, `chmod/chown`, `docker rm/prune`, `ssh/scp`, mutating `curl`) **never** auto-allow (`escalate` in `balanced`, `block` in `strict`). |
 | **Prompt Cache & Diff Compaction** | `PromptCacheTracker` + `buildCanonicalPromptContext` stabilize prefix hashes (`staticPrefix` vs `dynamicTail`); `compactDiffContext` monotonically compresses older turns into bounded git diff hunks and deduplicated verifier errors with zero context expansions. |
 | **`Choice` Task Router & Verifiers** | Deterministic complexity classification (`local`, `economy`, `frontier`) defaulting strictly to `single_agent` (`orchestrator_worker` only for `>=2` disjoint subtasks), paired with `System 0`-gated objective verifiers (`test`, `typecheck`, `lint`, `build`, `terraform_validate`, `json_schema`). Missing binaries report `skipped_missing_tool` explicitly. |
-| **OS Sandboxing & Private P2P Mesh** | Generates **Apple Seatbelt (`sandbox-exec` SBPL)** profiles on macOS and **Bubblewrap (`bwrap`)** namespaces on Linux. `TucanaMeshHub` + `TucanaNodeAgent` dispatch workloads across your own hardware using HMAC-SHA256 over loopback, Tailscale/Headscale CGNAT (`100.64.0.0/10`), and RFC1918 private IPs only. |
-| **Zero Telemetry & MIT** | Pure local execution with zero analytics SDKs, zero accounts, and zero outbound beacons. Licensed under [MIT](./LICENSE). |
+| **OS Sandboxing & Defense-in-Depth** | Generates **Apple Seatbelt (`sandbox-exec` SBPL)** profiles on macOS and **Bubblewrap (`bwrap`)** namespaces on Linux, and complements kernel/egress sandboxes like Anthropic [`srt`](./docs/srt-integration.md) cleanly. `TucanaMeshHub` + `TucanaNodeAgent` dispatch workloads across your own hardware using HMAC-SHA256 over loopback, Tailscale/Headscale CGNAT (`100.64.0.0/10`), and RFC1918 private IPs only. |
+| **Headless Asymmetric Safety Ratchet** | Captures implicit `force_ask` / `ask` approvals and denials into `feedback.jsonl`, promotes safe exact commands per repository after 3 approvals (or 1-click `Always Allow`) with a 30-day TTL, permanently blocks 5 dangerous categories from promotion, applies immediate Deny veto & revocation, and supports 1-click Undo/Rollback and Enterprise `shadow` mode. |
+| **Zero Telemetry & MIT** | Pure local execution with zero analytics SDKs, zero accounts, and zero outbound beacons ([`SECURITY.md`](./SECURITY.md)). Licensed under [MIT](./LICENSE) ([`NOTICE`](./NOTICE)). |
+
+---
+
+## Headless Asymmetric Safety Ratchet
+
+Tucana Code eliminates repetitive prompts without ever silently relaxing security:
+
+- **Implicit `force_ask` Capture (`feedback.jsonl`):** Every human decision on `force_ask` / `ask` escalations — plus interactive `tucana-code run` prompts, Control Tower `Approve` / `Override` / `Always Allow` reviews, and `tucana-code feedback add` — appends (`O_APPEND`) to `~/.tucana-code/traces/feedback.jsonl` (`schema_version: "0.1.0"`), leaving `decision-trace.jsonl` strictly immutable.
+- **Per-Repo 3-Approval Exact Promotion:** Clean atomic commands promote after **3 approvals** within the same `.git` repository (`~/.tucana-code/policies/repos/<repoKey>/policy-calibration.json`) or via 1-click **`Always Allow`** (`Permitir siempre` / `[a]`). Approvals in Repo A never leak into Repo B.
+- **5-Category Permanent Non-Promotion Blocklist:** Commands matching `destructive_fs_or_privilege`, `network_or_remote_exec`, `shell_injection_or_inline_eval`, `secrets_or_env_exposure`, or `mutating_git_infra_or_db` can **never** be promoted to exact `allow`.
+- **Immediate Deny Veto & Revocation:** A single denial immediately emits an exact `block` rule (conflicts always resolve `block > allow`) and revokes any previously promoted `allow` rule for that command.
+- **30-Day TTL & 1-Click Undo / Rollback:** Promoted `allow` rules expire after **30 days** by default (lifecycle metadata lives in sidecar `policy-ratchet-state.json` so `policy-calibration.json` stays strictly `0.1.0` schema-valid), and up to 20 snapshots support instant Undo/Rollback.
+- **Tighten-Only Thresholds & Enterprise `shadow` Mode:** Automatic runs only tighten Noul thresholds; threshold relaxation requires `>= 50` clean samples, `ECE <= 0.04`, and `0` false positives with explicit confirmation (`apply-thresholds` / `--allow-relax`). Setting `calibration_mode: "shadow"` writes candidates to `policy-calibration.shadow.json` without touching active policies.
+
+```bash
+tucana-code policy status              # Inspect active repo policy, TTLs, shadow file & pending suggestions
+tucana-code policy calibrate           # Run headless Asymmetric Safety Ratchet (add --shadow for dry candidate)
+tucana-code policy undo --command "npm run build"
+tucana-code policy rollback            # Restore prior snapshot atomically
+```
+
+> **Defense in Depth with Anthropic `srt`:** Pair Tucana Code's Autonomy Layer with kernel-level Bash filesystem/network isolation (`@anthropic-ai/sandbox-runtime`) via [`docs/srt-integration.md`](./docs/srt-integration.md).
 
 ---
 
@@ -193,6 +221,12 @@ tucana-code budget set --billing-mode subscription --currency EUR --subscription
 tucana-code budget status --currency MXN --thread-id session-1
 tucana-code trace summary --currency EUR
 
+# Headless Asymmetric Safety Ratchet (per-repo policies, 30d TTL, undo/rollback, Enterprise shadow mode)
+tucana-code policy status
+tucana-code policy calibrate --shadow
+tucana-code policy undo --command "npm run build"
+tucana-code policy rollback
+
 # OS sandbox planning / execution & private P2P mesh
 tucana-code sandbox status
 tucana-code sandbox plan --mode enforce -- git status
@@ -256,5 +290,5 @@ node scripts/verify-contract-parity.mjs
 
 <p align="center" id="zero-telemetry--mit-sovereignty">
   <strong>Zero Telemetry · MIT License · Local-First Sovereignty</strong><br/>
-  Explore <a href="https://github.com/aisona-lab/tucana-lab"><strong>aisona-lab/tucana-lab</strong></a> for visual calibration &amp; Active Learning • <a href="./README.es.md">Leer resumen en Español (<code>README.es.md</code>)</a>
+  <a href="./SECURITY.md"><strong>SECURITY.md</strong></a> • <a href="./NOTICE"><strong>NOTICE</strong></a> • <a href="./docs/srt-integration.md"><strong>Anthropic <code>srt</code> Integration</strong></a> • <a href="https://github.com/aisona-lab/tucana-lab"><strong>aisona-lab/tucana-lab</strong></a> • <a href="./README.es.md">Leer resumen en Español (<code>README.es.md</code>)</a>
 </p>

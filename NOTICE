@@ -1,0 +1,42 @@
+Tucana Code
+Copyright (c) 2026 Tucana Contributors
+
+Portions derived from T3 Code, Copyright (c) 2026 T3 Tools Inc.
+
+Licensed under the MIT License. See the LICENSE file in the root of this
+repository for the full license text and conditions.
+
+================================================================================
+Upstream Attribution (MIT License)
+================================================================================
+
+Portions of this repository (including workspace server/web infrastructure in
+apps/server, apps/web, and shared workspace packages) are derived from T3 Code:
+
+  Copyright (c) 2026 T3 Tools Inc.
+  License: MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+================================================================================
+Third-Party Notices
+================================================================================
+
+Third-party package licenses and attribution templates used by workspace
+application bundles are tracked in:
+
+  - third-party-licenses/
+  - third-party-licenses.config.json
+  - scripts/sync-third-party-license-notices.ts
+
+The standalone guardian CLI packages (`tucana-code`, `@tucana/guardian`,
+`@tucana/jev-core`) run directly on Node.js >= 22.16.0 with zero external
+runtime dependencies in their core safety hot path.

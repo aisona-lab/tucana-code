@@ -14,13 +14,14 @@
 
 <p align="center">
   <strong>Deja de vigilar cada comando de tus agentes.</strong><br/>
-  <em>El control plane local que aprueba comandos seguros en <code>&lt;1 ms</code>, bloquea acciones destructivas y registra cada decisión en un ledger SHA-256 — para Antigravity, Claude Code, Gemini CLI, Codex y Grok. 100% local, cero telemetría.</em>
+  <em>La <strong>Autonomy Layer</strong> neutral y local-first para Antigravity, Claude Code, Gemini CLI, Codex y Grok: aprueba comandos seguros en <code>&lt;1 ms</code>, bloquea acciones destructivas, aprende con seguridad mediante un Safety Ratchet asimétrico y registra cada decisión en un ledger SHA-256. 100% local, cero telemetría.</em>
 </p>
 
-*(Documentación técnica completa en inglés: [`README.md`](./README.md) • Esquemas puente: [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json))*
+*(Documentación técnica completa en inglés: [`README.md`](./README.md) • Seguridad: [`SECURITY.md`](./SECURITY.md) • Guía `srt`: [`docs/srt-integration.md`](./docs/srt-integration.md) • Atribuciones: [`NOTICE`](./NOTICE) • Esquemas puente: [`schemas/decision-trace.schema.json`](./schemas/decision-trace.schema.json))*
 
-- **Escudo determinista `<1 ms`:** System 0 con parser quote-aware, cadenas `&&` seguras sin redirecciones, exclusión de archivos sensibles (`.env*`, `~/.ssh/*`, `~/.aws/*`, `*.pem`, `*.key`, `*credentials*`) y promoción **`Permitir siempre`** en 1 clic (`policy-calibration.json`).
-- **Escalado fail-safe en zona gris:** Asistente local **`Tucana Zeta`** (`LM Studio`, `Ollama`, `MLX` o BYOK) / fallback humano — sin auto-aprobar mutaciones riesgosas.
+- **Capa de Autonomía neutral multi-agente:** Gobierna herramientas shell y escrituras de archivos en **Antigravity App**, **Claude Code**, **Codex CLI**, **Gemini CLI** y **xAI Grok / Shell**, y se complementa limpiamente con sandboxes de SO como Anthropic [`srt`](./docs/srt-integration.md), macOS Seatbelt o Linux `bwrap`.
+- **Escudo determinista `<1 ms` + Safety Ratchet Asimétrico:** System 0 con parser quote-aware, cadenas `&&` seguras sin redirecciones, exclusión de archivos sensibles (`.env*`, `~/.ssh/*`, `~/.aws/*`, `*.pem`, `*.key`, `*credentials*`), captura implícita de resoluciones `force_ask` en `feedback.jsonl`, promoción exacta por repositorio tras 3 aprobaciones (o **`Permitir siempre`** en 1 clic), lista de exclusión permanente en 5 categorías, veto inmediato ante rechazo, TTL opcional de 30 días y Undo/Rollback en 1 clic.
+- **Escalado fail-safe en zona gris:** Asistente local **`Tucana Zeta`** (`LM Studio`, `Ollama`, `MLX` o BYOK) / fallback humano — sin auto-aprobar mutaciones riesgosas (`force_ask` / `ask` en `balanced`, `block` en `strict`).
 - **Ledger de auditoría SHA-256 verificable:** Cadena hash append-only con bloqueo atómico verificable offline con `tucana-code trace verify`.
 - **Control Tower en vivo (`localhost:5733`):** Telemetría real de caché del transcript (`Tokens en caché` / `Valor en caché`), topes multimoneda y rutas absolutas seguras para apps GUI.
 
@@ -42,6 +43,7 @@ tucana-code
 - **Budget Guard y Kill-Switch multimoneda:** Límites diarios y por sesión en **USD, EUR, MXN, COP, ARS, BRL, CLP y PEN** con alertas preventivas (`soft_warn_pct`, `80%` por defecto) y corte automático al llegar al `100%`.
 - **System 0 (`<1 ms`, `$0`, offline) + `Tucana Zeta` Fail-Safe:** Parser quote-aware de System 0 + diagnósticos read-only (`doctor`, `status`, `trace verify`, `ps` acotado, `lsof` con `-i`), mensajes de escalado **`Tucana Zeta`** en español e inglés y bloqueo obligatorio post-veredicto sobre mutaciones críticas (`terraform/tofu/kubectl`, `git push`, `rm -r`, `.env*`, etc.).
 - **Prompt Cache, Compresión de Diffs, `Choice` Router, OS Sandboxing (`Seatbelt`/`bwrap`) y Mesh P2P Privado:** Preserva la caché de prefijo KV, comprime historial sin expandir contexto, enruta en `single_agent` por defecto y aísla ejecuciones en macOS/Linux o nodos privados vía HMAC-SHA256.
+- **Safety Ratchet Asimétrico sin UI (`tucana-code policy`):** Captura implícitamente las resoluciones `force_ask` / `ask` en `feedback.jsonl` sin mutar `decision-trace.jsonl`, promueve comandos exactos por repositorio tras **3 aprobaciones** (aislados por raíz `.git`, Repo A nunca filtra a Repo B) o mediante 1 clic en **`Permitir siempre`**, impide permanentemente la promoción de 5 categorías de alto riesgo (`destructive_fs_or_privilege`, `network_or_remote_exec`, `shell_injection_or_inline_eval`, `secrets_or_env_exposure`, `mutating_git_infra_or_db`), aplica veto y revocación inmediata ante un rechazo, expira reglas `allow` a los **30 días** por defecto, conserva hasta 20 snapshots para **Undo / Rollback** instantáneo, solo endurece umbrales Noul automáticamente (la relajación exige `>= 50` muestras limpias, `ECE <= 0.04`, `0` falsos positivos y confirmación explícita) y soporta modo Enterprise **`calibration_mode: "shadow"`** (`policy-calibration.shadow.json`).
 
 ---
 
@@ -81,7 +83,15 @@ tucana-code status
 tucana-code run -- git status
 tucana-code pause
 tucana-code resume
+
+# Safety Ratchet Asimétrico por repositorio, modo shadow Enterprise y Undo/Rollback
+tucana-code policy status
+tucana-code policy calibrate --shadow
+tucana-code policy undo --command "npm run build"
+tucana-code policy rollback
 ```
+
+> **Defensa en profundidad con Anthropic `srt`:** Combina Tucana Code con aislamiento de sistema de archivos y red a nivel de SO (`@anthropic-ai/sandbox-runtime`) siguiendo [`docs/srt-integration.md`](./docs/srt-integration.md), y consulta [`SECURITY.md`](./SECURITY.md) y [`NOTICE`](./NOTICE).
 
 > **Modo del IDE / Agente:** Después de ejecutar `tucana-code init`, cambia tu IDE o agente de revisión manual (**Request Review**) a modo **Auto / Turbo** para que Tucana gobierne las ejecuciones sin prompts manuales duplicados.
 
