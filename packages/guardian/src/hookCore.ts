@@ -11,6 +11,7 @@ import {
 
 import { resolveDefaultTracePath, resolveTucanaHome } from "./budget.ts";
 import { readTucanaConfigCached } from "./config.ts";
+import { recordTraceFeedback, resolveDefaultFeedbackPath } from "./controlTower.ts";
 import {
   guardCommand,
   type GuardCommandResult,
@@ -18,6 +19,7 @@ import {
   type GuardianVerdict,
 } from "./guardian.ts";
 import type { GuardianProfile } from "./policy.ts";
+import { maybeRunHeadlessCalibration } from "./ratchet.ts";
 import {
   readIncrementalTranscriptUsage,
   type IncrementalTranscriptUsage,
@@ -50,6 +52,7 @@ export interface NormalizedPreToolEvent {
   readonly toolKind: NormalizedToolKind;
   readonly command?: string;
   readonly targetPath?: string;
+  readonly toolCallId?: string;
 }
 
 export interface NormalizedPostToolEvent {
@@ -61,6 +64,7 @@ export interface NormalizedPostToolEvent {
   readonly toolKind: NormalizedToolKind;
   readonly command?: string;
   readonly targetPath?: string;
+  readonly toolCallId?: string;
   readonly exitCode?: number;
   readonly stderrSnippet?: string;
   readonly isError: boolean;
@@ -81,11 +85,13 @@ export interface HookCoreOptions {
   readonly policyFilePath?: string;
   readonly configFilePath?: string;
   readonly stateFilePath?: string;
+  readonly feedbackFilePath?: string;
   readonly profile?: GuardianProfile;
   readonly language?: GuardianLanguage;
   readonly dryRun?: boolean;
   readonly nowMs?: number;
   readonly homeDir?: string;
+  readonly tucanaHome?: string;
 }
 
 export interface NormalizedPreToolResult {
@@ -145,6 +151,19 @@ export interface PendingPreToolAction {
   readonly alertedLoopKind?: "identical_command_retry" | "command_oscillation";
 }
 
+/**
+ * Shell escalation (`ask` / `force_ask`) awaiting an implicit human outcome:
+ * a matching PostToolUse means "allowed once", a Stop without it means "denied".
+ */
+export interface PendingEscalationEntry {
+  readonly traceId: string;
+  readonly actionKey: string;
+  readonly command: string;
+  readonly cwd?: string;
+  readonly toolCallId?: string;
+  readonly timestampMs: number;
+}
+
 export interface SessionTrackingEntry {
   readonly agent: NormalizedHookAgent;
   readonly sessionId: string;
@@ -157,6 +176,8 @@ export interface SessionTrackingEntry {
   readonly consecutiveErrorCount: number;
   readonly lastErrorSeenMs: number;
   readonly pendingPreAction?: PendingPreToolAction;
+  readonly sawPostTool?: boolean;
+  readonly pendingEscalations?: ReadonlyArray<PendingEscalationEntry>;
 }
 
 export interface TranscriptCursorEntry {
@@ -226,6 +247,12 @@ const MAX_RECENT_ACTIONS_PER_SESSION = 16;
 const MAX_TRACKED_SESSIONS = 50;
 const MAX_LEGACY_CONVERSATIONS = 20;
 const MAX_TRANSCRIPT_CURSORS = 100;
+
+export const PENDING_ESCALATION_TTL_MS = 900_000;
+const MAX_PENDING_ESCALATIONS_PER_SESSION = 8;
+
+const EXPLICIT_USER_DENIAL_PATTERN =
+  /\b(?:user\s+(?:denied|rejected|cancel(?:led|ed))|permission\s+denied\s+by\s+user|declined\s+by\s+user)\b/iu;
 
 const SHELL_TOOL_NAMES = new Set([
   "run_command",
@@ -609,6 +636,73 @@ function defaultAntigravityState(): AntigravitySessionStateFile {
   };
 }
 
+function parsePendingEscalations(
+  raw: unknown,
+  referenceMs: number,
+): PendingEscalationEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PendingEscalationEntry[] = [];
+  for (const item of raw) {
+    if (
+      !isPlainObject(item) ||
+      typeof item.traceId !== "string" ||
+      item.traceId.trim().length === 0 ||
+      typeof item.actionKey !== "string" ||
+      typeof item.command !== "string" ||
+      typeof item.timestampMs !== "number" ||
+      !Number.isFinite(item.timestampMs)
+    ) {
+      continue;
+    }
+    // Silently drop stale entries relative to the session's own clock (never a false denial).
+    if (referenceMs > 0 && referenceMs - item.timestampMs > PENDING_ESCALATION_TTL_MS) {
+      continue;
+    }
+    out.push({
+      traceId: item.traceId.trim(),
+      actionKey: item.actionKey,
+      command: item.command,
+      ...(typeof item.cwd === "string" && item.cwd.length > 0 ? { cwd: item.cwd } : {}),
+      ...(typeof item.toolCallId === "string" && item.toolCallId.length > 0
+        ? { toolCallId: item.toolCallId }
+        : {}),
+      timestampMs: item.timestampMs,
+    });
+  }
+  return out.slice(-MAX_PENDING_ESCALATIONS_PER_SESSION);
+}
+
+function activePendingEscalations(
+  entries: ReadonlyArray<PendingEscalationEntry> | undefined,
+  nowMs: number,
+): PendingEscalationEntry[] {
+  if (!entries || entries.length === 0) return [];
+  return entries
+    .filter((entry) => nowMs - entry.timestampMs <= PENDING_ESCALATION_TTL_MS)
+    .slice(-MAX_PENDING_ESCALATIONS_PER_SESSION);
+}
+
+function findMatchingPendingEscalation(
+  entries: ReadonlyArray<PendingEscalationEntry>,
+  actionKey: string,
+  toolCallId: string | undefined,
+): PendingEscalationEntry | undefined {
+  if (toolCallId) {
+    const byId = entries.find((entry) => entry.toolCallId === toolCallId);
+    if (byId) return byId;
+  }
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]!;
+    if (
+      entry.actionKey === actionKey &&
+      (entry.toolCallId === undefined || toolCallId === undefined || entry.toolCallId === toolCallId)
+    ) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
 function sanitizeNumberMap(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!isPlainObject(raw)) return out;
@@ -743,6 +837,8 @@ function parseUnifiedStateObject(parsed: unknown): UnifiedSessionStateFile {
         };
       }
 
+      const pendingEscalations = parsePendingEscalations(rawEntry.pendingEscalations, lastSeenMs);
+
       sessions[key] = {
         agent,
         sessionId,
@@ -755,6 +851,8 @@ function parseUnifiedStateObject(parsed: unknown): UnifiedSessionStateFile {
         consecutiveErrorCount,
         lastErrorSeenMs,
         ...(pendingPreAction ? { pendingPreAction } : {}),
+        ...(rawEntry.sawPostTool === true ? { sawPostTool: true } : {}),
+        ...(pendingEscalations.length > 0 ? { pendingEscalations } : {}),
       };
     }
   } else {
@@ -1091,6 +1189,86 @@ function buildLoopTraceRecord(input: {
   };
 }
 
+type ImplicitEscalationOutcome = "allow_once" | "deny";
+
+/**
+ * Best-effort implicit human feedback for resolved shell escalations. Writes ONLY to the sibling
+ * `feedback.jsonl` (never mutates `decision-trace.jsonl`) and nudges the headless safety ratchet.
+ * Escalated traces carry `prediction.value === false`, so an approval maps to `corrected_label: true`.
+ */
+async function applyImplicitEscalationFeedback(input: {
+  readonly outcome: ImplicitEscalationOutcome;
+  readonly entries: ReadonlyArray<PendingEscalationEntry>;
+  readonly noteSuffix: string;
+  readonly fallbackCwd?: string;
+  readonly traceFilePath: string;
+  readonly feedbackFilePath: string;
+  readonly options?: HookCoreOptions;
+  readonly nowMs: number;
+}): Promise<void> {
+  const nowIso = new Date(input.nowMs).toISOString();
+  const approved = input.outcome === "allow_once";
+  for (const entry of input.entries) {
+    try {
+      await recordTraceFeedback({
+        traceId: entry.traceId,
+        status: approved ? "approved" : "overridden",
+        correctedLabel: approved,
+        notes: `implicit:${input.outcome} (${input.noteSuffix})`,
+        traceFilePath: input.traceFilePath,
+        feedbackFilePath: input.feedbackFilePath,
+        reviewedAt: nowIso,
+      });
+    } catch {
+      // Implicit feedback is best-effort and must never stall the agent
+    }
+    const cwd = entry.cwd ?? input.fallbackCwd;
+    try {
+      await maybeRunHeadlessCalibration({
+        trigger: input.outcome,
+        command: entry.command,
+        ...(cwd ? { cwd } : {}),
+        traceFilePath: input.traceFilePath,
+        feedbackFilePath: input.feedbackFilePath,
+        ...(input.options?.policyFilePath ? { policyFilePath: input.options.policyFilePath } : {}),
+        ...(input.options?.configFilePath ? { configFilePath: input.options.configFilePath } : {}),
+        now: nowIso,
+      });
+    } catch {
+      // Ratchet calibration is best-effort
+    }
+  }
+}
+
+async function recordPendingEscalation(input: {
+  readonly stateFilePath: string;
+  readonly traceFilePath: string;
+  readonly sessionKey: string;
+  readonly entry: PendingEscalationEntry;
+  readonly nowMs: number;
+}): Promise<void> {
+  const state = await readUnifiedSessionState(input.stateFilePath, {
+    traceFilePath: input.traceFilePath,
+  });
+  const session = state.sessions[input.sessionKey];
+  if (!session) return;
+  const nextPending = [
+    ...activePendingEscalations(session.pendingEscalations, input.nowMs).filter(
+      (item) => item.traceId !== input.entry.traceId,
+    ),
+    input.entry,
+  ].slice(-MAX_PENDING_ESCALATIONS_PER_SESSION);
+  const nextState: UnifiedSessionStateFile = {
+    ...state,
+    updatedAt: new Date(input.nowMs).toISOString(),
+    sessions: {
+      ...state.sessions,
+      [input.sessionKey]: { ...session, pendingEscalations: nextPending },
+    },
+  };
+  await writeFileAtomic(input.stateFilePath, JSON.stringify(nextState, null, 2) + "\n");
+}
+
 /**
  * Agent-agnostic PreToolUse handler covering:
  * 1) Sensitive-path file-write guard across all agents (`strict` -> deny, `balanced` -> ask)
@@ -1275,6 +1453,7 @@ export async function handleNormalizedPreToolEvent(
       nextLoopsByAgent[event.agent] = (nextLoopsByAgent[event.agent] ?? 0) + 1;
     }
 
+    const carriedPending = activePendingEscalations(prev?.pendingEscalations, nowMs);
     const nextSessionEntry: SessionTrackingEntry = {
       agent: event.agent,
       sessionId,
@@ -1291,6 +1470,8 @@ export async function handleNormalizedPreToolEvent(
         timestampMs: nowMs,
         ...(detectedLoopKind ? { alertedLoopKind: detectedLoopKind } : {}),
       },
+      ...(prev?.sawPostTool ? { sawPostTool: true } : {}),
+      ...(carriedPending.length > 0 ? { pendingEscalations: carriedPending } : {}),
     };
 
     const nextSessions = pruneSessionMap({
@@ -1369,8 +1550,34 @@ export async function handleNormalizedPreToolEvent(
     ...(options?.profile ? { profile: options.profile } : {}),
     ...(options?.language ? { language: options.language } : {}),
     ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
+    ...(options?.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+    ...(options?.tucanaHome ? { tucanaHome: options.tucanaHome } : {}),
     extraTags: [`agent:${event.agent}`, ...(modelName ? [`model:${modelName}`] : [])],
   });
+
+  // Track gray-zone shell escalations so PostToolUse / Stop can record implicit human feedback.
+  // Only the `bash_command_safety` trace is tracked, and only when it actually escalated (loop-guard
+  // asks over an otherwise-allowed command are not safety judgements and must never become vetoes).
+  if (!guardResult.dryRun && guardResult.verdict === "escalate") {
+    try {
+      await recordPendingEscalation({
+        stateFilePath,
+        traceFilePath,
+        sessionKey,
+        entry: {
+          traceId: guardResult.traceId,
+          actionKey,
+          command: event.command,
+          ...(event.cwd ? { cwd: event.cwd } : {}),
+          ...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
+          timestampMs: nowMs,
+        },
+        nowMs,
+      });
+    } catch {
+      // Pending escalation tracking is best-effort
+    }
+  }
 
   const loopWarned = detectedLoopKind !== undefined;
   const loopReasonText =
@@ -1551,6 +1758,16 @@ export async function handleNormalizedPostToolEvent(
 
     const oscillationLength = detectOscillationLength(nextRecentActions, nowMs, HOOK_LOOP_WINDOW_MS);
 
+    // Resolve a matching shell escalation: PostToolUse after `ask`/`force_ask` means the human let it run
+    // (unless the host explicitly reports a user denial).
+    const activePending = activePendingEscalations(prev?.pendingEscalations, nowMs);
+    const matchedEscalation =
+      event.toolKind === "shell"
+        ? findMatchingPendingEscalation(activePending, actionKey, event.toolCallId)
+        : undefined;
+    const remainingPending = matchedEscalation
+      ? activePending.filter((item) => item !== matchedEscalation)
+      : activePending;
     let newLoopKind: HookLoopKind | null = null;
     if (event.isError && consecutiveErrorCount >= HOOK_ERROR_SIGNATURE_THRESHOLD) {
       newLoopKind = "repeated_error_signature";
@@ -1580,6 +1797,8 @@ export async function handleNormalizedPostToolEvent(
       lastErrorSignature: errorSignature,
       consecutiveErrorCount,
       lastErrorSeenMs,
+      sawPostTool: true,
+      ...(remainingPending.length > 0 ? { pendingEscalations: remainingPending } : {}),
     };
 
     const nextSessions = pruneSessionMap({
@@ -1613,6 +1832,21 @@ export async function handleNormalizedPostToolEvent(
       recentByConversation: nextRecentByConversation,
     };
     await writeFileAtomic(stateFilePath, JSON.stringify(nextState, null, 2) + "\n");
+
+    if (matchedEscalation && !dryRun) {
+      const explicitUserDenial =
+        event.isError && EXPLICIT_USER_DENIAL_PATTERN.test(event.stderrSnippet ?? "");
+      await applyImplicitEscalationFeedback({
+        outcome: explicitUserDenial ? "deny" : "allow_once",
+        entries: [matchedEscalation],
+        noteSuffix: `agent:${event.agent}`,
+        ...(event.cwd ? { fallbackCwd: event.cwd } : {}),
+        traceFilePath,
+        feedbackFilePath: options?.feedbackFilePath ?? resolveDefaultFeedbackPath(traceFilePath),
+        ...(options ? { options } : {}),
+        nowMs,
+      });
+    }
 
     const effectiveLoopKind: HookLoopKind | null = newLoopKind ?? preAlertedKind ?? null;
     if (!effectiveLoopKind) {
@@ -1826,6 +2060,33 @@ export async function handleNormalizedStopEvent(
     }
 
     const nextTurnsObserved = state.turnsObserved + 1;
+
+    // Unresolved shell escalations at Stop: the human never let them run => implicit deny.
+    const stopSessionKey = `${event.agent}:${sessionId}`;
+    const stopSession = state.sessions[stopSessionKey];
+    const unresolvedEscalations = activePendingEscalations(stopSession?.pendingEscalations, nowMs);
+    const resolveUnresolved =
+      stopSession !== undefined &&
+      unresolvedEscalations.length > 0 &&
+      (event.agent === "antigravity" ||
+        stopSession.sawPostTool === true ||
+        /cancel|deny|reject|abort/iu.test(event.terminationReason ?? ""));
+    let nextSessions = state.sessions;
+    if (stopSession && stopSession.pendingEscalations !== undefined) {
+      if (resolveUnresolved || unresolvedEscalations.length === 0) {
+        const { pendingEscalations: _cleared, ...sessionWithoutPending } = stopSession;
+        nextSessions = {
+          ...state.sessions,
+          [stopSessionKey]: sessionWithoutPending,
+        };
+      } else if (unresolvedEscalations.length !== stopSession.pendingEscalations.length) {
+        nextSessions = {
+          ...state.sessions,
+          [stopSessionKey]: { ...stopSession, pendingEscalations: unresolvedEscalations },
+        };
+      }
+    }
+
     const nextState: UnifiedSessionStateFile = {
       ...state,
       schemaVersion: "0.2.0",
@@ -1834,9 +2095,37 @@ export async function handleNormalizedStopEvent(
       turnsByAgent: nextTurnsByAgent,
       modelCounts: nextModels,
       terminationReasons: nextReasons,
+      sessions: nextSessions,
       transcriptCursors: pruneRecordMap(nextCursors, MAX_TRANSCRIPT_CURSORS),
     };
     await writeFileAtomic(stateFilePath, JSON.stringify(nextState, null, 2) + "\n");
+
+    const feedbackFilePath = options?.feedbackFilePath ?? resolveDefaultFeedbackPath(traceFilePath);
+    if (resolveUnresolved) {
+      await applyImplicitEscalationFeedback({
+        outcome: "deny",
+        entries: unresolvedEscalations,
+        noteSuffix: `agent:${event.agent}:stop`,
+        ...(event.cwd ? { fallbackCwd: event.cwd } : {}),
+        traceFilePath,
+        feedbackFilePath,
+        ...(options ? { options } : {}),
+        nowMs,
+      });
+    }
+    try {
+      await maybeRunHeadlessCalibration({
+        trigger: "stop",
+        ...(event.cwd ? { cwd: event.cwd } : {}),
+        traceFilePath,
+        feedbackFilePath,
+        ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
+        ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
+        now: nowIso,
+      });
+    } catch {
+      // Stop-cadence calibration is best-effort
+    }
 
     return {
       turnsObserved: nextTurnsObserved,

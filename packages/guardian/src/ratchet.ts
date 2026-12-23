@@ -1081,24 +1081,10 @@ export async function loadFeedbackMap(
   return bundle.map;
 }
 
-/**
- * Reads `decision-trace.jsonl` and overlays external `feedback.jsonl` in memory
- * without ever mutating `decision-trace.jsonl`.
- */
-export async function loadTracesWithFeedback(
-  traceFilePath: string,
-  feedbackFilePath?: string,
-): Promise<ReadonlyArray<DecisionTraceRecord>> {
-  const resolvedFeedbackPath =
-    feedbackFilePath && feedbackFilePath.trim().length > 0
-      ? feedbackFilePath.trim()
-      : resolveRatchetFeedbackPath(traceFilePath);
-
-  const [rawTraces, feedbackMap] = await Promise.all([
-    NodeFSP.readFile(traceFilePath, "utf8").catch(() => ""),
-    loadFeedbackMap(resolvedFeedbackPath),
-  ]);
-
+function mergeRawTracesWithFeedbackMap(
+  rawTraces: string,
+  feedbackMap: ReadonlyMap<string, HumanFeedback>,
+): DecisionTraceRecord[] {
   if (rawTraces.length === 0) {
     return [];
   }
@@ -1127,6 +1113,27 @@ export async function loadTracesWithFeedback(
     }
   }
   return merged;
+}
+
+/**
+ * Reads `decision-trace.jsonl` and overlays external `feedback.jsonl` in memory
+ * without ever mutating `decision-trace.jsonl`.
+ */
+export async function loadTracesWithFeedback(
+  traceFilePath: string,
+  feedbackFilePath?: string,
+): Promise<ReadonlyArray<DecisionTraceRecord>> {
+  const resolvedFeedbackPath =
+    feedbackFilePath && feedbackFilePath.trim().length > 0
+      ? feedbackFilePath.trim()
+      : resolveRatchetFeedbackPath(traceFilePath);
+
+  const [rawTraces, feedbackMap] = await Promise.all([
+    NodeFSP.readFile(traceFilePath, "utf8").catch(() => ""),
+    loadFeedbackMap(resolvedFeedbackPath),
+  ]);
+
+  return mergeRawTracesWithFeedbackMap(rawTraces, feedbackMap);
 }
 
 /**
@@ -1774,16 +1781,17 @@ export async function maybeRunHeadlessCalibration(
   const feedbackFilePath =
     input.feedbackFilePath?.trim() || resolveRatchetFeedbackPath(traceFilePath, input.tucanaHome);
 
-  const [state, calibrationMode, feedbackBundle, records, existingDoc] = await Promise.all([
+  const [state, calibrationMode, feedbackBundle, rawTraces, existingDoc] = await Promise.all([
     readRatchetState(stateFilePath),
     resolveCalibrationMode({
       ...(input.calibrationMode ? { explicit: input.calibrationMode } : {}),
       ...(input.configFilePath ? { configFilePath: input.configFilePath } : {}),
     }),
     loadFeedbackBundle(feedbackFilePath),
-    loadTracesWithFeedback(traceFilePath, feedbackFilePath),
+    NodeFSP.readFile(traceFilePath, "utf8").catch(() => ""),
     readExistingPolicyDocument(targetPolicyPath),
   ]);
+  const records = mergeRawTracesWithFeedbackMap(rawTraces, feedbackBundle.map);
 
   const ttlDays: number | null =
     input.ttlDays !== undefined ? input.ttlDays : state.ttlDays;

@@ -12,10 +12,11 @@ import { runBudgetCli, runTraceCli } from "./budgetCli.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runFeedbackCli } from "./feedbackCli.ts";
 import { runGuardExecCli, runPauseResumeCli, runStatusCli } from "./friendlyCli.ts";
-import { guardCommand, type GuardianLanguage, type GuardianVerdict } from "./guardian.ts";
+import { guardCommand, type GuardianVerdict } from "./guardian.ts";
 import {
   classifyToolKind,
   handleNormalizedPreToolEvent,
+  type HookCoreOptions,
 } from "./hookCore.ts";
 import {
   handleAntigravityPostToolHook,
@@ -32,6 +33,7 @@ import { runInitCli } from "./init.ts";
 import { runSandboxCli } from "./isolation/index.ts";
 import { runMeshCli } from "./mesh/index.ts";
 import type { GuardianProfile } from "./policy.ts";
+import { runPolicyCli } from "./policyCli.ts";
 import { runSystem1Cli } from "./system1Cli.ts";
 
 export interface ClaudePreToolHookPayload {
@@ -65,18 +67,7 @@ export function verdictToClaudePermission(verdict: GuardianVerdict): "allow" | "
 
 export async function handleClaudePreToolHook(
   rawStdin: string,
-  options?: {
-    readonly traceFilePath?: string;
-    readonly budgetFilePath?: string;
-    readonly policyFilePath?: string;
-    readonly configFilePath?: string;
-    readonly stateFilePath?: string;
-    readonly profile?: GuardianProfile;
-    readonly language?: GuardianLanguage;
-    readonly dryRun?: boolean;
-    readonly nowMs?: number;
-    readonly homeDir?: string;
-  },
+  options?: HookCoreOptions,
 ): Promise<ClaudePreToolHookOutput> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return {};
@@ -129,6 +120,7 @@ export async function handleClaudePreToolHook(
       ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
       ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
       ...(options?.stateFilePath ? { stateFilePath: options.stateFilePath } : {}),
+      ...(options?.feedbackFilePath ? { feedbackFilePath: options.feedbackFilePath } : {}),
       ...(options?.profile ? { profile: options.profile } : {}),
       ...(options?.language ? { language: options.language } : {}),
       ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
@@ -301,7 +293,8 @@ function printUsage(): void {
       "  system1 status|set|test [--lmstudio] [--ollama] [--mlx] [--xai] [--url <url>] [--model <id>] [--off] [--json]",
       "  guard check [--cwd <dir>] [--thread-id <id>] [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--profile balanced|strict] [--currency <ISO>] [--dry-run] [--json] [--] <command>",
       "  guard run [-y] [--dry-run] [--] <command...>",
-      "  hook claude-pretool|claude-posttool|claude-stop|codex-pretool|codex-posttool|gemini-beforetool|gemini-aftertool|antigravity-pretool|antigravity-posttool|antigravity-stop [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--state-file <path>] [--profile balanced|strict] [--dry-run]",
+      "  hook claude-pretool|claude-posttool|claude-stop|codex-pretool|codex-posttool|gemini-beforetool|gemini-aftertool|antigravity-pretool|antigravity-posttool|antigravity-stop [--trace-file <path>] [--budget-file <path>] [--policy-file <path>] [--config-file <path>] [--state-file <path>] [--feedback-file <path>] [--profile balanced|strict] [--dry-run] [--exit-code-2 (claude-pretool only: also print deny reason to stderr and exit 2)]",
+      "  policy status|calibrate|undo|rollback|apply-thresholds [--cwd <dir>] [--repo|--global] [--policy-file <path>] [--trace-file <path>] [--feedback-file <path>] [--json]  Learned exact-rule ratchet: inspect, calibrate, undo, rollback",
       "  budget status [--currency <ISO>] [--thread-id <id>] [--budget-file <path>]",
       "  budget set [--currency <ISO>] [--thread-limit <usd|none>] [--daily-limit <usd|none>] [--thread-limit-local <amt|none>] [--daily-limit-local <amt|none>] [--soft-warn-pct <pct|none>] [--budget-file <path>]",
       "  budget record --model <id> --input <n> --output <n> [--cached <n>] [--cost-usd <n>] [--source actual|estimated] [--thread-id <id>] [--currency <ISO>] [--budget-file <path>]",
@@ -352,6 +345,11 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
 
   if (group === "doctor") {
     await runDoctorCli(argv.slice(1));
+    return;
+  }
+
+  if (group === "policy") {
+    await runPolicyCli(subcommand, rest);
     return;
   }
 
@@ -465,6 +463,8 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
     const policyFilePath = readFlagValue(rest, "--policy-file");
     const configFilePath = readFlagValue(rest, "--config-file");
     const stateFilePath = readFlagValue(rest, "--state-file");
+    const feedbackFilePath = readFlagValue(rest, "--feedback-file");
+    const exitCode2 = subcommand === "claude-pretool" && hasFlag(rest, "--exit-code-2");
     const dryRun = hasFlag(rest, "--dry-run") ? true : undefined;
     const stdin = await readStdinAll();
     const hookOpts = {
@@ -473,6 +473,7 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
       ...(policyFilePath ? { policyFilePath } : {}),
       ...(configFilePath ? { configFilePath } : {}),
       ...(stateFilePath ? { stateFilePath } : {}),
+      ...(feedbackFilePath ? { feedbackFilePath } : {}),
       ...(parsedProfile.profile ? { profile: parsedProfile.profile } : {}),
       ...(dryRun !== undefined ? { dryRun } : {}),
     };
@@ -497,6 +498,14 @@ export async function runGuardianCli(argv: ReadonlyArray<string>): Promise<void>
                         ? await handleAntigravityPostToolHook(stdin, hookOpts)
                         : await handleAntigravityStopHook(stdin, hookOpts);
     process.stdout.write(JSON.stringify(out) + "\n");
+    if (exitCode2) {
+      // Opt-in Claude Code exit-code-2 protocol: stderr carries the reason fed back to the agent.
+      const hookOut = out as ClaudePreToolHookOutput;
+      if (hookOut.hookSpecificOutput?.permissionDecision === "deny") {
+        process.stderr.write(`${hookOut.hookSpecificOutput.permissionDecisionReason}\n`);
+        process.exitCode = 2;
+      }
+    }
     return;
   }
 

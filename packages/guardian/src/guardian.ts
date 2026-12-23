@@ -70,6 +70,8 @@ export interface GuardCommandInput {
   readonly skipTraceWrite?: boolean;
   readonly dryRun?: boolean;
   readonly extraTags?: ReadonlyArray<string>;
+  readonly nowMs?: number;
+  readonly tucanaHome?: string;
 }
 
 export interface GuardCommandResult {
@@ -142,6 +144,8 @@ export async function guardCommand(input: GuardCommandInput): Promise<GuardComma
   const policy = await loadEffectivePolicyCalibration({
     ...(input.cwd ? { cwd: input.cwd } : {}),
     ...(input.policyFilePath ? { policyFilePath: input.policyFilePath } : {}),
+    ...(input.tucanaHome ? { tucanaHome: input.tucanaHome } : {}),
+    ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
   });
   const timestamp = new Date().toISOString();
 

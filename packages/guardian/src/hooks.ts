@@ -12,7 +12,6 @@ import {
   resolveCodexHooksFilePath,
   resolveGeminiSettingsFilePath,
 } from "./environmentDetect.ts";
-import type { GuardianLanguage } from "./guardian.ts";
 import {
   classifyToolKind,
   extractPatchTargetPaths,
@@ -28,7 +27,6 @@ import {
   resolveDefaultClaudeSettingsPath,
   resolveHookCommandPrefix,
 } from "./init.ts";
-import type { GuardianProfile } from "./policy.ts";
 
 export * from "./hookCore.ts";
 
@@ -1500,29 +1498,20 @@ function extractToolErrorDetails(
   };
 }
 
-function buildHookCoreOptions(options?: {
-  readonly traceFilePath?: string;
-  readonly budgetFilePath?: string;
-  readonly policyFilePath?: string;
-  readonly configFilePath?: string;
-  readonly stateFilePath?: string;
-  readonly profile?: GuardianProfile;
-  readonly language?: GuardianLanguage;
-  readonly dryRun?: boolean;
-  readonly nowMs?: number;
-  readonly homeDir?: string;
-}): HookCoreOptions {
+function buildHookCoreOptions(options?: HookCoreOptions): HookCoreOptions {
   return {
     ...(options?.traceFilePath ? { traceFilePath: options.traceFilePath } : {}),
     ...(options?.budgetFilePath ? { budgetFilePath: options.budgetFilePath } : {}),
     ...(options?.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
     ...(options?.configFilePath ? { configFilePath: options.configFilePath } : {}),
     ...(options?.stateFilePath ? { stateFilePath: options.stateFilePath } : {}),
+    ...(options?.feedbackFilePath ? { feedbackFilePath: options.feedbackFilePath } : {}),
     ...(options?.profile ? { profile: options.profile } : {}),
     ...(options?.language ? { language: options.language } : {}),
     ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
     ...(options?.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
     ...(options?.homeDir ? { homeDir: options.homeDir } : {}),
+    ...(options?.tucanaHome ? { tucanaHome: options.tucanaHome } : {}),
   };
 }
 
@@ -1623,18 +1612,7 @@ export async function handleClaudeStopHook(
 
 export async function handleCodexPreToolHook(
   rawStdin: string,
-  options?: {
-    readonly traceFilePath?: string;
-    readonly budgetFilePath?: string;
-    readonly policyFilePath?: string;
-    readonly configFilePath?: string;
-    readonly stateFilePath?: string;
-    readonly profile?: GuardianProfile;
-    readonly language?: GuardianLanguage;
-    readonly dryRun?: boolean;
-    readonly nowMs?: number;
-    readonly homeDir?: string;
-  },
+  options?: HookCoreOptions,
 ): Promise<CodexPreToolHookOutput> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return {};
@@ -1744,18 +1722,7 @@ export async function handleCodexPostToolHook(
 
 export async function handleGeminiBeforeToolHook(
   rawStdin: string,
-  options?: {
-    readonly traceFilePath?: string;
-    readonly budgetFilePath?: string;
-    readonly policyFilePath?: string;
-    readonly configFilePath?: string;
-    readonly stateFilePath?: string;
-    readonly profile?: GuardianProfile;
-    readonly language?: GuardianLanguage;
-    readonly dryRun?: boolean;
-    readonly nowMs?: number;
-    readonly homeDir?: string;
-  },
+  options?: HookCoreOptions,
 ): Promise<GeminiBeforeToolHookOutput> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return { decision: "allow" };
@@ -1911,18 +1878,7 @@ export async function handleGeminiAfterToolHook(
 
 export async function handleAntigravityPreToolHook(
   rawStdin: string,
-  options?: {
-    readonly traceFilePath?: string;
-    readonly budgetFilePath?: string;
-    readonly policyFilePath?: string;
-    readonly configFilePath?: string;
-    readonly stateFilePath?: string;
-    readonly profile?: GuardianProfile;
-    readonly language?: GuardianLanguage;
-    readonly dryRun?: boolean;
-    readonly nowMs?: number;
-    readonly homeDir?: string;
-  },
+  options?: HookCoreOptions,
 ): Promise<AntigravityPreToolHookOutput> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return { decision: "allow" };
@@ -1934,6 +1890,7 @@ export async function handleAntigravityPreToolHook(
   }
 
   const toolName = readNonEmptyString(payload.toolCall?.name);
+  const toolCallId = readNonEmptyString(payload.toolCall?.id);
   if (!toolName) return { decision: "allow" };
   const toolKind = classifyToolKind(toolName, "antigravity");
   const args = payload.toolCall?.args;
@@ -1971,6 +1928,7 @@ export async function handleAntigravityPreToolHook(
       toolKind,
       ...(command !== undefined ? { command } : {}),
       ...(targetPath ? { targetPath } : {}),
+      ...(toolCallId ? { toolCallId } : {}),
     },
     buildHookCoreOptions(options),
   );
@@ -1999,6 +1957,7 @@ export async function handleAntigravityPostToolHook(
   }
 
   const toolName = readNonEmptyString(payload.toolCall?.name);
+  const toolCallId = readNonEmptyString(payload.toolCall?.id);
   if (!toolName) return {};
   const toolKind = classifyToolKind(toolName, "antigravity");
   const args = payload.toolCall?.args;
@@ -2031,6 +1990,7 @@ export async function handleAntigravityPostToolHook(
       toolKind,
       ...(command ? { command } : {}),
       ...(targetPath ? { targetPath } : {}),
+      ...(toolCallId ? { toolCallId } : {}),
       ...errorDetails,
     },
     buildHookCoreOptions(options),
@@ -2049,11 +2009,7 @@ export async function handleAntigravityPostToolHook(
 
 export async function handleAntigravityStopHook(
   rawStdin: string,
-  options?: {
-    readonly stateFilePath?: string;
-    readonly traceFilePath?: string;
-    readonly nowMs?: number;
-  },
+  options?: HookCoreOptions,
 ): Promise<Record<string, never>> {
   const trimmed = rawStdin.trim();
   if (!trimmed) return {};

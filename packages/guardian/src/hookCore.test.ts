@@ -3,13 +3,14 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeUtil from "node:util";
 import { parseDecisionTraceLine, type DecisionTraceRecord } from "@tucana/jev-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { handleClaudePreToolHook, runGuardianCli } from "./cli.ts";
 import { updateTucanaModeConfig } from "./config.ts";
-import { readControlTowerSnapshot } from "./controlTower.ts";
+import { readControlTowerSnapshot, resolveDefaultFeedbackPath } from "./controlTower.ts";
 import { executeGuardedCommand } from "./friendlyCli.ts";
 import {
   formatFailSafeBlockMessage,
@@ -41,6 +42,8 @@ import {
   installCodexHook,
   installGeminiHook,
 } from "./hooks.ts";
+import { loadEffectivePolicyCalibration } from "./policy.ts";
+import { resolveRepoPolicyPath } from "./ratchet.ts";
 import { readIncrementalTranscriptUsage } from "./sessionUsage.ts";
 import { verifyDecisionTraceChain } from "./traceLedger.ts";
 
@@ -54,6 +57,7 @@ const ISOLATED_ENV_KEYS = [
   "TUCANA_CONFIG_FILE",
   "TUCANA_TRACE_FILE",
   "TUCANA_POLICY_FILE",
+  "TUCANA_CALIBRATION_MODE",
   "TUCANA_PROFILE",
   "TUCANA_SESSION_STATE_FILE",
   "TUCANA_ANTIGRAVITY_STATE_FILE",
@@ -1372,5 +1376,424 @@ describe("Agent-agnostic hookCore.ts across all 5 agents (antigravity, claude, c
     expect(timeoutTrace.metadata?.system1_error).toBe("The operation timed out");
 
     await validateTracesWithWorker(traceFilePath);
+  });
+});
+
+interface ImplicitFeedbackRow {
+  readonly trace_id: string;
+  readonly status: string;
+  readonly corrected_label?: unknown;
+  readonly notes?: string;
+}
+
+async function readFeedbackRows(feedbackFilePath: string): Promise<ImplicitFeedbackRow[]> {
+  const raw = await NodeFSP.readFile(feedbackFilePath, "utf8").catch(() => "");
+  return raw
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as ImplicitFeedbackRow);
+}
+
+async function makeRepo(parent: string, name: string): Promise<string> {
+  const repo = NodePath.join(parent, name);
+  await NodeFSP.mkdir(NodePath.join(repo, ".git"), { recursive: true });
+  return repo;
+}
+
+describe("Implicit human feedback from Antigravity force_ask outcomes (Asymmetric Safety Ratchet)", () => {
+  const GRAY_COMMAND = "npm run deploy:staging";
+
+  function agyOptions(dir: string) {
+    return {
+      traceFilePath: NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl"),
+      budgetFilePath: NodePath.join(dir, ".tucana-code", "budget.json"),
+      stateFilePath: NodePath.join(dir, ".tucana-code", "session-state.json"),
+      configFilePath: NodePath.join(dir, ".tucana-code", "config.json"),
+      profile: "balanced" as const,
+      dryRun: false,
+    };
+  }
+
+  async function runApprovedToolCall(input: {
+    readonly dir: string;
+    readonly repo: string;
+    readonly conversationId: string;
+    readonly toolCallId: string;
+    readonly nowMs: number;
+    readonly command?: string;
+  }) {
+    const command = input.command ?? GRAY_COMMAND;
+    const base = {
+      conversationId: input.conversationId,
+      cwd: input.repo,
+      toolCall: { id: input.toolCallId, name: "run_command", args: { CommandLine: command } },
+    };
+    const pre = await handleAntigravityPreToolHook(JSON.stringify(base), {
+      ...agyOptions(input.dir),
+      nowMs: input.nowMs,
+    });
+    await handleAntigravityPostToolHook(JSON.stringify({ ...base, toolResult: { exitCode: 0 } }), {
+      ...agyOptions(input.dir),
+      nowMs: input.nowMs + 500,
+    });
+    return pre;
+  }
+
+  it("records implicit:allow_once (corrected_label=true) on PostToolUse after force_ask, then promotes the exact command per repo after 3 approvals", async () => {
+    const dir = await makeTempDir();
+    const repoA = await makeRepo(dir, "repo-a");
+    const repoB = await makeRepo(dir, "repo-b");
+    const opts = agyOptions(dir);
+    const feedbackFilePath = resolveDefaultFeedbackPath(opts.traceFilePath);
+    const baseMs = 1_770_000_000_000;
+
+    for (let i = 0; i < 3; i += 1) {
+      const pre = await runApprovedToolCall({
+        dir,
+        repo: repoA,
+        conversationId: "agy-implicit-allow",
+        toolCallId: `tc-allow-${i}`,
+        nowMs: baseMs + i * 200_000,
+      });
+      expect(pre.decision).toBe("force_ask");
+    }
+
+    const rows = await readFeedbackRows(feedbackFilePath);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.status).toBe("approved");
+      expect(row.corrected_label).toBe(true);
+      expect(row.notes).toBe("implicit:allow_once (agent:antigravity)");
+    }
+    const traces = await readTraces(opts.traceFilePath);
+    const escalatedIds = traces
+      .filter((t) => t.schema_name === "bash_command_safety")
+      .map((t) => t.trace_id);
+    expect(rows.map((r) => r.trace_id)).toEqual(escalatedIds);
+    // Traces stay append-only & hash-chained; feedback lives only in the sibling file.
+    expect(traces.every((t) => t.human_feedback === null)).toBe(true);
+    await validateTracesWithWorker(opts.traceFilePath);
+
+    // State holds no leftover pending escalations after resolution
+    const state = await readUnifiedSessionState(opts.stateFilePath);
+    expect(state.sessions["antigravity:agy-implicit-allow"]?.pendingEscalations).toBeUndefined();
+    expect(state.sessions["antigravity:agy-implicit-allow"]?.sawPostTool).toBe(true);
+
+    // 4th run in Repo A is auto-allowed by System 0 (promoted exact rule), Repo B still asks
+    const fourthA = await handleNormalizedPreToolEvent(
+      {
+        agent: "antigravity",
+        sessionId: "agy-implicit-allow-4",
+        cwd: repoA,
+        toolName: "run_command",
+        toolKind: "shell",
+        command: GRAY_COMMAND,
+      },
+      { ...opts, nowMs: baseMs + 900_000 },
+    );
+    expect(fourthA.decision).toBe("allow");
+    expect(fourthA.engine).toBe("system0");
+    expect(fourthA.reason).toContain("policy.exact");
+
+    const fourthB = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "agy-implicit-allow-b",
+        cwd: repoB,
+        toolCall: { id: "tc-b", name: "run_command", args: { CommandLine: GRAY_COMMAND } },
+      }),
+      { ...opts, nowMs: baseMs + 900_000 },
+    );
+    expect(fourthB.decision).toBe("force_ask");
+
+    const effectiveA = await loadEffectivePolicyCalibration({
+      cwd: repoA,
+      nowMs: baseMs + 900_000,
+    });
+    expect(
+      effectiveA.approvedRules.some((r) => r.command === GRAY_COMMAND && r.action === "allow"),
+    ).toBe(true);
+    const effectiveB = await loadEffectivePolicyCalibration({
+      cwd: repoB,
+      nowMs: baseMs + 900_000,
+    });
+    expect(effectiveB.approvedRules.some((r) => r.command === GRAY_COMMAND)).toBe(false);
+    expect(resolveRepoPolicyPath(repoA)).not.toBe(resolveRepoPolicyPath(repoB));
+  });
+
+  it("records implicit:deny (corrected_label=false) at Stop without PostToolUse, vetoes promotion and revokes a prior promoted allow rule", async () => {
+    const dir = await makeTempDir();
+    const repoA = await makeRepo(dir, "repo-a");
+    const opts = agyOptions(dir);
+    const feedbackFilePath = resolveDefaultFeedbackPath(opts.traceFilePath);
+    const baseMs = 1_770_000_000_000;
+
+    // Session S1 escalates but the user never lets it run (no PostToolUse)
+    const deniedPre = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "agy-denied",
+        cwd: repoA,
+        toolCall: { id: "tc-denied", name: "run_command", args: { CommandLine: GRAY_COMMAND } },
+      }),
+      { ...opts, nowMs: baseMs },
+    );
+    expect(deniedPre.decision).toBe("force_ask");
+    const pendingState = await readUnifiedSessionState(opts.stateFilePath);
+    const pending = pendingState.sessions["antigravity:agy-denied"]?.pendingEscalations;
+    expect(pending).toHaveLength(1);
+    expect(pending?.[0]?.toolCallId).toBe("tc-denied");
+    expect(pending?.[0]?.command).toBe(GRAY_COMMAND);
+
+    // Meanwhile another session earns the exact promotion in Repo A (3 approvals)
+    for (let i = 0; i < 3; i += 1) {
+      await runApprovedToolCall({
+        dir,
+        repo: repoA,
+        conversationId: "agy-approver",
+        toolCallId: `tc-ok-${i}`,
+        nowMs: baseMs + 10_000 + i * 200_000,
+      });
+    }
+    const promoted = await handleNormalizedPreToolEvent(
+      {
+        agent: "antigravity",
+        sessionId: "agy-probe",
+        cwd: repoA,
+        toolName: "run_command",
+        toolKind: "shell",
+        command: GRAY_COMMAND,
+      },
+      { ...opts, nowMs: baseMs + 700_000 },
+    );
+    expect(promoted.decision).toBe("allow");
+    expect(promoted.engine).toBe("system0");
+
+    // Stop for S1 (no PostToolUse ever arrived) => implicit deny + immediate revocation/veto
+    await handleAntigravityStopHook(
+      JSON.stringify({
+        conversationId: "agy-denied",
+        cwd: repoA,
+        terminationReason: "USER_CANCELED",
+      }),
+      { ...opts, nowMs: baseMs + 800_000 },
+    );
+
+    const rows = await readFeedbackRows(feedbackFilePath);
+    const denyRows = rows.filter((r) => r.notes?.startsWith("implicit:deny"));
+    expect(denyRows).toHaveLength(1);
+    expect(denyRows[0]?.status).toBe("overridden");
+    expect(denyRows[0]?.corrected_label).toBe(false);
+    expect(denyRows[0]?.notes).toBe("implicit:deny (agent:antigravity:stop)");
+    expect(denyRows[0]?.trace_id).toBe(
+      (await readTraces(opts.traceFilePath)).find(
+        (t) => t.schema_name === "bash_command_safety" && t.metadata?.thread_id === "agy-denied",
+      )?.trace_id,
+    );
+    expect(rows.filter((r) => r.notes?.startsWith("implicit:allow_once"))).toHaveLength(3);
+
+    const afterStop = await readUnifiedSessionState(opts.stateFilePath);
+    expect(afterStop.sessions["antigravity:agy-denied"]?.pendingEscalations).toBeUndefined();
+
+    const effective = await loadEffectivePolicyCalibration({
+      cwd: repoA,
+      nowMs: baseMs + 800_000,
+    });
+    expect(
+      effective.approvedRules.some((r) => r.command === GRAY_COMMAND && r.action === "allow"),
+    ).toBe(false);
+
+    const revoked = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "agy-after-deny",
+        cwd: repoA,
+        toolCall: { id: "tc-after", name: "run_command", args: { CommandLine: GRAY_COMMAND } },
+      }),
+      { ...opts, nowMs: baseMs + 900_000 },
+    );
+    expect(revoked.decision).toBe("force_ask");
+
+    // The veto holds even after 3 further approvals
+    for (let i = 0; i < 3; i += 1) {
+      await runApprovedToolCall({
+        dir,
+        repo: repoA,
+        conversationId: "agy-reapprover",
+        toolCallId: `tc-re-${i}`,
+        nowMs: baseMs + 1_000_000 + i * 200_000,
+      });
+    }
+    const stillVetoed = await handleAntigravityPreToolHook(
+      JSON.stringify({
+        conversationId: "agy-final",
+        cwd: repoA,
+        toolCall: { id: "tc-final", name: "run_command", args: { CommandLine: GRAY_COMMAND } },
+      }),
+      { ...opts, nowMs: baseMs + 2_000_000 },
+    );
+    expect(stillVetoed.decision).toBe("force_ask");
+    await validateTracesWithWorker(opts.traceFilePath);
+  });
+
+  it("matches PostToolUse by toolCallId, treats explicit user denial as implicit:deny, and silently drops stale or overflowing pending escalations", async () => {
+    const dir = await makeTempDir();
+    const repo = await makeRepo(dir, "repo-a");
+    const opts = agyOptions(dir);
+    const feedbackFilePath = resolveDefaultFeedbackPath(opts.traceFilePath);
+    const baseMs = 1_770_000_000_000;
+
+    const preOf = (id: string, command: string, nowMs: number) =>
+      handleAntigravityPreToolHook(
+        JSON.stringify({
+          conversationId: "agy-multi",
+          cwd: repo,
+          toolCall: { id, name: "run_command", args: { CommandLine: command } },
+        }),
+        { ...opts, nowMs },
+      );
+
+    expect((await preOf("tc-1", "npm run deploy:one", baseMs)).decision).toBe("force_ask");
+    expect((await preOf("tc-2", "npm run deploy:two", baseMs + 1_000)).decision).toBe("force_ask");
+
+    // Host explicitly reports the user rejecting call #1
+    await handleAntigravityPostToolHook(
+      JSON.stringify({
+        conversationId: "agy-multi",
+        cwd: repo,
+        toolCall: { id: "tc-1", name: "run_command", args: { CommandLine: "npm run deploy:one" } },
+        toolResult: { isError: true, stderr: "Error: user rejected this command" },
+      }),
+      { ...opts, nowMs: baseMs + 2_000 },
+    );
+    // Call #2 ran normally
+    await handleAntigravityPostToolHook(
+      JSON.stringify({
+        conversationId: "agy-multi",
+        cwd: repo,
+        toolCall: { id: "tc-2", name: "run_command", args: { CommandLine: "npm run deploy:two" } },
+        toolResult: { exitCode: 0 },
+      }),
+      { ...opts, nowMs: baseMs + 3_000 },
+    );
+
+    const rows = await readFeedbackRows(feedbackFilePath);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      status: "overridden",
+      corrected_label: false,
+      notes: "implicit:deny (agent:antigravity)",
+    });
+    expect(rows[1]).toMatchObject({
+      status: "approved",
+      corrected_label: true,
+      notes: "implicit:allow_once (agent:antigravity)",
+    });
+
+    // Stale pending escalation (>15 min) is dropped silently on Stop: no false denial
+    expect((await preOf("tc-3", "npm run deploy:three", baseMs + 10_000)).decision).toBe(
+      "force_ask",
+    );
+    await handleAntigravityStopHook(
+      JSON.stringify({ conversationId: "agy-multi", cwd: repo, terminationReason: "NO_TOOL_CALL" }),
+      { ...opts, nowMs: baseMs + 10_000 + 901_000 },
+    );
+    expect(await readFeedbackRows(feedbackFilePath)).toHaveLength(2);
+
+    // Pending list is bounded to 8 entries per session
+    for (let i = 0; i < 11; i += 1) {
+      await preOf(`tc-flood-${i}`, `npm run flood:${i}`, baseMs + 2_000_000 + i * 1_000);
+    }
+    const flooded = await readUnifiedSessionState(opts.stateFilePath);
+    const floodPending = flooded.sessions["antigravity:agy-multi"]?.pendingEscalations ?? [];
+    expect(floodPending).toHaveLength(8);
+    expect(floodPending[7]?.toolCallId).toBe("tc-flood-10");
+  });
+});
+
+interface ClaudePreToolHookOutputShape {
+  readonly hookSpecificOutput?: {
+    readonly permissionDecision?: string;
+    readonly permissionDecisionReason?: string;
+  };
+}
+
+describe("Claude Code PreToolUse exit-code-2 opt-in protocol", () => {
+  async function runClaudePreToolCli(
+    extraArgs: ReadonlyArray<string>,
+    payload: unknown,
+    dir: string,
+  ): Promise<{ stdout: string; stderr: string; exitCode: number | string | undefined }> {
+    const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+    Object.defineProperty(process, "stdin", {
+      value: NodeStream.Readable.from([JSON.stringify(payload)]),
+      configurable: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderr += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      return true;
+    });
+    process.exitCode = undefined;
+    try {
+      await runGuardianCli([
+        "hook",
+        "claude-pretool",
+        ...extraArgs,
+        "--trace-file",
+        NodePath.join(dir, ".tucana-code", "traces", "decision-trace.jsonl"),
+        "--budget-file",
+        NodePath.join(dir, ".tucana-code", "budget.json"),
+        "--state-file",
+        NodePath.join(dir, ".tucana-code", "session-state.json"),
+        "--config-file",
+        NodePath.join(dir, ".tucana-code", "config.json"),
+      ]);
+      return { stdout, stderr, exitCode: process.exitCode };
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+      if (stdinDescriptor) Object.defineProperty(process, "stdin", stdinDescriptor);
+    }
+  }
+
+  it("keeps the default exit-0 JSON protocol and, with --exit-code-2, mirrors deny reasons to stderr with exit code 2", async () => {
+    const dir = await makeTempDir();
+    const payload = {
+      session_id: "claude-exit2",
+      cwd: dir,
+      tool_name: "Bash",
+      tool_input: { command: "rm -rf /" },
+    };
+
+    const plain = await runClaudePreToolCli([], payload, dir);
+    expect(plain.exitCode).toBeUndefined();
+    const plainJson = JSON.parse(plain.stdout.trim()) as ClaudePreToolHookOutputShape;
+    expect(plainJson.hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(plain.stderr).toBe("");
+
+    const strict = await runClaudePreToolCli(["--exit-code-2"], payload, dir);
+    expect(strict.exitCode).toBe(2);
+    const strictJson = JSON.parse(strict.stdout.trim()) as ClaudePreToolHookOutputShape;
+    expect(strictJson.hookSpecificOutput?.permissionDecision).toBe("deny");
+    const reason = strictJson.hookSpecificOutput?.permissionDecisionReason ?? "";
+    expect(reason.length).toBeGreaterThan(0);
+    expect(strict.stderr).toBe(`${reason}\n`);
+
+    // Non-deny decisions never exit 2, even with --exit-code-2
+    const allowed = await runClaudePreToolCli(
+      ["--exit-code-2"],
+      { ...payload, tool_input: { command: "git status" } },
+      dir,
+    );
+    expect(allowed.exitCode).toBeUndefined();
+    expect(allowed.stderr).toBe("");
+    expect(
+      (JSON.parse(allowed.stdout.trim()) as ClaudePreToolHookOutputShape).hookSpecificOutput
+        ?.permissionDecision,
+    ).toBe("allow");
   });
 });

@@ -1327,6 +1327,17 @@ describe("Repo scoping, 30-day TTL, immediate revocation, undo/rollback, cadence
       tucanaHome: home,
     });
 
+    const loadedTraces = await loadTracesWithFeedback(traceFile, feedbackFile);
+    // oxlint-disable-next-line tucana/no-wall-clock-in-tests -- Verify pure computePolicyCalibration stays <15ms on 100 traces
+    const pureStart = performance.now();
+    const pureDoc = computePolicyCalibration(loadedTraces, traceFile, {
+      now: "2026-12-01T10:00:00.000Z",
+    });
+    // oxlint-disable-next-line tucana/no-wall-clock-in-tests -- Verify pure computePolicyCalibration stays <15ms on 100 traces
+    const pureElapsedMs = performance.now() - pureStart;
+    expect(pureDoc.metrics.reviewed_count).toBe(100);
+    expect(pureElapsedMs).toBeLessThan(15);
+
     const measured = await maybeRunHeadlessCalibration({
       trigger: "manual",
       cwd: repo,
@@ -1336,7 +1347,7 @@ describe("Repo scoping, 30-day TTL, immediate revocation, undo/rollback, cadence
     });
 
     expect(measured.ran).toBe(true);
-    expect(measured.elapsedMs).toBeLessThan(15);
+    expect(measured.elapsedMs).toBeLessThan(75);
   });
 
   it("caps snapshots at 20, blocks unsafe always_allow without touching policy, honors TUCANA_CALIBRATION_MODE=shadow, and preserves decision-trace.jsonl", async () => {

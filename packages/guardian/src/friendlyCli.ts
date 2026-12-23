@@ -14,7 +14,11 @@ import {
   type LocalCurrency,
 } from "./budget.ts";
 import { readTucanaConfig, resolveDefaultConfigPath, updateTucanaModeConfig } from "./config.ts";
-import { readControlTowerSnapshot, recordTraceFeedback } from "./controlTower.ts";
+import {
+  readControlTowerSnapshot,
+  recordTraceFeedback,
+  resolveDefaultFeedbackPath,
+} from "./controlTower.ts";
 import { detectAntigravityApp, detectInstalledAgentClis } from "./environmentDetect.ts";
 import {
   guardCommand,
@@ -32,6 +36,11 @@ import {
   type ApprovedSystem0Rule,
   type GuardianProfile,
 } from "./policy.ts";
+import {
+  isPromotionBlockedCommand,
+  maybeRunHeadlessCalibration,
+} from "./ratchet.ts";
+import { validatePromotableExactCommand } from "./system0.ts";
 
 function readFlagValue(args: ReadonlyArray<string>, name: string): string | undefined {
   for (let i = 0; i < args.length; i += 1) {
@@ -241,43 +250,138 @@ export async function executeGuardedCommand(
     }
   }
 
+  const explicitPolicyPath = options.policyFilePath?.trim() || undefined;
   let promotedRule: ApprovedSystem0Rule | undefined;
   let promotionError: string | undefined;
+  let promotableCommandNormalized: string | undefined;
+
   if (alwaysAllow) {
-    try {
-      const promoted = await appendApprovedSystem0Rule({
-        command: options.command,
-        traceId: evaluation.traceId,
-        ...(options.policyFilePath ? { policyFilePath: options.policyFilePath } : {}),
-        sourceTraceFile: evaluation.traceFilePath,
-        reason: "Approved via tucana-code run interactive [a] prompt",
-      });
-      promotedRule = promoted.rule;
-      process.stderr.write(
-        `[Tucana Check] Always-allow exact rule saved to ${promoted.filePath}\n`,
-      );
-    } catch (err) {
-      promotionError = err instanceof Error ? err.message : String(err);
-      process.stderr.write(
-        `[Tucana Check] Could not save always-allow rule (${promotionError}); allowing this run once.\n`,
-      );
+    if (explicitPolicyPath) {
+      try {
+        const promoted = await appendApprovedSystem0Rule({
+          command: options.command,
+          traceId: evaluation.traceId,
+          policyFilePath: explicitPolicyPath,
+          sourceTraceFile: evaluation.traceFilePath,
+          reason: "Approved via tucana-code run interactive [a] prompt",
+        });
+        promotedRule = promoted.rule;
+        process.stderr.write(
+          `[Tucana Check] Always-allow exact rule saved to ${promoted.filePath}\n`,
+        );
+      } catch (err) {
+        promotionError = err instanceof Error ? err.message : String(err);
+        process.stderr.write(
+          `[Tucana Check] Could not save always-allow rule (${promotionError}); allowing this run once.\n`,
+        );
+      }
+    } else {
+      const exactCheck = validatePromotableExactCommand(options.command);
+      if (!exactCheck.ok) {
+        promotionError = exactCheck.reason;
+      } else {
+        const blockCheck = isPromotionBlockedCommand(exactCheck.normalized);
+        if (blockCheck.blocked) {
+          promotionError = `Refused to promote command blocked by safety ratchet (${blockCheck.category}): ${exactCheck.normalized}`;
+        } else {
+          promotableCommandNormalized = exactCheck.normalized;
+        }
+      }
+      if (promotionError) {
+        process.stderr.write(
+          `[Tucana Check] Could not save always-allow rule (${promotionError}); allowing this run once.\n`,
+        );
+      }
     }
   }
+
+  const alwaysAllowPromotable = alwaysAllow && !promotionError;
+  const implicitNotes =
+    options.yes === true
+      ? "implicit:allow_once (--yes)"
+      : alwaysAllow
+        ? alwaysAllowPromotable
+          ? "implicit:always_allow (tty)"
+          : "implicit:allow_once (tty, exact promotion rejected by fail-safe)"
+        : approved
+          ? "implicit:allow_once (tty)"
+          : "implicit:deny (tty)";
+  const feedbackFilePath =
+    options.feedbackFilePath ?? resolveDefaultFeedbackPath(evaluation.traceFilePath);
+  const reviewedAt = new Date().toISOString();
 
   await recordTraceFeedback({
     traceId: evaluation.traceId,
     status: feedbackStatus,
-    notes:
-      options.yes === true
-        ? "Approved via --yes on escalate"
-        : alwaysAllow
-          ? promotedRule
-            ? "Approved & promoted exact rule via interactive TTY [a]"
-            : "Approved once via interactive TTY [a] (exact promotion rejected by fail-safe)"
-          : `Interactive TTY run (${feedbackStatus})`,
+    // Escalated traces carry prediction.value=false, so an explicit human approval flips the label to true.
+    correctedLabel: approved,
+    notes: implicitNotes,
     traceFilePath: evaluation.traceFilePath,
-    ...(options.feedbackFilePath ? { feedbackFilePath: options.feedbackFilePath } : {}),
+    feedbackFilePath,
+    reviewedAt,
   }).catch(() => undefined);
+
+  // Best-effort headless safety ratchet: skip duplicate calibration when an explicit policyFilePath
+  // was already updated via appendApprovedSystem0Rule; otherwise calibrate repo-scoped/shadow-aware policy.
+  const alreadyUpdatedExplicitPolicy = Boolean(explicitPolicyPath && alwaysAllow && promotedRule);
+  if (!alreadyUpdatedExplicitPolicy) {
+    const calibrationTrigger =
+      alwaysAllowPromotable ? "always_allow" : approved ? "allow_once" : "deny";
+    try {
+      const calibration = await maybeRunHeadlessCalibration({
+        trigger: calibrationTrigger,
+        command: options.command,
+        ...(options.cwd ? { cwd: options.cwd } : {}),
+        traceFilePath: evaluation.traceFilePath,
+        feedbackFilePath,
+        ...(explicitPolicyPath ? { policyFilePath: explicitPolicyPath } : {}),
+        ...(options.configFilePath ? { configFilePath: options.configFilePath } : {}),
+        now: reviewedAt,
+      });
+      if (
+        alwaysAllowPromotable &&
+        !explicitPolicyPath &&
+        calibration.calibrationMode !== "shadow" &&
+        calibration.activePolicyTouched
+      ) {
+        const targetCmd = promotableCommandNormalized ?? options.command.trim();
+        const candidate = calibration.document?.system0_rule_candidates.find(
+          (cand) =>
+            cand.approved &&
+            cand.action === "allow" &&
+            cand.match_type === "exact" &&
+            cand.command === targetCmd,
+        );
+        if (candidate) {
+          promotedRule = {
+            id: candidate.id,
+            action: candidate.action,
+            match_type: candidate.match_type,
+            command: candidate.command,
+            approved: true,
+            support_count: candidate.support_count,
+            source_trace_ids: candidate.source_trace_ids,
+            reason: candidate.reason,
+          };
+          process.stderr.write(
+            `[Tucana Check] Always-allow exact rule saved to ${calibration.policyFilePath}\n`,
+          );
+        }
+      } else if (
+        alwaysAllowPromotable &&
+        !explicitPolicyPath &&
+        calibration.calibrationMode === "shadow" &&
+        calibration.shadowWritten &&
+        calibration.shadowPolicyPath
+      ) {
+        process.stderr.write(
+          `[Tucana Check] Shadow candidate written to ${calibration.shadowPolicyPath} (active policy untouched)\n`,
+        );
+      }
+    } catch {
+      // Ratchet calibration must never block the user's command
+    }
+  }
 
   if (!approved) {
     process.stderr.write("[Tucana Check] Command cancelled.\n");

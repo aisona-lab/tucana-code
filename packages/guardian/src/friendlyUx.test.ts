@@ -39,8 +39,11 @@ import {
   readTucanaConfig,
   reconcileOrphanedAgentHooks,
   resolveEffectiveAgentHookStatus,
+  resolveDefaultPolicyPath,
   resolveHookCommandPrefix,
   resolveModelRateCard,
+  resolveRepoPolicyPath,
+  resolveShadowPolicyPath,
   runBudgetCli,
   runDoctor,
   runGuardianCli,
@@ -57,6 +60,7 @@ const ISOLATED_ENV_KEYS = [
   "TUCANA_CONFIG_FILE",
   "TUCANA_TRACE_FILE",
   "TUCANA_POLICY_FILE",
+  "TUCANA_CALIBRATION_MODE",
   "TUCANA_PROFILE",
   "TUCANA_KEV_URL",
   "TUCANA_KEV_MODEL",
@@ -1517,5 +1521,348 @@ describe("Friendly UX, local currency, Big 4 hooks, and xAI Grok support", () =>
       appPaths: [],
     });
     expect(detectedAgyCli.installed).toBe(true);
+  });
+});
+
+describe("tucana-code run implicit feedback, per-repo exact promotion & policy CLI", () => {
+  const GRAY_COMMAND = "npm run deploy:staging";
+
+  interface FeedbackRow {
+    readonly trace_id: string;
+    readonly status: string;
+    readonly corrected_label?: unknown;
+    readonly notes?: string;
+  }
+
+  async function readRows(feedbackFilePath: string): Promise<FeedbackRow[]> {
+    const raw = await NodeFSP.readFile(feedbackFilePath, "utf8").catch(() => "");
+    return raw
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as FeedbackRow);
+  }
+
+  async function makeRepo(parent: string, name: string): Promise<string> {
+    const repo = NodePath.join(parent, name);
+    await NodeFSP.mkdir(NodePath.join(repo, ".git"), { recursive: true });
+    return repo;
+  }
+
+  function paths(dir: string) {
+    return {
+      traceFilePath: NodePath.join(dir, "run-traces.jsonl"),
+      feedbackFilePath: NodePath.join(dir, "feedback.jsonl"),
+      budgetFilePath: NodePath.join(dir, "run-budget.json"),
+      configFilePath: NodePath.join(dir, "run-config.json"),
+    };
+  }
+
+  it("promotes the exact command per repo after 3x [y] (implicit:allow_once, corrected_label=true) and never in other repos", async () => {
+    const dir = await makeTempDir();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const repoA = await makeRepo(dir, "repo-a");
+    const repoB = await makeRepo(dir, "repo-b");
+    const p = paths(dir);
+    const spawned: string[] = [];
+    const spawnImpl = async (cmd: string) => {
+      spawned.push(cmd);
+      return 0;
+    };
+    let prompts = 0;
+    const promptImpl = async () => {
+      prompts += 1;
+      return "allow" as const;
+    };
+
+    for (let i = 0; i < 3; i += 1) {
+      const outcome = await executeGuardedCommand({
+        command: GRAY_COMMAND,
+        cwd: repoA,
+        ...p,
+        isTTY: true,
+        promptImpl,
+        spawnImpl,
+      });
+      expect(outcome.executed).toBe(true);
+      expect(outcome.evaluation.verdict).toBe("escalate");
+      expect(outcome.feedbackRecorded).toBe("approved");
+    }
+    expect(prompts).toBe(3);
+
+    const rows = await readRows(p.feedbackFilePath);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.status).toBe("approved");
+      expect(row.corrected_label).toBe(true);
+      expect(row.notes).toBe("implicit:allow_once (tty)");
+    }
+
+    // 4th run in Repo A auto-allows in System 0 without prompting
+    const fourth = await executeGuardedCommand({
+      command: GRAY_COMMAND,
+      cwd: repoA,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => {
+        throw new Error("must not prompt after exact promotion in the same repo");
+      },
+      spawnImpl,
+    });
+    expect(fourth.executed).toBe(true);
+    expect(fourth.evaluation.verdict).toBe("allow");
+    expect(fourth.evaluation.engine).toBe("system0");
+    expect(fourth.evaluation.latencyMs).toBeLessThan(5);
+
+    // Repo B still escalates; --yes records implicit:allow_once (--yes)
+    const inB = await executeGuardedCommand({
+      command: GRAY_COMMAND,
+      cwd: repoB,
+      ...p,
+      yes: true,
+      isTTY: false,
+      spawnImpl,
+    });
+    expect(inB.evaluation.verdict).toBe("escalate");
+    expect(inB.executed).toBe(true);
+    const rowsAfterYes = await readRows(p.feedbackFilePath);
+    expect(rowsAfterYes.at(-1)).toMatchObject({
+      status: "approved",
+      corrected_label: true,
+      notes: "implicit:allow_once (--yes)",
+    });
+    expect(spawned).toHaveLength(5);
+
+    // decision-trace.jsonl never carries feedback; it lives only in feedback.jsonl
+    const traces = (await NodeFSP.readFile(p.traceFilePath, "utf8"))
+      .split(/\r?\n/u)
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line) as { human_feedback: unknown });
+    expect(traces.every((t) => t.human_feedback === null)).toBe(true);
+  });
+
+  it("[N] vetoes promotion and revokes a promoted allow rule (implicit:deny, corrected_label=false)", async () => {
+    const dir = await makeTempDir();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const repoA = await makeRepo(dir, "repo-a");
+    const p = paths(dir);
+    const spawnImpl = async () => 0;
+
+    // The outer run escalates, then (while the human deliberates) the exact command earns promotion
+    // through 3 approvals elsewhere; the human then answers [N] => immediate revocation + veto.
+    let promotedDuringPrompt = false;
+    const outer = await executeGuardedCommand({
+      command: GRAY_COMMAND,
+      cwd: repoA,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => {
+        for (let i = 0; i < 3; i += 1) {
+          await executeGuardedCommand({
+            command: GRAY_COMMAND,
+            cwd: repoA,
+            ...p,
+            isTTY: true,
+            promptImpl: async () => "allow",
+            spawnImpl,
+          });
+        }
+        const probe = await guardCommand({
+          command: GRAY_COMMAND,
+          cwd: repoA,
+          traceFilePath: p.traceFilePath,
+          budgetFilePath: p.budgetFilePath,
+          configFilePath: p.configFilePath,
+        });
+        promotedDuringPrompt = probe.verdict === "allow" && probe.engine === "system0";
+        return "deny";
+      },
+      spawnImpl,
+    });
+    expect(promotedDuringPrompt).toBe(true);
+    expect(outer.executed).toBe(false);
+    expect(outer.exitCode).toBe(3);
+    expect(outer.feedbackRecorded).toBe("overridden");
+
+    const rows = await readRows(p.feedbackFilePath);
+    const denyRows = rows.filter((r) => r.notes === "implicit:deny (tty)");
+    expect(denyRows).toHaveLength(1);
+    expect(denyRows[0]).toMatchObject({
+      trace_id: outer.evaluation.traceId,
+      status: "overridden",
+      corrected_label: false,
+    });
+
+    // Revoked: the next run in Repo A prompts again
+    let prompts = 0;
+    const afterDeny = await executeGuardedCommand({
+      command: GRAY_COMMAND,
+      cwd: repoA,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => {
+        prompts += 1;
+        return "deny";
+      },
+      spawnImpl,
+    });
+    expect(afterDeny.evaluation.verdict).toBe("escalate");
+    expect(prompts).toBe(1);
+
+    // Veto is sticky: 3 further [y] approvals never re-promote it
+    for (let i = 0; i < 3; i += 1) {
+      await executeGuardedCommand({
+        command: GRAY_COMMAND,
+        cwd: repoA,
+        ...p,
+        isTTY: true,
+        promptImpl: async () => "allow",
+        spawnImpl,
+      });
+    }
+    const stillAsks = await guardCommand({
+      command: GRAY_COMMAND,
+      cwd: repoA,
+      traceFilePath: p.traceFilePath,
+      budgetFilePath: p.budgetFilePath,
+      configFilePath: p.configFilePath,
+    });
+    expect(stillAsks.verdict).toBe("escalate");
+  });
+
+  it("records implicit:always_allow for [a] and dispatches `policy status` through runGuardianCli", async () => {
+    const dir = await makeTempDir();
+    const repoA = await makeRepo(dir, "repo-a");
+    const p = paths(dir);
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    const always = await executeGuardedCommand({
+      command: "node scripts/verify-contract-parity.mjs",
+      cwd: repoA,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => "always",
+      spawnImpl: async () => 0,
+    });
+    expect(always.executed).toBe(true);
+    expect(always.promotedRule?.command).toBe("node scripts/verify-contract-parity.mjs");
+    const rows = await readRows(p.feedbackFilePath);
+    expect(rows.at(-1)).toMatchObject({
+      status: "approved",
+      corrected_label: true,
+      notes: "implicit:always_allow (tty)",
+    });
+
+    // Repo-scoped [a] must NOT leak to global policy or Repo B
+    await expect(NodeFSP.stat(resolveDefaultPolicyPath())).rejects.toThrow();
+    const repoB = await makeRepo(dir, "repo-b");
+    const allowedInA = await guardCommand({
+      command: "node scripts/verify-contract-parity.mjs",
+      cwd: repoA,
+      traceFilePath: p.traceFilePath,
+      budgetFilePath: p.budgetFilePath,
+      configFilePath: p.configFilePath,
+    });
+    expect(allowedInA.verdict).toBe("allow");
+    expect(allowedInA.engine).toBe("system0");
+    const escalatesInB = await guardCommand({
+      command: "node scripts/verify-contract-parity.mjs",
+      cwd: repoB,
+      traceFilePath: p.traceFilePath,
+      budgetFilePath: p.budgetFilePath,
+      configFilePath: p.configFilePath,
+    });
+    expect(escalatesInB.verdict).toBe("escalate");
+
+    // In shadow calibration mode, [a] writes only policy-calibration.shadow.json and leaves active policy untouched
+    process.env.TUCANA_CALIBRATION_MODE = "shadow";
+    const shadowRepo = await makeRepo(dir, "repo-shadow");
+    const shadowOutcome = await executeGuardedCommand({
+      command: "npm run deploy:shadow-check",
+      cwd: shadowRepo,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => "always",
+      spawnImpl: async () => 0,
+    });
+    expect(shadowOutcome.executed).toBe(true);
+    expect(shadowOutcome.promotedRule).toBeUndefined();
+    const shadowRepoPolicy = resolveRepoPolicyPath(shadowRepo);
+    await expect(NodeFSP.stat(shadowRepoPolicy)).rejects.toThrow();
+    const shadowDoc = JSON.parse(
+      await NodeFSP.readFile(resolveShadowPolicyPath(shadowRepoPolicy), "utf8"),
+    ) as { system0_rule_candidates: Array<{ command: string }> };
+    expect(
+      shadowDoc.system0_rule_candidates.some((c) => c.command === "npm run deploy:shadow-check"),
+    ).toBe(true);
+
+    // [a] without policyFilePath still respects fail-safe rejection
+    delete process.env.TUCANA_CALIBRATION_MODE;
+    const rejected = await executeGuardedCommand({
+      command: "npm run deploy:staging > /tmp/out.log",
+      cwd: repoB,
+      ...p,
+      isTTY: true,
+      promptImpl: async () => "always",
+      spawnImpl: async () => 0,
+    });
+    expect(rejected.executed).toBe(true);
+    expect(rejected.promotedRule).toBeUndefined();
+    expect(rejected.promotionError).toContain("Refused to promote");
+    expect((await readRows(p.feedbackFilePath)).at(-1)).toMatchObject({
+      status: "approved",
+      corrected_label: true,
+      notes: "implicit:allow_once (tty, exact promotion rejected by fail-safe)",
+    });
+
+    const statusOut = await captureOutput(() =>
+      runGuardianCli([
+        "policy",
+        "status",
+        "--json",
+        "--cwd",
+        repoA,
+        "--trace-file",
+        p.traceFilePath,
+        "--feedback-file",
+        p.feedbackFilePath,
+        "--config-file",
+        p.configFilePath,
+      ]),
+    );
+    expect(statusOut.exitCode).toBeUndefined();
+    const status = JSON.parse(statusOut.stdout) as {
+      calibrationMode: string;
+      repo: { repoKey: string; label: string };
+      feedbackCount: number;
+      effective: { activeAllowCount: number };
+    };
+    expect(status.calibrationMode).toBe("auto");
+    expect(status.repo.label).toBe("repo-a");
+    expect(status.repo.repoKey).toMatch(/^[0-9a-f]{16}$/u);
+    expect(status.feedbackCount).toBe(3);
+    expect(status.effective.activeAllowCount).toBe(1);
+
+    const humanOut = await captureOutput(() =>
+      runGuardianCli([
+        "policy",
+        "status",
+        "--cwd",
+        repoA,
+        "--trace-file",
+        p.traceFilePath,
+        "--feedback-file",
+        p.feedbackFilePath,
+        "--config-file",
+        p.configFilePath,
+      ]),
+    );
+    expect(humanOut.stdout).toContain("Calibration Mode:");
+    expect(humanOut.stdout).toContain("Repo Scope:");
+
+    const helpOut = await captureOutput(() => runGuardianCli(["--help"]));
+    expect(helpOut.stdout).toContain("policy status|calibrate|undo|rollback|apply-thresholds");
+    const policyHelp = await captureOutput(() => runGuardianCli(["policy", "--help"]));
+    expect(policyHelp.stdout).toContain("policy apply-thresholds");
   });
 });
