@@ -513,6 +513,35 @@ export function renderStandaloneControlTowerHtml(): string {
       background: var(--bg-canvas);
       color: var(--text-primary);
     }
+    .feedback-banner-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .policy-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .policy-meta-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .policy-relax-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
     .banner.ok {
       background: var(--status-safe-bg);
       border-color: var(--status-safe-border);
@@ -1071,6 +1100,29 @@ export function renderStandaloneControlTowerHtml(): string {
       </div>
     </section>
 
+    <!-- Learned Rules & Safety Ratchet -->
+    <section class="card" id="policy-ratchet-card">
+      <div class="policy-header">
+        <div>
+          <h2 id="policy-title" style="margin:0;">Learned Rules &amp; Safety Ratchet</h2>
+          <p class="muted" id="policy-subtitle" style="margin:2px 0 0;">Exact System 0 promotions (30d TTL, repo-scoped) &amp; threshold ratchet. Deny always vetoes.</p>
+        </div>
+        <div class="policy-meta-badges">
+          <span class="badge pill-info" id="policy-mode-badge">Asymmetric Ratchet</span>
+          <span class="badge pill-muted" id="policy-thresholds-badge">allow &gt;= 0.95 · block &lt;= 0.25</span>
+          <button class="btn btn-xs hidden" id="policy-rollback-btn" type="button">Rollback</button>
+        </div>
+      </div>
+      <div class="banner ok policy-relax-bar hidden" id="policy-relax-bar" role="status">
+        <span id="policy-relax-text"></span>
+        <button class="btn btn-primary btn-xs" id="policy-apply-thresholds-btn" type="button">Apply</button>
+      </div>
+      <div class="muted hidden" id="policy-shadow-note"></div>
+      <div class="agent-list" id="policy-rules-list">
+        <div class="muted" id="policy-empty-note">No active learned rules yet. Click Always Allow or approve a safe command 3x.</div>
+      </div>
+    </section>
+
     <!-- Collapsible Advanced Control Tower Metrics -->
     <section class="card" id="control-tower-strip">
       <details>
@@ -1253,6 +1305,24 @@ export function renderStandaloneControlTowerHtml(): string {
         subSavingsActualPrefix: "Actual cache hits",
         subSavingsMixedSuffix: "+ shield est.",
         subSavingsActualTelemetry: "Actual transcript telemetry · Shield est.",
+        policyTitle: "Learned Rules & Safety Ratchet",
+        policySubtitle: "Exact System 0 promotions (30d TTL, repo-scoped) & threshold ratchet. Deny always vetoes.",
+        policyModeShadow: "Shadow",
+        policyModeRatchet: "Asymmetric Ratchet",
+        policyRollbackBtn: "Rollback",
+        policyApplyBtn: "Apply",
+        policyUndoBtn: "Undo",
+        policyScopeRepo: "Repo",
+        policyScopeGlobal: "Global",
+        policyTtlDaysSuffix: "d left",
+        policyNoTtl: "No TTL",
+        policyEmpty: "No active learned rules yet. Click Always Allow or approve a safe command 3x.",
+        policyRelaxTpl: "Threshold relaxation ready: allow >= {cur} -> {next} ({count} clean samples, ECE {ece})",
+        policyUndoneMsg: "Undid exact rule: ",
+        policyRollbackMsg: "Policy rolled back to snapshot ",
+        policyAppliedMsg: "Thresholds relaxed: allow >= ",
+        revokedMsg: "Rule vetoed & revoked: ",
+        policyShadowNoteTpl: "Shadow mode: {count} candidate(s) staged (active policy untouched).",
       },
       es: {
         updateBadge: "Nueva Versión",
@@ -1391,6 +1461,24 @@ export function renderStandaloneControlTowerHtml(): string {
         subSavingsActualPrefix: "Caché real",
         subSavingsMixedSuffix: "+ est. escudo",
         subSavingsActualTelemetry: "Telemetría real · Est. escudo",
+        policyTitle: "Reglas Aprendidas y Trinquete",
+        policySubtitle: "Promociones exactas Sistema 0 (TTL 30d, por repo) y trinquete. Denegar siempre veta.",
+        policyModeShadow: "Shadow",
+        policyModeRatchet: "Trinquete Asimétrico",
+        policyRollbackBtn: "Revertir",
+        policyApplyBtn: "Aplicar",
+        policyUndoBtn: "Deshacer",
+        policyScopeRepo: "Repo",
+        policyScopeGlobal: "Global",
+        policyTtlDaysSuffix: "d restantes",
+        policyNoTtl: "Sin TTL",
+        policyEmpty: "Sin reglas aprendidas aún. Usa Permitir siempre o aprueba un comando seguro 3 veces.",
+        policyRelaxTpl: "Relajación de umbral lista: allow >= {cur} -> {next} ({count} muestras limpias, ECE {ece})",
+        policyUndoneMsg: "Regla exacta deshecha: ",
+        policyRollbackMsg: "Política revertida al snapshot ",
+        policyAppliedMsg: "Umbrales actualizados: allow >= ",
+        revokedMsg: "Regla vetada y revocada: ",
+        policyShadowNoteTpl: "Modo Shadow: {count} candidato(s) en espera (política activa intacta).",
       }
     };
 
@@ -1402,6 +1490,7 @@ export function renderStandaloneControlTowerHtml(): string {
 
     let statusCache = null;
     let telemetryCache = null;
+    let policyCache = null;
     let updateCache = null;
     let isUpdating = false;
     let lastUpdateCheckMs = 0;
@@ -1514,6 +1603,8 @@ export function renderStandaloneControlTowerHtml(): string {
       const tryCard = document.getElementById("try-shield-card");
       tryCard.classList.toggle("hidden", wizardOpen);
       document.getElementById("recent-activity-card").classList.toggle("hidden", wizardOpen);
+      const policyCard = document.getElementById("policy-ratchet-card");
+      if (policyCard) policyCard.classList.toggle("hidden", wizardOpen);
       document.getElementById("control-tower-strip").classList.toggle("hidden", wizardOpen);
       if (wizardOpen) {
         tryCard.classList.remove("spotlight");
@@ -1621,11 +1712,22 @@ export function renderStandaloneControlTowerHtml(): string {
       document.getElementById("ct-lbl-verifier").textContent = t("ctLblVerifier");
       document.getElementById("ct-lbl-router").textContent = t("ctLblRouter");
       document.getElementById("ct-lbl-s1-sandbox").textContent = t("ctLblS1Sandbox");
+      const policyTitleEl = document.getElementById("policy-title");
+      if (policyTitleEl) policyTitleEl.textContent = t("policyTitle");
+      const policySubEl = document.getElementById("policy-subtitle");
+      if (policySubEl) policySubEl.textContent = t("policySubtitle");
+      const policyRbEl = document.getElementById("policy-rollback-btn");
+      if (policyRbEl) policyRbEl.textContent = t("policyRollbackBtn");
+      const policyApplyEl = document.getElementById("policy-apply-thresholds-btn");
+      if (policyApplyEl) policyApplyEl.textContent = t("policyApplyBtn");
       if (statusCache) {
         renderStatus(statusCache);
       }
       if (telemetryCache) {
         renderTelemetry(telemetryCache);
+      }
+      if (policyCache) {
+        renderPolicyStatus(policyCache);
       }
       if (updateCache) {
         renderUpdateState(updateCache);
@@ -1784,6 +1886,30 @@ export function renderStandaloneControlTowerHtml(): string {
       el.textContent = message;
       el.classList.remove("hidden", "ok", "warn", "bad");
       el.classList.add(cls);
+    }
+
+    function showPromotedFeedback(command, ruleId) {
+      const el = document.getElementById("global-feedback");
+      el.innerHTML = "";
+      el.classList.remove("hidden", "ok", "warn", "bad");
+      el.classList.add("ok");
+      const row = document.createElement("div");
+      row.className = "feedback-banner-row";
+      const msgSpan = document.createElement("span");
+      msgSpan.textContent = t("promotedMsg") + command;
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.id = "feedback-undo-btn";
+      undoBtn.className = "btn btn-xs";
+      undoBtn.dataset.undoCommand = command;
+      if (ruleId) undoBtn.dataset.undoRuleId = ruleId;
+      undoBtn.textContent = t("policyUndoBtn");
+      undoBtn.addEventListener("click", () => {
+        undoBtn.disabled = true;
+        void undoLearnedRule({ ...(ruleId ? { ruleId } : {}), command });
+      });
+      row.append(msgSpan, undoBtn);
+      el.appendChild(row);
     }
 
     async function apiJson(url, options) {
@@ -2666,6 +2792,170 @@ export function renderStandaloneControlTowerHtml(): string {
       renderTelemetry(telemetry);
     }
 
+    function formatRuleTtlLabel(expiresAt) {
+      if (!expiresAt) return t("policyNoTtl");
+      const expMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expMs)) return t("policyNoTtl");
+      const daysLeft = Math.max(0, Math.ceil((expMs - Date.now()) / 86400000));
+      return String(daysLeft) + t("policyTtlDaysSuffix");
+    }
+
+    function renderPolicyStatus(policy) {
+      policyCache = policy || null;
+      const modeBadge = document.getElementById("policy-mode-badge");
+      const threshBadge = document.getElementById("policy-thresholds-badge");
+      const rollbackBtn = document.getElementById("policy-rollback-btn");
+      const relaxBar = document.getElementById("policy-relax-bar");
+      const relaxText = document.getElementById("policy-relax-text");
+      const applyBtn = document.getElementById("policy-apply-thresholds-btn");
+      const shadowNote = document.getElementById("policy-shadow-note");
+      const list = document.getElementById("policy-rules-list");
+      if (!modeBadge || !threshBadge || !list) return;
+
+      const isShadow = Boolean(policy && policy.calibrationMode === "shadow");
+      modeBadge.textContent = isShadow ? t("policyModeShadow") : t("policyModeRatchet");
+      modeBadge.className = "badge " + (isShadow ? "pill-warn" : "pill-info");
+
+      const eff = (policy && policy.effective) || {};
+      const allowMin = typeof eff.autoAllowMin === "number" ? eff.autoAllowMin : 0.95;
+      const blockMax = typeof eff.autoBlockMax === "number" ? eff.autoBlockMax : 0.25;
+      threshBadge.textContent = "allow >= " + allowMin + " · block <= " + blockMax;
+
+      const snapshots = Array.isArray(policy && policy.snapshots) ? policy.snapshots : [];
+      if (rollbackBtn) {
+        rollbackBtn.textContent = t("policyRollbackBtn");
+        rollbackBtn.classList.toggle("hidden", snapshots.length === 0);
+      }
+
+      const suggestion = policy && policy.pendingThresholdSuggestion;
+      if (relaxBar && relaxText) {
+        if (suggestion) {
+          relaxText.textContent = t("policyRelaxTpl")
+            .replace("{cur}", String(suggestion.currentAutoAllowMin))
+            .replace("{next}", String(suggestion.suggestedAutoAllowMin))
+            .replace("{count}", String(suggestion.reviewedCount))
+            .replace("{ece}", Number(suggestion.ece || 0).toFixed(3));
+          if (applyBtn) applyBtn.textContent = t("policyApplyBtn");
+          relaxBar.classList.remove("hidden");
+        } else {
+          relaxText.textContent = "";
+          relaxBar.classList.add("hidden");
+        }
+      }
+
+      if (shadowNote) {
+        const shadow = policy && policy.shadow;
+        if (isShadow && shadow && shadow.exists) {
+          shadowNote.textContent = t("policyShadowNoteTpl").replace(
+            "{count}",
+            String(shadow.candidateCount || 0),
+          );
+          shadowNote.classList.remove("hidden");
+        } else {
+          shadowNote.textContent = "";
+          shadowNote.classList.add("hidden");
+        }
+      }
+
+      const rawRules = Array.isArray(policy && policy.rules) ? policy.rules : [];
+      const activeRules = rawRules.filter(
+        (rule) =>
+          rule &&
+          rule.approved === true &&
+          !rule.undone &&
+          !rule.expired &&
+          (rule.action === "block" || !rule.vetoed),
+      );
+
+      list.innerHTML = "";
+      if (activeRules.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.id = "policy-empty-note";
+        empty.textContent = t("policyEmpty");
+        list.appendChild(empty);
+        return;
+      }
+
+      for (const rule of activeRules) {
+        const row = document.createElement("div");
+        row.className = "agent-row";
+        row.dataset.ruleId = rule.id || "";
+        row.dataset.ruleCommand = rule.command || "";
+
+        const meta = document.createElement("div");
+        meta.className = "agent-meta";
+        const topLine = document.createElement("div");
+        topLine.className = "agent-name";
+
+        const cmdCode = document.createElement("code");
+        cmdCode.textContent = rule.command || "";
+
+        const actBadge = document.createElement("span");
+        actBadge.className = "badge " + (rule.action === "block" ? "pill-bad" : "pill-ok");
+        actBadge.textContent = String(rule.action || "allow").toUpperCase();
+
+        const scopeBadge = document.createElement("span");
+        scopeBadge.className = "badge pill-info";
+        scopeBadge.textContent =
+          rule.scope === "global" ? t("policyScopeGlobal") : t("policyScopeRepo");
+
+        const ttlBadge = document.createElement("span");
+        ttlBadge.className = "badge pill-muted";
+        ttlBadge.textContent = formatRuleTtlLabel(rule.expiresAt);
+
+        topLine.append(cmdCode, actBadge, scopeBadge, ttlBadge);
+        meta.appendChild(topLine);
+        row.appendChild(meta);
+
+        const undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "btn btn-xs";
+        undoBtn.dataset.policyUndo = "true";
+        undoBtn.textContent = t("policyUndoBtn");
+        undoBtn.addEventListener("click", () => {
+          undoBtn.disabled = true;
+          void undoLearnedRule({
+            ...(rule.id ? { ruleId: rule.id } : {}),
+            ...(rule.command ? { command: rule.command } : {}),
+            ...(rule.scope ? { scope: rule.scope } : {}),
+          }).finally(() => {
+            undoBtn.disabled = false;
+          });
+        });
+        row.appendChild(undoBtn);
+        list.appendChild(row);
+      }
+    }
+
+    async function loadPolicyStatus() {
+      try {
+        const policy = await apiJson("/api/tucana/policy");
+        renderPolicyStatus(policy);
+      } catch {
+        // Keep existing UI state if policy endpoint is temporarily unavailable
+      }
+    }
+
+    async function undoLearnedRule(payload) {
+      try {
+        const res = await apiJson("/api/tucana/policy/undo", {
+          method: "POST",
+          body: JSON.stringify(payload || {}),
+        });
+        if (res.policyStatus) renderPolicyStatus(res.policyStatus);
+        else await loadPolicyStatus();
+        if (res.telemetry) renderTelemetry(res.telemetry);
+        const undoneCmd =
+          (res.undone && res.undone.undoneRule && res.undone.undoneRule.command) ||
+          (payload && payload.command) ||
+          "";
+        showFeedback(t("policyUndoneMsg") + undoneCmd);
+      } catch (err) {
+        showFeedback(err.message, true);
+      }
+    }
+
     async function loadUpdateInfo(force = false, userInitiated = false) {
       lastUpdateCheckMs = Date.now();
       try {
@@ -2810,8 +3100,27 @@ export function renderStandaloneControlTowerHtml(): string {
         } else {
           await loadTelemetry();
         }
-        if (res.promotedRule && res.promotedRule.command) {
-          showFeedback(t("promotedMsg") + res.promotedRule.command);
+        if (res.policyStatus) {
+          renderPolicyStatus(res.policyStatus);
+        } else {
+          await loadPolicyStatus();
+        }
+        const promotedCmd =
+          (res.promotedRule && res.promotedRule.command) ||
+          (res.calibration &&
+            Array.isArray(res.calibration.promotedCommands) &&
+            res.calibration.promotedCommands.length > 0 &&
+            res.calibration.promotedCommands[0]) ||
+          "";
+        const promotedRuleId = (res.promotedRule && res.promotedRule.id) || "";
+        if (promotedCmd) {
+          showPromotedFeedback(promotedCmd, promotedRuleId);
+        } else if (
+          res.calibration &&
+          Array.isArray(res.calibration.revokedCommands) &&
+          res.calibration.revokedCommands.length > 0
+        ) {
+          showFeedback(t("revokedMsg") + res.calibration.revokedCommands.join(", "), "warn");
         }
       } catch (err) {
         showFeedback(err.message, true);
@@ -3212,18 +3521,64 @@ export function renderStandaloneControlTowerHtml(): string {
     }
 
     document.getElementById("refresh-btn").addEventListener("click", () => {
-      void Promise.all([loadStatus(true), loadTelemetry()]);
+      void Promise.all([loadStatus(true), loadTelemetry(), loadPolicyStatus()]);
     });
+
+    const policyRollbackBtn = document.getElementById("policy-rollback-btn");
+    if (policyRollbackBtn) {
+      policyRollbackBtn.addEventListener("click", async () => {
+        policyRollbackBtn.disabled = true;
+        try {
+          const res = await apiJson("/api/tucana/policy/rollback", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          if (res.policyStatus) renderPolicyStatus(res.policyStatus);
+          else await loadPolicyStatus();
+          if (res.telemetry) renderTelemetry(res.telemetry);
+          showFeedback(
+            t("policyRollbackMsg") + String((res.rollback && res.rollback.snapshotId) || ""),
+          );
+        } catch (err) {
+          showFeedback(err.message, true);
+        } finally {
+          policyRollbackBtn.disabled = false;
+        }
+      });
+    }
+
+    const policyApplyBtn = document.getElementById("policy-apply-thresholds-btn");
+    if (policyApplyBtn) {
+      policyApplyBtn.addEventListener("click", async () => {
+        policyApplyBtn.disabled = true;
+        try {
+          const res = await apiJson("/api/tucana/policy/apply-thresholds", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          if (res.policyStatus) renderPolicyStatus(res.policyStatus);
+          else await loadPolicyStatus();
+          const newAllow =
+            res.applied && res.applied.thresholds ? res.applied.thresholds.auto_allow_min : "";
+          showFeedback(t("policyAppliedMsg") + String(newAllow));
+        } catch (err) {
+          showFeedback(err.message, true);
+        } finally {
+          policyApplyBtn.disabled = false;
+        }
+      });
+    }
 
     applyTheme(localStorage.getItem(THEME_KEY) || "light");
     applyLanguage(currentLang);
-    Promise.all([loadStatus(true, true), loadTelemetry(), loadUpdateInfo(false, false)]).catch((err) =>
+    Promise.all([loadStatus(true, true), loadTelemetry(), loadPolicyStatus(), loadUpdateInfo(false, false)]).catch((err) =>
       showFeedback(err.message, true),
     );
     window.setInterval(() => {
       if (document.visibilityState === "hidden" || isUpdating) return;
       void loadStatus(false);
       void loadTelemetry();
+      void loadPolicyStatus();
     }, 4000);
   </script>
 </body>

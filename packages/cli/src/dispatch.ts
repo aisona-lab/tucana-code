@@ -19,6 +19,7 @@ const GUARDIAN_GROUPS = new Set([
   "budget",
   "trace",
   "feedback",
+  "policy",
   "sandbox",
   "mesh",
 ]);
@@ -47,6 +48,7 @@ Advanced & Hook Commands:
   tucana-code budget <subcommand>     Manage local currency & spend caps (USD/EUR/LATAM)
   tucana-code trace <summary|telemetry|verify> Inspect & verify SHA-256 chain of local JSONL decision traces
   tucana-code feedback <add|summary>  Record separated human feedback into feedback.jsonl
+  tucana-code policy <status|calibrate|undo|rollback> Inspect & manage learned rules, snapshots & thresholds
   tucana-code sandbox <status|plan|run> Inspect/plan/run OS-isolated commands (Seatbelt/bubblewrap)
   tucana-code mesh <status|hub|node>  Private P2P mesh status, Hub, and tucana-node worker
 

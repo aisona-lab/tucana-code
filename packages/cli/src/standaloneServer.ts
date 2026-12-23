@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { parseDecisionTraceLine } from "@tucana/jev-core";
 import type { FeedbackStatus } from "@tucana/jev-core";
 import {
-  appendApprovedSystem0Rule,
+  applyThresholdRelaxation,
   connectLocalSystem1,
   DEFAULT_LMSTUDIO_URL,
   DEFAULT_MLX_URL,
@@ -23,10 +23,13 @@ import {
   installAntigravityHook,
   installCodexHook,
   installGeminiHook,
+  isPromotionBlockedCommand,
   isSupportedCurrency,
   localAmountToUsd,
+  maybeRunHeadlessCalibration,
   readBudgetState,
   readControlTowerSnapshot,
+  readPolicyStatus,
   readTucanaConfig,
   reconcileOrphanedAgentHooks,
   recordTraceFeedback,
@@ -40,11 +43,13 @@ import {
   resolveDefaultTracePath,
   resolveEffectiveAgentHookStatus,
   resolveGeminiSettingsFilePath,
+  rollbackPolicyCalibration,
   runDoctor,
   setBudgetPolicy,
   SUPPORTED_CURRENCIES,
   syncAllNativeHooksDryRun,
   todayUtcDay,
+  undoPromotedRule,
   updateTucanaModeConfig,
   updateTucanaSystem1Config,
   usdToLocalAmount,
@@ -53,6 +58,7 @@ import {
   type GuardianProfile,
   type LocalCurrency,
   type LocalRuntimeProbeSnapshot,
+  type PolicyCalibrationRuleCandidate,
 } from "@tucana/guardian";
 
 import { renderStandaloneControlTowerHtml } from "./controlTowerHtml.ts";
@@ -281,10 +287,17 @@ async function countRecentTraces(traceFilePath: string): Promise<number> {
   }
 }
 
-async function findTraceCommandById(
+interface TraceMetaLookup {
+  readonly command?: string;
+  readonly schemaName?: string;
+  readonly predictionValue?: boolean;
+  readonly isEscalated: boolean;
+}
+
+async function findTraceMetaById(
   traceFilePath: string,
   traceId: string,
-): Promise<string | undefined> {
+): Promise<TraceMetaLookup> {
   try {
     const raw = await NodeFSP.readFile(traceFilePath, "utf8");
     const lines = raw.split(/\r?\n/u);
@@ -295,16 +308,60 @@ async function findTraceCommandById(
         const parsed = parseDecisionTraceLine(line);
         if (parsed.trace_id !== traceId) continue;
         const inputState = isPlainObject(parsed.input_state) ? parsed.input_state : undefined;
+        const pred = isPlainObject(parsed.prediction) ? parsed.prediction : undefined;
+        const meta = isPlainObject(parsed.metadata) ? parsed.metadata : undefined;
         const cmd = typeof inputState?.command === "string" ? inputState.command.trim() : "";
-        if (cmd.length > 0) return cmd;
+        const predictionValue = typeof pred?.value === "boolean" ? pred.value : undefined;
+        const conf = typeof pred?.confidence === "number" ? pred.confidence : 0.5;
+        const tags = Array.isArray(meta?.tags)
+          ? meta.tags.filter((item): item is string => typeof item === "string")
+          : [];
+        const isEscalated =
+          tags.includes("escalate") ||
+          meta?.verdict === "escalate" ||
+          meta?.engine === "system0_fallback" ||
+          inputState?.engine === "system0_fallback" ||
+          (parsed.schema_name === "bash_command_safety" &&
+            !tags.includes("allow") &&
+            !tags.includes("block") &&
+            !(predictionValue === true && conf >= 0.95) &&
+            !(predictionValue === false && conf >= 0.75));
+        return {
+          ...(cmd.length > 0 ? { command: cmd } : {}),
+          schemaName: parsed.schema_name,
+          ...(predictionValue !== undefined ? { predictionValue } : {}),
+          isEscalated,
+        };
       } catch {
         continue;
       }
     }
-    return undefined;
+    return { isEscalated: false };
   } catch {
-    return undefined;
+    return { isEscalated: false };
   }
+}
+
+function readOptionalCwd(rawCwd: unknown): string {
+  return typeof rawCwd === "string" && rawCwd.trim().length > 0 ? rawCwd.trim() : process.cwd();
+}
+
+function readOptionalScope(rawScope: unknown): "repo" | "global" | undefined | null {
+  if (rawScope === undefined) return undefined;
+  if (rawScope === "repo" || rawScope === "global") return rawScope;
+  return null;
+}
+
+function readOptionalNonEmptyString(
+  raw: unknown,
+  fieldName: string,
+): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (typeof raw !== "string") {
+    return { ok: false, error: `${fieldName} must be a string.` };
+  }
+  const trimmed = raw.trim();
+  return { ok: true, value: trimmed.length > 0 ? trimmed : undefined };
 }
 
 async function readRecentTraces(traceFilePath: string, limit = 20) {
@@ -843,6 +900,218 @@ export async function startStandaloneWebServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/tucana/policy") {
+        const cwd = readOptionalCwd(requestUrl.searchParams.get("cwd"));
+        const policyFilePath = requestUrl.searchParams.get("policyFilePath")?.trim() || undefined;
+        const policyStatus = await readPolicyStatus({
+          cwd,
+          ...(policyFilePath ? { policyFilePath } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
+        });
+        sendJson(response, 200, policyStatus);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tucana/policy/undo") {
+        const body = await readJsonBody(request);
+        const ruleIdCheck = readOptionalNonEmptyString(body.ruleId, "ruleId");
+        if (!ruleIdCheck.ok) {
+          sendJson(response, 400, { ok: false, error: ruleIdCheck.error });
+          return;
+        }
+        const commandCheck = readOptionalNonEmptyString(body.command, "command");
+        if (!commandCheck.ok) {
+          sendJson(response, 400, { ok: false, error: commandCheck.error });
+          return;
+        }
+        const policyFileCheck = readOptionalNonEmptyString(body.policyFilePath, "policyFilePath");
+        if (!policyFileCheck.ok) {
+          sendJson(response, 400, { ok: false, error: policyFileCheck.error });
+          return;
+        }
+        if (body.cwd !== undefined && typeof body.cwd !== "string") {
+          sendJson(response, 400, { ok: false, error: "cwd must be a string." });
+          return;
+        }
+        const scope = readOptionalScope(body.scope);
+        if (scope === null) {
+          sendJson(response, 400, { ok: false, error: 'scope must be "repo" or "global".' });
+          return;
+        }
+        const cwd = readOptionalCwd(body.cwd);
+        const res = await undoPromotedRule({
+          ...(ruleIdCheck.value ? { ruleId: ruleIdCheck.value } : {}),
+          ...(commandCheck.value ? { command: commandCheck.value } : {}),
+          cwd,
+          ...(scope ? { scope } : {}),
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          tucanaHome: paths.tucanaHome,
+        });
+        if (!res.ok) {
+          sendJson(response, 400, { ok: false, error: res.error });
+          return;
+        }
+        const [policyStatus, budgetState] = await Promise.all([
+          readPolicyStatus({
+            cwd,
+            ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+            traceFilePath: paths.traceFilePath,
+            feedbackFilePath: paths.feedbackFilePath,
+            configFilePath: paths.configFilePath,
+            tucanaHome: paths.tucanaHome,
+          }),
+          readBudgetState(paths.budgetFilePath),
+        ]);
+        const telemetry = await readControlTowerSnapshot({
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          currency: budgetState.currency,
+        });
+        sendJson(response, 200, { ok: true, undone: res, policyStatus, telemetry });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tucana/policy/rollback") {
+        const body = await readJsonBody(request);
+        const snapshotIdCheck = readOptionalNonEmptyString(body.snapshotId, "snapshotId");
+        if (!snapshotIdCheck.ok) {
+          sendJson(response, 400, { ok: false, error: snapshotIdCheck.error });
+          return;
+        }
+        const policyFileCheck = readOptionalNonEmptyString(body.policyFilePath, "policyFilePath");
+        if (!policyFileCheck.ok) {
+          sendJson(response, 400, { ok: false, error: policyFileCheck.error });
+          return;
+        }
+        if (body.cwd !== undefined && typeof body.cwd !== "string") {
+          sendJson(response, 400, { ok: false, error: "cwd must be a string." });
+          return;
+        }
+        const scope = readOptionalScope(body.scope);
+        if (scope === null) {
+          sendJson(response, 400, { ok: false, error: 'scope must be "repo" or "global".' });
+          return;
+        }
+        const cwd = readOptionalCwd(body.cwd);
+        const res = await rollbackPolicyCalibration({
+          ...(snapshotIdCheck.value ? { snapshotId: snapshotIdCheck.value } : {}),
+          cwd,
+          ...(scope ? { scope } : {}),
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          tucanaHome: paths.tucanaHome,
+        });
+        if (!res.ok) {
+          sendJson(response, 400, { ok: false, error: res.error });
+          return;
+        }
+        const [policyStatus, budgetState] = await Promise.all([
+          readPolicyStatus({
+            cwd,
+            ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+            traceFilePath: paths.traceFilePath,
+            feedbackFilePath: paths.feedbackFilePath,
+            configFilePath: paths.configFilePath,
+            tucanaHome: paths.tucanaHome,
+          }),
+          readBudgetState(paths.budgetFilePath),
+        ]);
+        const telemetry = await readControlTowerSnapshot({
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          currency: budgetState.currency,
+        });
+        sendJson(response, 200, { ok: true, rollback: res, policyStatus, telemetry });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tucana/policy/apply-thresholds") {
+        const body = await readJsonBody(request);
+        const policyFileCheck = readOptionalNonEmptyString(body.policyFilePath, "policyFilePath");
+        if (!policyFileCheck.ok) {
+          sendJson(response, 400, { ok: false, error: policyFileCheck.error });
+          return;
+        }
+        if (body.cwd !== undefined && typeof body.cwd !== "string") {
+          sendJson(response, 400, { ok: false, error: "cwd must be a string." });
+          return;
+        }
+        const scope = readOptionalScope(body.scope);
+        if (scope === null) {
+          sendJson(response, 400, { ok: false, error: 'scope must be "repo" or "global".' });
+          return;
+        }
+        const cwd = readOptionalCwd(body.cwd);
+        const res = await applyThresholdRelaxation({
+          cwd,
+          ...(scope ? { scope } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          tucanaHome: paths.tucanaHome,
+        });
+        if (!res.ok) {
+          sendJson(response, 400, { ok: false, error: res.error, gate: res.gate });
+          return;
+        }
+        const policyStatus = await readPolicyStatus({
+          cwd,
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
+        });
+        sendJson(response, 200, { ok: true, applied: res, policyStatus });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tucana/policy/calibrate") {
+        const body = await readJsonBody(request);
+        if (body.allowRelax !== undefined && typeof body.allowRelax !== "boolean") {
+          sendJson(response, 400, { ok: false, error: "allowRelax must be a boolean." });
+          return;
+        }
+        if (body.cwd !== undefined && typeof body.cwd !== "string") {
+          sendJson(response, 400, { ok: false, error: "cwd must be a string." });
+          return;
+        }
+        const policyFileCheck = readOptionalNonEmptyString(body.policyFilePath, "policyFilePath");
+        if (!policyFileCheck.ok) {
+          sendJson(response, 400, { ok: false, error: policyFileCheck.error });
+          return;
+        }
+        const scope = readOptionalScope(body.scope);
+        if (scope === null) {
+          sendJson(response, 400, { ok: false, error: 'scope must be "repo" or "global".' });
+          return;
+        }
+        const cwd = readOptionalCwd(body.cwd);
+        const calibration = await maybeRunHeadlessCalibration({
+          trigger: "manual",
+          cwd,
+          ...(body.allowRelax === true ? { allowRelax: true } : {}),
+          ...(scope ? { scope } : {}),
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
+        });
+        const policyStatus = await readPolicyStatus({
+          cwd,
+          ...(policyFileCheck.value ? { policyFilePath: policyFileCheck.value } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
+        });
+        sendJson(response, 200, { ok: true, calibration, policyStatus });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/tucana/feedback") {
         const body = await readJsonBody(request);
         const traceId = typeof body.traceId === "string" ? body.traceId.trim() : "";
@@ -850,13 +1119,37 @@ export async function startStandaloneWebServer(
           sendJson(response, 400, { error: "traceId must be a non-empty string." });
           return;
         }
-        const status = body.status;
-        if (status !== "approved" && status !== "overridden" && status !== "corrected_label") {
+        let decision: "allow_once" | "always_allow" | "deny" | undefined;
+        if (body.decision !== undefined) {
+          if (
+            body.decision !== "allow_once" &&
+            body.decision !== "always_allow" &&
+            body.decision !== "deny"
+          ) {
+            sendJson(response, 400, {
+              error: "decision must be one of allow_once, always_allow, or deny.",
+            });
+            return;
+          }
+          decision = body.decision;
+        }
+
+        let status: FeedbackStatus;
+        if (decision !== undefined) {
+          status = decision === "deny" ? "overridden" : "approved";
+        } else if (
+          body.status === "approved" ||
+          body.status === "overridden" ||
+          body.status === "corrected_label"
+        ) {
+          status = body.status;
+        } else {
           sendJson(response, 400, {
             error: "status must be one of approved, overridden, or corrected_label.",
           });
           return;
         }
+
         if (body.notes !== undefined && typeof body.notes !== "string") {
           sendJson(response, 400, { error: "notes must be a string." });
           return;
@@ -869,9 +1162,24 @@ export async function startStandaloneWebServer(
           sendJson(response, 400, { error: "command must be a string." });
           return;
         }
+        if (body.cwd !== undefined && typeof body.cwd !== "string") {
+          sendJson(response, 400, { error: "cwd must be a string." });
+          return;
+        }
+        const scope = readOptionalScope(body.scope);
+        if (scope === null) {
+          sendJson(response, 400, { error: 'scope must be "repo" or "global".' });
+          return;
+        }
 
-        const promoteExactRule = body.promoteExactRule === true;
-        let commandToPromote: string | undefined;
+        const promoteExactRule = decision === "always_allow" || body.promoteExactRule === true;
+        const explicitCommand =
+          typeof body.command === "string" && body.command.trim().length > 0
+            ? body.command.trim()
+            : undefined;
+        const traceMeta = await findTraceMetaById(paths.traceFilePath, traceId);
+        let commandForRatchet = explicitCommand ?? traceMeta.command;
+
         if (promoteExactRule) {
           if (status !== "approved") {
             sendJson(response, 400, {
@@ -879,58 +1187,144 @@ export async function startStandaloneWebServer(
             });
             return;
           }
-          const explicitCommand =
-            typeof body.command === "string" && body.command.trim().length > 0
-              ? body.command.trim()
-              : undefined;
-          commandToPromote =
-            explicitCommand ?? (await findTraceCommandById(paths.traceFilePath, traceId));
-          if (!commandToPromote) {
+          if (!commandForRatchet) {
             sendJson(response, 400, {
               error: "Unable to resolve command for exact policy promotion.",
             });
             return;
           }
-          const check = validatePromotableExactCommand(commandToPromote);
+          const check = validatePromotableExactCommand(commandForRatchet);
           if (!check.ok) {
             sendJson(response, 400, { ok: false, error: check.reason });
             return;
           }
+          const blockCheck = isPromotionBlockedCommand(check.normalized);
+          if (blockCheck.blocked) {
+            sendJson(response, 400, {
+              ok: false,
+              error: `Refused to promote command blocked by safety ratchet (${String(blockCheck.category)}): ${check.normalized}`,
+              category: blockCheck.category,
+            });
+            return;
+          }
+          commandForRatchet = check.normalized;
         }
 
+        let groundTruthSafe: boolean | undefined;
+        if (decision !== undefined || promoteExactRule || traceMeta.isEscalated) {
+          if (status === "approved") groundTruthSafe = true;
+          else if (status === "overridden") groundTruthSafe = false;
+        } else if (traceMeta.predictionValue !== undefined) {
+          if (status === "approved") groundTruthSafe = traceMeta.predictionValue;
+          else if (status === "overridden") groundTruthSafe = !traceMeta.predictionValue;
+        }
+
+        const effectiveCorrectedLabel =
+          body.correctedLabel !== undefined
+            ? body.correctedLabel
+            : groundTruthSafe !== undefined
+              ? groundTruthSafe
+              : undefined;
+
+        const explicitMarkerBool =
+          typeof effectiveCorrectedLabel === "boolean" ? effectiveCorrectedLabel : groundTruthSafe;
+        const isConfirmingExistingBlock =
+          decision === undefined &&
+          !promoteExactRule &&
+          !traceMeta.isEscalated &&
+          status === "approved" &&
+          traceMeta.predictionValue === false;
+
+        const rawUserNotes = typeof body.notes === "string" ? body.notes.trim() : "";
+        let implicitMarker: string | undefined;
+        if (promoteExactRule) {
+          implicitMarker = "implicit:always_allow";
+        } else if (decision === "allow_once") {
+          implicitMarker = "implicit:allow_once";
+        } else if (decision === "deny") {
+          implicitMarker = "implicit:deny";
+        } else if (explicitMarkerBool === true) {
+          implicitMarker = "implicit:allow_once";
+        } else if (explicitMarkerBool === false && !isConfirmingExistingBlock) {
+          implicitMarker = "implicit:deny";
+        }
+
+        let canonicalNotes: string | undefined;
+        if (implicitMarker) {
+          if (rawUserNotes.length > 0) {
+            canonicalNotes = rawUserNotes.toLowerCase().includes(implicitMarker)
+              ? rawUserNotes
+              : `${implicitMarker} | ${rawUserNotes}`;
+          } else {
+            canonicalNotes = implicitMarker;
+          }
+        } else if (rawUserNotes.length > 0) {
+          canonicalNotes = rawUserNotes;
+        }
+
+        const cwd = readOptionalCwd(body.cwd);
         const saved = await recordTraceFeedback({
           traceId,
-          status: status as FeedbackStatus,
-          ...(body.correctedLabel !== undefined ? { correctedLabel: body.correctedLabel } : {}),
-          ...(typeof body.notes === "string"
-            ? { notes: body.notes }
-            : promoteExactRule
-              ? { notes: "Approved & Always Allowed from Control Tower" }
-              : {}),
+          status,
+          ...(effectiveCorrectedLabel !== undefined ? { correctedLabel: effectiveCorrectedLabel } : {}),
+          ...(canonicalNotes !== undefined ? { notes: canonicalNotes } : {}),
           feedbackFilePath: paths.feedbackFilePath,
           traceFilePath: paths.traceFilePath,
         });
 
-        let promotedRule:
-          | Awaited<ReturnType<typeof appendApprovedSystem0Rule>>["rule"]
-          | undefined;
+        const calibrationTrigger = promoteExactRule
+          ? "always_allow"
+          : decision === "allow_once"
+            ? "allow_once"
+            : decision === "deny"
+              ? "deny"
+              : explicitMarkerBool === true
+                ? "allow_once"
+                : explicitMarkerBool === false && !isConfirmingExistingBlock
+                  ? "deny"
+                  : "stop";
+
+        const calibration = await maybeRunHeadlessCalibration({
+          trigger: calibrationTrigger,
+          ...(commandForRatchet ? { command: commandForRatchet } : {}),
+          cwd,
+          ...(scope ? { scope } : {}),
+          traceFilePath: paths.traceFilePath,
+          feedbackFilePath: paths.feedbackFilePath,
+          configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
+        });
+
+        let promotedRule: PolicyCalibrationRuleCandidate | undefined;
         let promotedPolicyFilePath: string | undefined;
-        if (promoteExactRule && commandToPromote) {
-          const promoted = await appendApprovedSystem0Rule({
-            command: commandToPromote,
-            traceId,
-            policyFilePath: paths.policyFilePath,
-            sourceTraceFile: paths.traceFilePath,
-            reason:
-              typeof body.notes === "string" && body.notes.trim().length > 0
-                ? body.notes.trim()
-                : "Approved & Always Allowed from Control Tower",
-          });
-          promotedRule = promoted.rule;
-          promotedPolicyFilePath = promoted.filePath;
+        if (
+          promoteExactRule &&
+          commandForRatchet &&
+          calibration.calibrationMode !== "shadow" &&
+          calibration.activePolicyTouched
+        ) {
+          const matchedRule = calibration.document?.system0_rule_candidates.find(
+            (cand) =>
+              cand.command === commandForRatchet &&
+              cand.action === "allow" &&
+              cand.approved === true,
+          );
+          if (matchedRule) {
+            promotedRule = matchedRule;
+            promotedPolicyFilePath = calibration.policyFilePath;
+          }
         }
 
-        const budgetState = await readBudgetState(paths.budgetFilePath);
+        const [policyStatus, budgetState] = await Promise.all([
+          readPolicyStatus({
+            cwd,
+            traceFilePath: paths.traceFilePath,
+            feedbackFilePath: paths.feedbackFilePath,
+            configFilePath: paths.configFilePath,
+            tucanaHome: paths.tucanaHome,
+          }),
+          readBudgetState(paths.budgetFilePath),
+        ]);
         const telemetry = await readControlTowerSnapshot({
           traceFilePath: paths.traceFilePath,
           feedbackFilePath: paths.feedbackFilePath,
@@ -941,6 +1335,8 @@ export async function startStandaloneWebServer(
           feedbackFilePath: saved.feedbackFilePath,
           record: saved.record,
           ...(promotedRule ? { promotedRule, policyFilePath: promotedPolicyFilePath } : {}),
+          calibration,
+          policyStatus,
           telemetry,
         });
         return;
@@ -1366,12 +1762,14 @@ export async function startStandaloneWebServer(
           return;
         }
 
+        const tryCwd = readOptionalCwd(body.cwd);
         const evaluation = await guardCommand({
           command,
+          cwd: tryCwd,
           traceFilePath: paths.traceFilePath,
           budgetFilePath: paths.budgetFilePath,
-          policyFilePath: paths.policyFilePath,
           configFilePath: paths.configFilePath,
+          tucanaHome: paths.tucanaHome,
           extraTags: ["simulator"],
         });
 

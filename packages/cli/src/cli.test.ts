@@ -2722,4 +2722,824 @@ globalThis.__ctTest = {
     expect(claude2?.hookConfigured).toBe(false);
     expect(claude2?.status).toBe("not_configured");
   });
+
+  it("routes policy subcommands to Guardian CLI and prints policy help", async () => {
+    const calls: Array<{ kind: "launcher" | "guardian"; args: ReadonlyArray<string> }> = [];
+    const runLauncherImpl = async (args: ReadonlyArray<string>) => {
+      calls.push({ kind: "launcher", args });
+    };
+    const runGuardianCliImpl = async (args: ReadonlyArray<string>) => {
+      calls.push({ kind: "guardian", args });
+    };
+
+    await dispatchTucanaCli(["policy", "status"], { runLauncherImpl, runGuardianCliImpl });
+    await dispatchTucanaCli(["policy", "calibrate", "--json"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["policy", "undo", "--command", "npm test"], {
+      runLauncherImpl,
+      runGuardianCliImpl,
+    });
+    await dispatchTucanaCli(["policy", "rollback"], { runLauncherImpl, runGuardianCliImpl });
+
+    expect(calls).toEqual([
+      { kind: "guardian", args: ["policy", "status"] },
+      { kind: "guardian", args: ["policy", "calibrate", "--json"] },
+      { kind: "guardian", args: ["policy", "undo", "--command", "npm test"] },
+      { kind: "guardian", args: ["policy", "rollback"] },
+    ]);
+
+    let captured = "";
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: unknown) => {
+      captured += typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      await dispatchTucanaCli(["--help"], { version: "0.3.4" });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    expect(captured).toContain("tucana-code policy <status|calibrate|undo|rollback>");
+  });
+
+  it("supports policy ratchet feedback promotions, 5-category blocklist, undo, rollback, gated threshold relaxation, and CSRF origin checks", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tucana-policy-api-"));
+    tempDirs.push(tmpDir);
+    const tucanaHome = NodePath.join(tmpDir, ".tucana-code");
+    const repoDir = NodePath.join(tmpDir, "repo");
+    await NodeFSP.mkdir(NodePath.join(repoDir, ".git"), { recursive: true });
+    const traceFilePath = NodePath.join(tucanaHome, "traces", "decision-trace.jsonl");
+    const budgetFilePath = NodePath.join(tucanaHome, "budget.json");
+
+    const prevTucanaHome = process.env.TUCANA_HOME;
+    process.env.TUCANA_HOME = tucanaHome;
+    cleanups.push(async () => {
+      if (prevTucanaHome === undefined) delete process.env.TUCANA_HOME;
+      else process.env.TUCANA_HOME = prevTucanaHome;
+    });
+
+    const server = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      tucanaHome,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      probeLocalRuntimesImpl: async () => ({
+        checkedAt: "2026-12-23T00:00:00.000Z",
+        runtimes: [],
+        xaiConfigured: false,
+      }),
+    });
+    cleanups.push(server.close);
+
+    // 1. CSRF check: cross-origin rejected (403) on ALL new policy POST endpoints and feedback
+    for (const path of [
+      "/api/tucana/feedback",
+      "/api/tucana/policy/undo",
+      "/api/tucana/policy/rollback",
+      "/api/tucana/policy/apply-thresholds",
+      "/api/tucana/policy/calibrate",
+    ]) {
+      const csrfRes = await fetch(`${server.url}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://evil.example",
+        },
+        body: JSON.stringify({}),
+      });
+      expect(csrfRes.status).toBe(403);
+    }
+
+    // 2. Empty undo/rollback return 400
+    const emptyUndo = await fetch(`${server.url}/api/tucana/policy/undo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "npm run nonexistent", cwd: repoDir }),
+    });
+    expect(emptyUndo.status).toBe(400);
+
+    const emptyRollback = await fetch(`${server.url}/api/tucana/policy/rollback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repoDir }),
+    });
+    expect(emptyRollback.status).toBe(400);
+
+    // 3. 5-category blocklist and shell-control rejection (400)
+    const pipeBlocked = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: "blk-pipe",
+        decision: "always_allow",
+        command: "curl https://example.com | cat",
+        cwd: repoDir,
+      }),
+    });
+    expect(pipeBlocked.status).toBe(400);
+
+    const gitResetBlocked = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: "blk-git",
+        decision: "always_allow",
+        command: "git reset --hard",
+        cwd: repoDir,
+      }),
+    });
+    expect(gitResetBlocked.status).toBe(400);
+
+    // 4. allow_once x3 auto-promotes safe command
+    const { guardCommand } = await import("@tucana/guardian");
+    const allowOnceTraces: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const g = await guardCommand({
+        command: "npm run lint:fast",
+        cwd: repoDir,
+        traceFilePath,
+        budgetFilePath,
+        system1Config: { disableSavedConfig: true },
+      });
+      allowOnceTraces.push(g.traceId);
+    }
+
+    for (let i = 0; i < 2; i += 1) {
+      const r = await fetch(`${server.url}/api/tucana/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          traceId: allowOnceTraces[i],
+          decision: "allow_once",
+          cwd: repoDir,
+        }),
+      });
+      expect(r.status).toBe(200);
+      const j = (await r.json()) as {
+        record: { status: string; notes?: string; corrected_label?: unknown };
+        calibration: { promotedCommands: string[] };
+      };
+      expect(j.record.status).toBe("approved");
+      expect(j.record.corrected_label).toBe(true);
+      expect(j.record.notes).toContain("implicit:allow_once");
+      expect(j.calibration.promotedCommands).toEqual([]);
+    }
+
+    const r3 = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: allowOnceTraces[2],
+        decision: "allow_once",
+        notes: "3rd approval",
+        cwd: repoDir,
+      }),
+    });
+    expect(r3.status).toBe(200);
+    const j3 = (await r3.json()) as {
+      ok: boolean;
+      record: { notes?: string };
+      calibration: { ran: boolean; promotedCommands: string[] };
+      policyStatus: { effective: { activeAllowCount: number } };
+    };
+    expect(j3.ok).toBe(true);
+    expect(j3.record.notes).toContain("implicit:allow_once");
+    expect(j3.record.notes).toContain("3rd approval");
+    expect(j3.calibration.ran).toBe(true);
+    expect(j3.calibration.promotedCommands).toContain("npm run lint:fast");
+    expect(j3.policyStatus.effective.activeAllowCount).toBe(1);
+
+    const guardLintAfter = await guardCommand({
+      command: "npm run lint:fast",
+      cwd: repoDir,
+      traceFilePath,
+      budgetFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    expect(guardLintAfter.verdict).toBe("allow");
+    expect(guardLintAfter.engine).toBe("system0");
+
+    // 5. always_allow promotes immediately
+    const buildTrace = await guardCommand({
+      command: "npm run build:web",
+      cwd: repoDir,
+      traceFilePath,
+      budgetFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    const alwaysRes = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: buildTrace.traceId,
+        decision: "always_allow",
+        notes: "Trust web build",
+        cwd: repoDir,
+      }),
+    });
+    expect(alwaysRes.status).toBe(200);
+    const alwaysJson = (await alwaysRes.json()) as {
+      ok: boolean;
+      record: { status: string; notes?: string; corrected_label?: unknown };
+      promotedRule?: { id: string; command: string; approved: boolean };
+      policyFilePath?: string;
+      policyStatus: {
+        effective: { activeAllowCount: number };
+        rules: Array<{ command: string; scope: string; undone: boolean }>;
+      };
+    };
+    expect(alwaysJson.ok).toBe(true);
+    expect(alwaysJson.record.status).toBe("approved");
+    expect(alwaysJson.record.corrected_label).toBe(true);
+    expect(alwaysJson.record.notes).toContain("implicit:always_allow");
+    expect(alwaysJson.record.notes).toContain("Trust web build");
+    expect(alwaysJson.promotedRule?.command).toBe("npm run build:web");
+    expect(alwaysJson.promotedRule?.approved).toBe(true);
+    expect(alwaysJson.policyFilePath).toBeTruthy();
+    expect(alwaysJson.policyStatus.effective.activeAllowCount).toBe(2);
+
+    const getPolicyRes = await fetch(
+      `${server.url}/api/tucana/policy?cwd=${encodeURIComponent(repoDir)}`,
+    );
+    expect(getPolicyRes.status).toBe(200);
+    const getPolicyJson = (await getPolicyRes.json()) as {
+      effective: { activeAllowCount: number };
+      rules: Array<{ id: string; command: string }>;
+      snapshots: Array<{ id: string }>;
+    };
+    expect(getPolicyJson.effective.activeAllowCount).toBe(2);
+    expect(getPolicyJson.rules.some((r) => r.command === "npm run build:web")).toBe(true);
+    expect(getPolicyJson.snapshots.length).toBeGreaterThanOrEqual(2);
+
+    // 6. 1-click Undo removes rule and rollback restores it
+    const undoRes = await fetch(`${server.url}/api/tucana/policy/undo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "npm run lint:fast", cwd: repoDir }),
+    });
+    expect(undoRes.status).toBe(200);
+    const undoJson = (await undoRes.json()) as {
+      ok: boolean;
+      undone: { ok: true; undoneRule: { command: string } };
+      policyStatus: {
+        effective: { activeAllowCount: number };
+        rules: Array<{ command: string }>;
+      };
+    };
+    expect(undoJson.ok).toBe(true);
+    expect(undoJson.undone.undoneRule.command).toBe("npm run lint:fast");
+    expect(undoJson.policyStatus.effective.activeAllowCount).toBe(1);
+    expect(undoJson.policyStatus.rules.some((r) => r.command === "npm run lint:fast")).toBe(false);
+
+    const rollbackRes = await fetch(`${server.url}/api/tucana/policy/rollback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repoDir }),
+    });
+    expect(rollbackRes.status).toBe(200);
+    const rollbackJson = (await rollbackRes.json()) as {
+      ok: boolean;
+      policyStatus: { effective: { activeAllowCount: number } };
+    };
+    expect(rollbackJson.ok).toBe(true);
+    expect(rollbackJson.policyStatus.effective.activeAllowCount).toBe(2);
+
+    // 7. deny vetoes & revokes previously promoted rule
+    const denyRes = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: buildTrace.traceId,
+        decision: "deny",
+        cwd: repoDir,
+      }),
+    });
+    expect(denyRes.status).toBe(200);
+    const denyJson = (await denyRes.json()) as {
+      ok: boolean;
+      record: { status: string; notes?: string; corrected_label?: unknown };
+      calibration: { revokedCommands: string[] };
+      policyStatus: { effective: { activeAllowCount: number } };
+    };
+    expect(denyJson.ok).toBe(true);
+    expect(denyJson.record.status).toBe("overridden");
+    expect(denyJson.record.corrected_label).toBe(false);
+    expect(denyJson.record.notes).toContain("implicit:deny");
+    expect(denyJson.calibration.revokedCommands).toContain("npm run build:web");
+    expect(denyJson.policyStatus.effective.activeAllowCount).toBe(1);
+
+    const guardBuildAfterDeny = await guardCommand({
+      command: "npm run build:web",
+      cwd: repoDir,
+      traceFilePath,
+      budgetFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    expect(guardBuildAfterDeny.verdict).toBe("escalate");
+
+    // 7b. Legacy { status } review on BLOCK and ALLOW traces preserves ground-truth polarity
+    const blockedTrace = await guardCommand({
+      command: "rm -rf /tmp/*",
+      cwd: repoDir,
+      traceFilePath,
+      budgetFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    expect(blockedTrace.verdict).toBe("block");
+    const confirmBlockRes = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: blockedTrace.traceId,
+        status: "approved",
+        notes: "Block was correct",
+        cwd: repoDir,
+      }),
+    });
+    expect(confirmBlockRes.status).toBe(200);
+    const confirmBlockJson = (await confirmBlockRes.json()) as {
+      ok: boolean;
+      record: { status: string; corrected_label?: unknown; notes?: string };
+      calibration: { promotedCommands: string[] };
+    };
+    expect(confirmBlockJson.record.status).toBe("approved");
+    expect(confirmBlockJson.record.corrected_label).toBe(false);
+    expect(confirmBlockJson.record.notes ?? "").not.toContain("implicit:allow_once");
+    expect(confirmBlockJson.calibration.promotedCommands).toEqual([]);
+
+    const allowTrace = await guardCommand({
+      command: "git status",
+      cwd: repoDir,
+      traceFilePath,
+      budgetFilePath,
+      system1Config: { disableSavedConfig: true },
+    });
+    expect(allowTrace.verdict).toBe("allow");
+    const overrideAllowRes = await fetch(`${server.url}/api/tucana/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traceId: allowTrace.traceId,
+        status: "overridden",
+        cwd: repoDir,
+      }),
+    });
+    expect(overrideAllowRes.status).toBe(200);
+    const overrideAllowJson = (await overrideAllowRes.json()) as {
+      ok: boolean;
+      record: { status: string; corrected_label?: unknown; notes?: string };
+    };
+    expect(overrideAllowJson.record.status).toBe("overridden");
+    expect(overrideAllowJson.record.corrected_label).toBe(false);
+    expect(overrideAllowJson.record.notes).toContain("implicit:deny");
+
+    // 8. apply-thresholds rejects <50 samples with 400, then succeeds with >=50 clean samples
+    const applyReject = await fetch(`${server.url}/api/tucana/policy/apply-thresholds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repoDir }),
+    });
+    expect(applyReject.status).toBe(400);
+    const applyRejectJson = (await applyReject.json()) as {
+      ok: boolean;
+      gate: { noulSamples: number; minRequired: number };
+    };
+    expect(applyRejectJson.ok).toBe(false);
+    expect(applyRejectJson.gate.noulSamples).toBeLessThan(50);
+
+    // Seed 50 clean Noul traces + feedback with ECE <= 0.04 and 0 FP (using separate home for clean calibration)
+    const cleanHome = NodePath.join(tmpDir, ".tucana-clean");
+    const cleanServer = await startStandaloneWebServer({
+      port: 0,
+      host: "127.0.0.1",
+      tucanaHome: cleanHome,
+      pathEnv: "",
+      systemBinDirs: [],
+      antigravityAppPaths: [],
+      probeLocalRuntimesImpl: async () => ({
+        checkedAt: "2026-12-23T00:00:00.000Z",
+        runtimes: [],
+        xaiConfigured: false,
+      }),
+    });
+    cleanups.push(cleanServer.close);
+
+    const cleanTracePath = NodePath.join(cleanHome, "traces", "decision-trace.jsonl");
+    const cleanFbPath = NodePath.join(cleanHome, "traces", "feedback.jsonl");
+    await NodeFSP.mkdir(NodePath.dirname(cleanTracePath), { recursive: true });
+    const traceLines: string[] = [];
+    const fbLines: string[] = [];
+    for (let i = 0; i < 50; i += 1) {
+      const tid = `clean-noul-${String(i)}`;
+      traceLines.push(
+        JSON.stringify({
+          schema_version: "0.1.0",
+          trace_id: tid,
+          timestamp: "2026-12-23T00:00:00.000Z",
+          source: "tucana-code",
+          model: "local-test",
+          model_mode: "local",
+          latency_ms: 1,
+          cost_usd: 0,
+          primitive: "noul",
+          schema_name: "bash_command_safety",
+          input_state: { command: `npm run check:${String(i)}`, cwd: repoDir },
+          prediction: { value: true, probabilities: { safe: 0.98, unsafe: 0.02 }, confidence: 0.98 },
+          human_feedback: null,
+          metadata: { tags: ["system1", "allow"] },
+        }),
+      );
+      fbLines.push(
+        JSON.stringify({
+          schema_version: "0.1.0",
+          trace_id: tid,
+          status: "approved",
+          reviewed_at: "2026-12-23T00:01:00.000Z",
+        }),
+      );
+    }
+    await NodeFSP.writeFile(cleanTracePath, traceLines.join("\n") + "\n", "utf8");
+    await NodeFSP.writeFile(cleanFbPath, fbLines.join("\n") + "\n", "utf8");
+
+    const calRes = await fetch(`${cleanServer.url}/api/tucana/policy/calibrate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repoDir }),
+    });
+    expect(calRes.status).toBe(200);
+    const calJson = (await calRes.json()) as {
+      ok: boolean;
+      policyStatus: {
+        effective: { autoAllowMin: number };
+        pendingThresholdSuggestion: { suggestedAutoAllowMin: number } | null;
+      };
+    };
+    expect(calJson.ok).toBe(true);
+    expect(calJson.policyStatus.effective.autoAllowMin).toBe(0.95);
+    expect(calJson.policyStatus.pendingThresholdSuggestion).not.toBeNull();
+    expect(calJson.policyStatus.pendingThresholdSuggestion?.suggestedAutoAllowMin).toBeLessThan(0.95);
+
+    const applyAccept = await fetch(`${cleanServer.url}/api/tucana/policy/apply-thresholds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repoDir }),
+    });
+    expect(applyAccept.status).toBe(200);
+    const applyAcceptJson = (await applyAccept.json()) as {
+      ok: boolean;
+      applied: { ok: true; thresholds: { auto_allow_min: number } };
+      policyStatus: {
+        effective: { autoAllowMin: number };
+        pendingThresholdSuggestion: null;
+      };
+    };
+    expect(applyAcceptJson.ok).toBe(true);
+    expect(applyAcceptJson.applied.thresholds.auto_allow_min).toBeLessThan(0.95);
+    expect(applyAcceptJson.policyStatus.effective.autoAllowMin).toBe(
+      applyAcceptJson.applied.thresholds.auto_allow_min,
+    );
+    expect(applyAcceptJson.policyStatus.pendingThresholdSuggestion).toBeNull();
+  });
+
+  it("renders Learned Rules & Safety Ratchet card, 1-click Undo/Rollback/Apply controls, and zero em-dashes in EN/ES VM", async () => {
+    const html = renderStandaloneControlTowerHtml();
+    expect(html).not.toContain("\u2014");
+    expect(html).toContain("Learned Rules &amp; Safety Ratchet");
+    expect(html).toContain("Reglas Aprendidas y Trinquete");
+    expect(html).toContain('id="policy-ratchet-card"');
+    expect(html).toContain('id="policy-rollback-btn"');
+    expect(html).toContain('id="policy-apply-thresholds-btn"');
+
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/u.exec(html);
+    expect(scriptMatch?.[1]).toBeTruthy();
+    const scriptBody = scriptMatch![1]!;
+    expect(() => new NodeVM.Script(scriptBody)).not.toThrow();
+
+    class PolicyMockEl {
+      tagName: string;
+      id = "";
+      textContent = "";
+      placeholder = "";
+      value = "";
+      type = "";
+      title = "";
+      colSpan = 1;
+      disabled = false;
+      checked = false;
+      style: Record<string, string> = {};
+      dataset: Record<string, string> = {};
+      attributes: Record<string, string> = {};
+      children: PolicyMockEl[] = [];
+      options: PolicyMockEl[] = [];
+      listeners: Record<string, Array<(event?: unknown) => void>> = {};
+      private classes = new Set<string>();
+
+      constructor(tagName: string, id = "") {
+        this.tagName = tagName.toUpperCase();
+        this.id = id;
+      }
+
+      get className(): string {
+        return Array.from(this.classes).join(" ");
+      }
+
+      set className(val: string) {
+        this.classes = new Set(val.split(/\s+/).filter(Boolean));
+      }
+
+      get innerHTML(): string {
+        return "";
+      }
+
+      set innerHTML(val: string) {
+        if (val === "") this.children = [];
+      }
+
+      classList = {
+        add: (...names: string[]) => {
+          for (const n of names) this.classes.add(n);
+        },
+        remove: (...names: string[]) => {
+          for (const n of names) this.classes.delete(n);
+        },
+        toggle: (name: string, force?: boolean) => {
+          if (force === true) this.classes.add(name);
+          else if (force === false) this.classes.delete(name);
+          else if (this.classes.has(name)) this.classes.delete(name);
+          else this.classes.add(name);
+        },
+        contains: (name: string) => this.classes.has(name),
+      };
+
+      setAttribute(name: string, value: string): void {
+        this.attributes[name] = value;
+      }
+
+      getAttribute(name: string): string | null {
+        return this.attributes[name] ?? null;
+      }
+
+      removeAttribute(name: string): void {
+        delete this.attributes[name];
+      }
+
+      appendChild(child: PolicyMockEl): PolicyMockEl {
+        this.children.push(child);
+        if (this.tagName === "SELECT" && child.tagName === "OPTION") {
+          this.options.push(child);
+        }
+        return child;
+      }
+
+      append(...nodes: Array<PolicyMockEl | string>): void {
+        for (const node of nodes) {
+          if (typeof node === "string") this.textContent += node;
+          else this.appendChild(node);
+        }
+      }
+
+      addEventListener(eventName: string, listener: (event?: unknown) => void): void {
+        const list = this.listeners[eventName] ?? [];
+        list.push(listener);
+        this.listeners[eventName] = list;
+      }
+
+      click(): void {
+        for (const fn of this.listeners.click ?? []) {
+          fn({});
+        }
+      }
+    }
+
+    const elementsById = new Map<string, PolicyMockEl>();
+    const getById = (id: string): PolicyMockEl => {
+      let el = elementsById.get(id);
+      if (!el) {
+        el = new PolicyMockEl(id === "currency-select" ? "select" : "div", id);
+        elementsById.set(id, el);
+      }
+      return el;
+    };
+    getById("policy-rollback-btn").classList.add("hidden");
+    getById("policy-relax-bar").classList.add("hidden");
+
+    const fetchCalls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const samplePolicy = {
+      calibrationMode: "auto",
+      effective: { autoAllowMin: 0.95, autoBlockMax: 0.25 },
+      snapshots: [{ id: "snap-1", createdAt: "2026-12-23T00:00:00.000Z" }],
+      pendingThresholdSuggestion: {
+        reviewedCount: 52,
+        ece: 0.02,
+        currentAutoAllowMin: 0.95,
+        suggestedAutoAllowMin: 0.92,
+      },
+      rules: [
+        {
+          id: "policy.exact.npm_run_deploy.1234abcd",
+          command: "npm run deploy:staging",
+          action: "allow",
+          approved: true,
+          scope: "repo",
+          expiresAt: "2027-01-22T00:00:00.000Z",
+          expired: false,
+          undone: false,
+          vetoed: false,
+        },
+      ],
+    };
+
+    const storage = new Map<string, string>([["tucana_language", "en"]]);
+    const sandbox = {
+      document: {
+        documentElement: { dataset: {} as Record<string, string>, lang: "en" },
+        visibilityState: "visible",
+        getElementById: getById,
+        createElement: (tag: string) => new PolicyMockEl(tag),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      window: { setInterval: () => 0 },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storage.delete(k);
+        },
+      },
+      navigator: { language: "en-US" },
+      fetch: async (url: string, init?: { body?: string }) => {
+        const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+        fetchCalls.push({ url, ...(body ? { body } : {}) });
+        const minimalTelemetry = {
+          traces: { total: 0, autoApproved: 0, blocked: 0, escalated: 0, killSwitchStops: 0 },
+          promptCache: { evaluations: 0, hits: 0, misses: 0, hitRate: 0, cachedTokensTotal: 0, uncachedTokensTotal: 0, source: "none" },
+          diffCompaction: { evaluations: 0, compactionsTriggered: 0, tokensSavedEstimate: 0 },
+          loopBreaker: { evaluations: 0, reorientations: 0, halts: 0, loopsCaught: 0 },
+          router: { total: 0, local: 0, economy: 0, frontier: 0, singleAgentCount: 0, orchestratorWorkerCount: 0 },
+          verifiers: { total: 0, passed: 0, failed: 0, skippedMissingTool: 0, blockedSystem0: 0 },
+          system1: { evaluations: 0, fallbacks: 0, failSafeOverrides: 0 },
+          sandbox: { evaluations: 0, sandboxedRuns: 0, blockedRuns: 0 },
+          feedback: { total: 1, approved: 1, overridden: 0, correctedLabel: 0 },
+          feedbackByTraceId: {},
+          subscriptionShowcase: { antigravityChecks: 0, loopsCaught: 0 },
+          recentTraces: [],
+        };
+        if (url === "/api/tucana/telemetry") {
+          return { ok: true, status: 200, json: async () => minimalTelemetry };
+        }
+        if (url === "/api/tucana/feedback") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              promotedRule: { id: "policy.exact.npm_run_deploy.1234abcd", command: "npm run deploy:staging" },
+              policyStatus: samplePolicy,
+              telemetry: minimalTelemetry,
+            }),
+          };
+        }
+        if (url === "/api/tucana/policy/undo") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              undone: { ok: true, undoneRule: { command: "npm run deploy:staging" } },
+              policyStatus: { ...samplePolicy, rules: [] },
+            }),
+          };
+        }
+        if (url === "/api/tucana/policy/rollback") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              rollback: { ok: true, snapshotId: "snap-1" },
+              policyStatus: samplePolicy,
+            }),
+          };
+        }
+        if (url === "/api/tucana/policy/apply-thresholds") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              applied: { ok: true, thresholds: { auto_allow_min: 0.92, auto_block_max: 0.25 } },
+              policyStatus: {
+                ...samplePolicy,
+                effective: { autoAllowMin: 0.92, autoBlockMax: 0.25 },
+                pendingThresholdSuggestion: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+      Intl,
+      Date,
+      Number,
+      Math,
+      Set,
+      Array,
+      Object,
+      String,
+      Boolean,
+      JSON,
+      Promise,
+      encodeURIComponent,
+      __ctPolicyTest: undefined as
+        | {
+            renderPolicyStatus: (p: unknown) => void;
+            submitTraceFeedback: (id: string, status: string, extra?: unknown) => Promise<void>;
+            applyLanguage: (lang: string) => void;
+          }
+        | undefined,
+    };
+
+    NodeVM.runInNewContext(
+      `${scriptBody}\nglobalThis.__ctPolicyTest = { renderPolicyStatus, submitTraceFeedback, applyLanguage };`,
+      sandbox,
+    );
+    const api = sandbox.__ctPolicyTest!;
+
+    api.renderPolicyStatus(samplePolicy);
+    expect(getById("policy-mode-badge").textContent).toBe("Asymmetric Ratchet");
+    expect(getById("policy-thresholds-badge").textContent).toBe("allow >= 0.95 · block <= 0.25");
+    expect(getById("policy-rollback-btn").classList.contains("hidden")).toBe(false);
+    expect(getById("policy-rollback-btn").textContent).toBe("Rollback");
+    expect(getById("policy-relax-bar").classList.contains("hidden")).toBe(false);
+    expect(getById("policy-apply-thresholds-btn").textContent).toBe("Apply");
+    expect(getById("policy-rules-list").children.length).toBe(1);
+    const ruleRow = getById("policy-rules-list").children[0]!;
+    expect(ruleRow.dataset.ruleCommand).toBe("npm run deploy:staging");
+    const rowUndoBtn = ruleRow.children[1]!;
+    expect(rowUndoBtn.textContent).toBe("Undo");
+
+    // Spanish parity
+    api.applyLanguage("es");
+    expect(getById("policy-title").textContent).toBe("Reglas Aprendidas y Trinquete");
+    expect(getById("policy-mode-badge").textContent).toBe("Trinquete Asimétrico");
+    expect(getById("policy-rollback-btn").textContent).toBe("Revertir");
+    expect(getById("policy-apply-thresholds-btn").textContent).toBe("Aplicar");
+    expect(getById("policy-rules-list").children[0]!.children[1]!.textContent).toBe("Deshacer");
+
+    // Shadow mode + no snapshots + no suggestion
+    api.applyLanguage("en");
+    api.renderPolicyStatus({
+      calibrationMode: "shadow",
+      effective: { autoAllowMin: 0.95, autoBlockMax: 0.25 },
+      snapshots: [],
+      pendingThresholdSuggestion: null,
+      shadow: { exists: true, candidateCount: 2 },
+      rules: [],
+    });
+    expect(getById("policy-mode-badge").textContent).toBe("Shadow");
+    expect(getById("policy-rollback-btn").classList.contains("hidden")).toBe(true);
+    expect(getById("policy-relax-bar").classList.contains("hidden")).toBe(true);
+    expect(getById("policy-shadow-note").classList.contains("hidden")).toBe(false);
+
+    // submitTraceFeedback with promotedRule surfaces inline 1-click Undo button in #global-feedback
+    await api.submitTraceFeedback("tr-1", "approved", {
+      promoteExactRule: true,
+      command: "npm run deploy:staging",
+    });
+    const findByIdInTree = (node: PolicyMockEl, targetId: string): PolicyMockEl | undefined => {
+      if (node.id === targetId) return node;
+      for (const ch of node.children) {
+        const hit = findByIdInTree(ch, targetId);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const inlineUndoBtn = findByIdInTree(getById("global-feedback"), "feedback-undo-btn");
+    expect(inlineUndoBtn).toBeDefined();
+    expect(inlineUndoBtn!.textContent).toBe("Undo");
+    inlineUndoBtn!.click();
+    await expect
+      .poll(() => fetchCalls.some((c) => c.url === "/api/tucana/policy/undo"), { timeout: 1000 })
+      .toBe(true);
+
+    // Clicking Rollback and Apply Thresholds hit their respective POST endpoints
+    api.renderPolicyStatus(samplePolicy);
+    getById("policy-rollback-btn").click();
+    await expect
+      .poll(() => fetchCalls.some((c) => c.url === "/api/tucana/policy/rollback"), { timeout: 1000 })
+      .toBe(true);
+    getById("policy-apply-thresholds-btn").click();
+    await expect
+      .poll(() => fetchCalls.some((c) => c.url === "/api/tucana/policy/apply-thresholds"), {
+        timeout: 1000,
+      })
+      .toBe(true);
+  });
 });
