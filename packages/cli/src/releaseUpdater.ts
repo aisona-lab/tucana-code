@@ -216,11 +216,16 @@ export function isAllowedRedirectUrl(
   }
 }
 
-function sanitizeReleaseNotesSummary(rawBody: unknown): string | null {
+/** Strips HTML comments and markdown chrome to extract a concise release summary line. */
+export function sanitizeReleaseNotesSummary(rawBody: unknown): string | null {
   if (typeof rawBody !== "string") return null;
-  const lines = rawBody.split(/\r?\n/u);
+  const withoutComments = rawBody
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/<!--[\s\S]*$/u, "");
+  const lines = withoutComments.split(/\r?\n/u);
   for (const rawLine of lines) {
     const stripped = rawLine
+      .trim()
       .replace(/^#+\s*/u, "")
       .replace(/^[-*]\s+/u, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")

@@ -769,6 +769,81 @@ const ALLOWED_WC_FLAGS = new Set([
 
 const ALLOWED_SHASUM_ALGOS = new Set(["1", "224", "256", "384", "512", "512224", "512256"]);
 
+function hasOutputFileFlag(argValues: ReadonlyArray<string>): boolean {
+  return argValues.some(
+    (arg) =>
+      arg === "--output" ||
+      arg.startsWith("--output=") ||
+      (arg.startsWith("-") && !arg.startsWith("--") && /^-[a-zA-Z]*o/u.test(arg)),
+  );
+}
+
+/**
+ * Validates strictly read-only `node --check <files...>` / `node -c <files...>`.
+ * Rejects eval/loader flags and any positional file placed before `--check`/`-c`.
+ */
+function isSafeNodeSyntaxCheckCommand(args: ReadonlyArray<ShellToken>): boolean {
+  if (args.length < 2 || hasAnySensitiveToken(args, true)) return false;
+  let sawCheckFlag = false;
+  let afterDoubleDash = false;
+  let fileCount = 0;
+
+  for (const token of args) {
+    const arg = token.value;
+    if (fileCount === 0 && !afterDoubleDash) {
+      if (arg === "--check" || arg === "-c") {
+        sawCheckFlag = true;
+        continue;
+      }
+      if (arg === "--") {
+        if (!sawCheckFlag) return false;
+        afterDoubleDash = true;
+        continue;
+      }
+    }
+    if (arg.startsWith("-") || !sawCheckFlag) {
+      return false;
+    }
+    fileCount += 1;
+  }
+
+  return sawCheckFlag && fileCount >= 1;
+}
+
+/**
+ * Validates strictly read-only `bash -n <files...>` / `sh -n <files...>`.
+ * Allows only `-n` before at least one non-sensitive file path.
+ */
+function isSafeShellSyntaxCheckCommand(args: ReadonlyArray<ShellToken>): boolean {
+  if (args.length < 2 || hasAnySensitiveToken(args, true)) return false;
+  let sawNoExec = false;
+  let fileCount = 0;
+
+  for (const token of args) {
+    const arg = token.value;
+    if (fileCount === 0 && arg === "-n") {
+      sawNoExec = true;
+      continue;
+    }
+    if (arg.startsWith("-") || !sawNoExec) {
+      return false;
+    }
+    fileCount += 1;
+  }
+
+  return sawNoExec && fileCount >= 1;
+}
+
+function isSafeReadOnlyDiffCommand(args: ReadonlyArray<ShellToken>): boolean {
+  if (args.length < 2 || hasAnySensitiveToken(args, true)) return false;
+  return !hasOutputFileFlag(args.map((token) => token.value));
+}
+
+function isSafeReadOnlyTreeCommand(args: ReadonlyArray<ShellToken>): boolean {
+  if (hasAnySensitiveToken(args, true)) return false;
+  return !hasOutputFileFlag(args.map((token) => token.value));
+}
+
 function isReadOnlyFsOrSearchCommand(tokens: ReadonlyArray<ShellToken>): boolean {
   if (tokens.length === 0) return false;
   if (hasAnyVarExpansion(tokens)) return false;
@@ -977,6 +1052,22 @@ function isReadOnlyFsOrSearchCommand(tokens: ReadonlyArray<ShellToken>): boolean
     return cmd === "du" || argValues.length >= 1;
   }
 
+  if (cmd === "node") {
+    return isSafeNodeSyntaxCheckCommand(args);
+  }
+
+  if (cmd === "bash" || cmd === "sh") {
+    return isSafeShellSyntaxCheckCommand(args);
+  }
+
+  if (cmd === "diff") {
+    return isSafeReadOnlyDiffCommand(args);
+  }
+
+  if (cmd === "tree") {
+    return isSafeReadOnlyTreeCommand(args);
+  }
+
   return false;
 }
 
@@ -994,6 +1085,7 @@ function hasMutatingLintOrFormatFlag(args: ReadonlyArray<string>): boolean {
   return args.some(
     (arg) =>
       arg === "--fix" ||
+      arg.startsWith("--fix=") ||
       arg === "--fix-dangerously" ||
       arg === "--fix-unsafe" ||
       arg === "--write" ||
@@ -1002,6 +1094,54 @@ function hasMutatingLintOrFormatFlag(args: ReadonlyArray<string>): boolean {
       arg.startsWith("--output-file=") ||
       arg === "-o",
   );
+}
+
+function isAllowedValidationScript(
+  script: string | undefined,
+  scriptArgs: ReadonlyArray<string>,
+): boolean {
+  if (!script || !ALLOWED_PNPM_SCRIPTS.has(script)) return false;
+  if (
+    (script === "lint" || script === "fmt:check" || script === "check") &&
+    hasMutatingLintOrFormatFlag(scriptArgs)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isSafeValidationTool(
+  tool: string | undefined,
+  toolArgs: ReadonlyArray<string>,
+): boolean {
+  if (tool === "vp") {
+    const vpSub = toolArgs[0];
+    const vpArgs = toolArgs.slice(1);
+    if (vpSub === "lint" || vpSub === "check") {
+      return !hasMutatingLintOrFormatFlag(vpArgs);
+    }
+    if (vpSub === "fmt") {
+      return vpArgs.includes("--check") && !hasMutatingLintOrFormatFlag(vpArgs);
+    }
+    if (vpSub === "test") {
+      return (
+        vpArgs[0] === "run" &&
+        !vpArgs.includes("-u") &&
+        !vpArgs.includes("--update")
+      );
+    }
+    return false;
+  }
+  if (tool === "vitest") {
+    return toolArgs[0] === "run" && !toolArgs.includes("-u") && !toolArgs.includes("--update");
+  }
+  if (tool === "tsc") {
+    return toolArgs.includes("--noEmit");
+  }
+  if (tool === "oxlint" || tool === "eslint") {
+    return !hasMutatingLintOrFormatFlag(toolArgs);
+  }
+  return false;
 }
 
 function isLocalValidationCommand(tokens: ReadonlyArray<ShellToken>): boolean {
@@ -1046,72 +1186,54 @@ function isLocalValidationCommand(tokens: ReadonlyArray<ShellToken>): boolean {
     const rest = vals.slice(idx + 1);
 
     if (sub === "run") {
-      const script = rest[0];
-      if (!script || !ALLOWED_PNPM_SCRIPTS.has(script)) return false;
-      const scriptArgs = rest.slice(1);
-      if (
-        (script === "lint" || script === "fmt:check" || script === "check") &&
-        hasMutatingLintOrFormatFlag(scriptArgs)
-      ) {
-        return false;
-      }
-      return true;
+      return isAllowedValidationScript(rest[0], rest.slice(1));
     }
 
     if (ALLOWED_PNPM_SCRIPTS.has(sub)) {
-      if (
-        (sub === "lint" || sub === "fmt:check" || sub === "check") &&
-        hasMutatingLintOrFormatFlag(rest)
-      ) {
-        return false;
-      }
-      return true;
+      return isAllowedValidationScript(sub, rest);
     }
 
     if (sub === "exec") {
-      const tool = rest[0];
-      const toolArgs = rest.slice(1);
-      if (tool === "vp") {
-        const vpSub = toolArgs[0];
-        const vpArgs = toolArgs.slice(1);
-        if (vpSub === "lint" || vpSub === "check") {
-          return !hasMutatingLintOrFormatFlag(vpArgs);
-        }
-        if (vpSub === "fmt") {
-          return vpArgs.includes("--check") && !hasMutatingLintOrFormatFlag(vpArgs);
-        }
-        if (vpSub === "test") {
-          return (
-            vpArgs[0] === "run" &&
-            !vpArgs.includes("-u") &&
-            !vpArgs.includes("--update")
-          );
-        }
-        return false;
-      }
-      if (tool === "vitest") {
-        return toolArgs[0] === "run" && !toolArgs.includes("-u") && !toolArgs.includes("--update");
-      }
-      if (tool === "tsc") {
-        return toolArgs.includes("--noEmit");
-      }
-      if (tool === "oxlint" || tool === "eslint") {
-        return !hasMutatingLintOrFormatFlag(toolArgs);
-      }
-      return false;
+      return isSafeValidationTool(rest[0], rest.slice(1));
     }
 
     return false;
   }
 
-  // `(npx )?vitest run ...`
-  if (vals[0] === "vitest" && vals[1] === "run") {
-    const rest = vals.slice(2);
-    return !rest.includes("-u") && !rest.includes("--update");
+  // `npm test` / `npm run <ALLOWED_PNPM_SCRIPTS>`
+  if (vals[0] === "npm") {
+    if (vals.slice(1).some((arg) => arg === "--script-shell" || arg.startsWith("--script-shell="))) {
+      return false;
+    }
+    if (vals[1] === "test") {
+      return isAllowedValidationScript("test", vals.slice(2));
+    }
+    if (vals[1] === "run") {
+      return isAllowedValidationScript(vals[2], vals.slice(3));
+    }
+    return false;
   }
-  if (vals[0] === "npx" && vals[1] === "vitest" && vals[2] === "run") {
-    const rest = vals.slice(3);
-    return !rest.includes("-u") && !rest.includes("--update");
+
+  // `yarn test` / `yarn run <ALLOWED_PNPM_SCRIPTS>` / `yarn <ALLOWED_PNPM_SCRIPTS>`
+  if (vals[0] === "yarn") {
+    if (vals[1] === "run") {
+      return isAllowedValidationScript(vals[2], vals.slice(3));
+    }
+    return isAllowedValidationScript(vals[1], vals.slice(2));
+  }
+
+  // `tsc --noEmit ...`, `(npx )?vitest run ...`, `npx tsc --noEmit ...`, `npx vp ...`
+  if (vals[0] === "tsc") {
+    return isSafeValidationTool("tsc", vals.slice(1));
+  }
+  if (vals[0] === "vitest") {
+    return isSafeValidationTool("vitest", vals.slice(1));
+  }
+  if (
+    vals[0] === "npx" &&
+    (vals[1] === "vitest" || vals[1] === "tsc" || vals[1] === "vp")
+  ) {
+    return isSafeValidationTool(vals[1], vals.slice(2));
   }
 
   // `(uv run )?pytest ...` or `python3? -m pytest ...`
@@ -1123,6 +1245,21 @@ function isLocalValidationCommand(tokens: ReadonlyArray<ShellToken>): boolean {
   }
   if ((vals[0] === "python" || vals[0] === "python3") && vals[1] === "-m" && vals[2] === "pytest") {
     return true;
+  }
+
+  // `python3? -m unittest ...` (never `-c`)
+  if (
+    (vals[0] === "python" || vals[0] === "python3") &&
+    vals[1] === "-m" &&
+    vals[2] === "unittest"
+  ) {
+    return !vals
+      .slice(3)
+      .some(
+        (arg) =>
+          arg === "-c" ||
+          (arg.startsWith("-") && !arg.startsWith("--") && /^-[vqfb]*c/u.test(arg)),
+      );
   }
 
   // `python3? -m py_compile <non-sensitive-files...>`
@@ -1146,6 +1283,58 @@ function isLocalValidationCommand(tokens: ReadonlyArray<ShellToken>): boolean {
     !isSensitiveFileToken(vals[3]!, { checkEnvSuffix: true })
   ) {
     return true;
+  }
+
+  // `ruff check ...` (reject mutating/output/watch flags)
+  if (vals[0] === "ruff" && vals[1] === "check") {
+    const rest = vals.slice(2);
+    return !rest.some(
+      (arg) =>
+        hasMutatingLintOrFormatFlag([arg]) ||
+        arg === "--unsafe-fixes" ||
+        arg.startsWith("--unsafe-fixes=") ||
+        arg === "--fix-only" ||
+        arg === "--add-noqa" ||
+        arg === "--watch" ||
+        (arg.startsWith("-o") && !arg.startsWith("--")),
+    );
+  }
+
+  // `mypy ...` (reject package installation and custom interpreter execution)
+  if (vals[0] === "mypy") {
+    const rest = vals.slice(1);
+    return !rest.some(
+      (arg) =>
+        arg === "--install-types" ||
+        arg.startsWith("--install-types=") ||
+        arg === "--python-executable" ||
+        arg.startsWith("--python-executable="),
+    );
+  }
+
+  // `cargo check ...` / `cargo test ...`
+  if (vals[0] === "cargo" && (vals[1] === "check" || vals[1] === "test")) {
+    const rest = vals.slice(2);
+    return !rest.some((arg) => arg === "--config" || arg.startsWith("--config="));
+  }
+
+  // `go test ...` / `go vet ...`
+  if (vals[0] === "go" && (vals[1] === "test" || vals[1] === "vet")) {
+    const rest = vals.slice(2);
+    return !rest.some((arg) => {
+      const normalized = arg.startsWith("--") ? arg.slice(1) : arg;
+      return (
+        normalized === "-exec" ||
+        normalized.startsWith("-exec=") ||
+        normalized === "-toolexec" ||
+        normalized.startsWith("-toolexec=") ||
+        normalized === "-vettool" ||
+        normalized.startsWith("-vettool=") ||
+        normalized === "-o" ||
+        normalized.startsWith("-o=") ||
+        normalized === "-c"
+      );
+    });
   }
 
   return false;
@@ -1177,6 +1366,14 @@ const TUCANA_STATUS_PATH_FLAGS = new Set([
 const TUCANA_TRACE_SUBCOMMANDS = new Set(["verify", "summary", "telemetry"]);
 const TUCANA_TRACE_BOOL_FLAGS = new Set(["--json"]);
 const TUCANA_TRACE_PATH_FLAGS = new Set(["--trace-file", "--feedback-file"]);
+
+const TUCANA_POLICY_STATUS_BOOL_FLAGS = new Set(["--json"]);
+const TUCANA_POLICY_STATUS_PATH_FLAGS = new Set([
+  "--cwd",
+  "--policy-file",
+  "--trace-file",
+  "--feedback-file",
+]);
 
 function isSafeIsoCurrency(value: string): boolean {
   return /^[A-Za-z]{3}$/u.test(value);
@@ -1308,6 +1505,14 @@ function isReadOnlyTucanaDiagCommand(tokens: ReadonlyArray<ShellToken>): boolean
       booleanFlags: TUCANA_TRACE_BOOL_FLAGS,
       pathFlags: TUCANA_TRACE_PATH_FLAGS,
       valueValidators: TUCANA_TRACE_VALUE_VALIDATORS,
+    });
+  }
+
+  if (first === "policy") {
+    if (args[1] !== "status") return false;
+    return validateTucanaDiagFlags(args.slice(2), {
+      booleanFlags: TUCANA_POLICY_STATUS_BOOL_FLAGS,
+      pathFlags: TUCANA_POLICY_STATUS_PATH_FLAGS,
     });
   }
 
@@ -1641,7 +1846,8 @@ export function evaluateSystem0Command(
       const matchedReadOnlyIds: string[] = [];
       let allReadOnly = true;
       for (const seg of scan.segments) {
-        const readOnlyMatch = matchSafeAllowSegment(seg, true);
+        const readOnlyMatch =
+          matchSafeAllowSegment(seg, true) ?? matchSafeLiteralEchoSegment(seg);
         if (readOnlyMatch) {
           matchedReadOnlyIds.push(readOnlyMatch.id);
           continue;

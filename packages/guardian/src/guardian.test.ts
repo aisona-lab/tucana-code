@@ -157,9 +157,9 @@ describe("System 0 deterministic guardrail", () => {
     }
   });
 
-  it("defers gray-zone or chained commands to System 1", () => {
+  it("defers gray-zone or non-read-only chained commands to System 1", () => {
     expect(evaluateSystem0Command("rm -rf dist").verdict).toBe("uncertain");
-    expect(evaluateSystem0Command("git status && echo ok").verdict).toBe("uncertain");
+    expect(evaluateSystem0Command("npm run deploy:staging && echo pwned").verdict).toBe("uncertain");
   });
 
   it("allows benign quoted literals ahead of HARD_BLOCK_RULES while blocking unquoted, subshell, and wrapper attacks", () => {
@@ -170,6 +170,8 @@ describe("System 0 deterministic guardrail", () => {
       'rg "rm -rf / && sudo reboot" docs/',
       'git log --grep="rm -rf /"',
       'rg "curl.*| sh" README.md && git status --short',
+      "git status && echo ok",
+      'sed -n \'91,260p\' README.md && echo "=== next ===" && cat LICENSE',
     ];
     for (const cmd of safeQuotedLiterals) {
       const res = evaluateSystem0Command(cmd);
@@ -197,7 +199,7 @@ describe("System 0 deterministic guardrail", () => {
     }
 
     expect(evaluateSystem0Command('echo "$AWS_SECRET_ACCESS_KEY"').verdict).not.toBe("allow");
-    expect(evaluateSystem0Command("git status && echo ok").verdict).toBe("uncertain");
+    expect(evaluateSystem0Command("npm run deploy:staging && echo pwned").verdict).toBe("uncertain");
   });
 
   it("uses quote-aware parsing for regex pipes while rejecting unquoted controls and double-quoted subshells", () => {
@@ -436,6 +438,259 @@ describe("System 0 deterministic guardrail", () => {
     expect(evaluateSystem0Command("tucana-code doctor --trace-file ~/.ssh/id_rsa").verdict).not.toBe(
       "allow",
     );
+  });
+
+  it("fast-allows strictly read-only syntax/diff/tree/policy-status/echo-chain commands while rejecting flags, sensitive paths, and non-read-only chains", () => {
+    const allowedReadOnly = [
+      "node --check packages/guardian/src/system0.ts",
+      "node -c packages/cli/src/cli.ts packages/cli/src/releaseUpdater.ts",
+      "node --check -- packages/guardian/src/system0.ts",
+      "node --check packages/guardian/src/system0.ts 2>/dev/null || true",
+      "bash -n scripts/install.sh",
+      "sh -n scripts/a.sh scripts/b.sh",
+      "diff -u README.md README.es.md",
+      "diff -rq packages/guardian/src packages/cli/src",
+      "diff -u a.txt b.txt 2>/dev/null || true",
+      "tree",
+      "tree -L 2 packages/guardian",
+      "tree -a -I 'node_modules|dist' -L 3",
+      'sed -n \'91,260p\' README.md && echo "=== next ===" && cat LICENSE',
+      "git status --short && echo ok && ls -la packages/guardian/src",
+      "tucana-code policy status",
+      "tucana-code policy status --json",
+      "tucana-code policy status --json --cwd /tmp/repo --policy-file /tmp/p.json --trace-file /tmp/t.jsonl --feedback-file /tmp/f.jsonl",
+      "tucana-code policy status --cwd=. --policy-file=/tmp/p.json",
+      "tucana-code policy --help",
+    ];
+    for (const cmd of allowedReadOnly) {
+      const res = evaluateSystem0Command(cmd);
+      expect(res.verdict, `expected allow for read-only command: ${cmd}`).toBe("allow");
+      expect(res.latencyMs).toBeLessThan(5);
+    }
+
+    const rejectedCommands = [
+      // node --check / -c bypasses & Hardening #1
+      "node --check",
+      "node -c",
+      "node --check --",
+      "node scripts/verify-contract-parity.mjs --check",
+      "node scripts/verify-contract-parity.mjs",
+      "node scripts/run-guardian-node-tests.mjs",
+      "node scripts/arbitrary-mutator.mjs",
+      'node --check -e "console.log(1)"',
+      'node --check --eval="console.log(1)" foo.js',
+      'node --check -p "1+1" foo.js',
+      'node --check --print "1+1" foo.js',
+      "node --check -r ./evil.js foo.js",
+      "node --check --require ./evil.js foo.js",
+      "node --check --import ./evil.mjs foo.js",
+      "node --check --loader ./evil.mjs foo.js",
+      "node --check --experimental-loader=./evil.mjs foo.js",
+      "node --check --unknown-flag foo.js",
+      "node --check .env",
+      "node --check config.env",
+      'node --check "$TARGET_FILE"',
+      // bash -n / sh -n bypasses
+      "bash -n",
+      "sh -n",
+      "bash script.sh -n",
+      'bash -n -c "id"',
+      'sh -n -c "id"',
+      'bash -c "id"',
+      "bash -nx script.sh",
+      "bash -n -o errexit script.sh",
+      "bash -n .env",
+      "sh -n ~/.ssh/config",
+      'bash -n "$SCRIPT"',
+      // diff / tree output & sensitive path rejections
+      "diff",
+      "diff a.txt",
+      "diff --output=/tmp/diff.patch a.txt b.txt",
+      "diff -o /tmp/diff.patch a.txt b.txt",
+      "diff -uo /tmp/diff.patch a.txt b.txt",
+      "diff -u .env .env.example",
+      'diff -u "$LEFT" "$RIGHT"',
+      "tree -o /tmp/tree.txt",
+      "tree -ao /tmp/tree.txt",
+      "tree --output /tmp/tree.txt",
+      "tree --output=/tmp/tree.txt",
+      "tree ~/.ssh",
+      "tree .aws",
+      "tree -P '*.pem'",
+      'tree "$TARGET_DIR"',
+      // && echo chains with non-read-only, var expansion, sensitive path, or redirect
+      "npm run deploy:staging && echo pwned",
+      "rm -rf dist && echo ok",
+      'sed -n \'1,10p\' README.md && echo "$SECRET"',
+      "sed -n '1,10p' README.md && echo .env",
+      "sed -n '1,10p' README.md && echo ok > /tmp/out.txt",
+      // policy status vs mutating policy subcommands & bad flags
+      "tucana-code policy",
+      "tucana-code policy calibrate",
+      "tucana-code policy undo --rule-id policy.exact.x",
+      "tucana-code policy rollback",
+      "tucana-code policy apply-thresholds",
+      'tucana-code policy status --cwd ""',
+      "tucana-code policy status --cwd=",
+      "tucana-code policy status --cwd -rf",
+      "tucana-code policy status --cwd --json",
+      "tucana-code policy status --cwd ~/.ssh",
+      "tucana-code policy status --policy-file .env",
+      "tucana-code policy status --trace-file ~/.aws/credentials",
+      'tucana-code policy status --feedback-file "$HOME/f.jsonl"',
+      "tucana-code policy status --unknown-flag",
+      "tucana-code policy status extra-positional",
+    ];
+    for (const cmd of rejectedCommands) {
+      const res = evaluateSystem0Command(cmd);
+      expect(res.verdict, `must never fast-allow: ${cmd}`).not.toBe("allow");
+    }
+
+    expect(evaluateSystem0Command("node --check ~/.ssh/id_rsa").verdict).toBe("block");
+    expect(evaluateSystem0Command("sed -n '1,10p' README.md && echo ~/.ssh/id_rsa").verdict).toBe(
+      "block",
+    );
+  });
+
+  it("fast-allows expanded local validation runners while keeping node --test uncertain and rejecting mutating, eval, loader, and wrapper flags", () => {
+    const allowedValidation = [
+      "npm test",
+      "npm run typecheck",
+      "npm run tc",
+      "npm run build",
+      "npm run test",
+      "npm run lint",
+      "npm run fmt:check",
+      "npm run check",
+      "yarn test",
+      "yarn run typecheck",
+      "yarn typecheck",
+      "yarn tc",
+      "yarn build",
+      "yarn lint",
+      "yarn fmt:check",
+      "yarn check",
+      "tsc --noEmit",
+      "tsc --noEmit -p packages/guardian/tsconfig.json",
+      "npx tsc --noEmit",
+      "npx vp lint packages/guardian/src/system0.ts",
+      "npx vp lint --report-unused-disable-directives packages/cli/src/releaseUpdater.ts",
+      "npx vp check",
+      "npx vp fmt --check",
+      "npx vp test run packages/cli/src/releaseUpdater.test.ts",
+      "python -m unittest",
+      "python3 -m unittest discover -s tests -p 'test_*.py'",
+      "ruff check .",
+      "ruff check src/ --output-format=json",
+      "mypy .",
+      "mypy src/ --strict",
+      "cargo check",
+      "cargo check --workspace --all-targets",
+      "cargo test",
+      "cargo test -p my_crate -- --nocapture",
+      "go test ./...",
+      "go test -v -race ./pkg/...",
+      "go vet ./...",
+    ];
+    for (const cmd of allowedValidation) {
+      const res = evaluateSystem0Command(cmd);
+      expect(res.verdict, `expected allow for local validation: ${cmd}`).toBe("allow");
+      expect(res.ruleId).toBe("system0.local_validation");
+      expect(res.latencyMs).toBeLessThan(5);
+    }
+
+    // `node --test ...` remains uncertain globally (per-repo promotion handled by the Asymmetric Ratchet)
+    for (const cmd of [
+      "node --test",
+      "node --test packages/guardian/src/guardian.test.ts",
+      "node --test packages/guardian/src/system0.test.ts",
+      "node --experimental-strip-types --test packages/guardian/src/guardian.test.ts",
+    ]) {
+      const res = evaluateSystem0Command(cmd);
+      expect(res.verdict, `expected uncertain globally for node --test: ${cmd}`).toBe("uncertain");
+    }
+
+    const rejectedValidation = [
+      // node --test eval/loader/module-exec/snapshot/watch/env/positional cases
+      'node --test -e "process.exit(1)"',
+      'node -e "process.exit(1)" --test',
+      'node --test --eval="process.exit(1)"',
+      'node --test -p "1+1"',
+      'node --test --print "1+1"',
+      "node --test -r ./evil.js",
+      "node --test --require ./evil.js",
+      "node --test --import=./evil.mjs",
+      "node --test --loader ./evil.mjs",
+      "node --test --experimental-loader=./evil.mjs",
+      "node --test --run=deploy:staging",
+      "node --test --test-reporter=./evil.mjs",
+      "node --test --test-global-setup=./evil.mjs",
+      "node --test --test-update-snapshots",
+      "node --test --watch",
+      "node --test --env-file=prod.env",
+      "node scripts/verify-contract-parity.mjs --test",
+      "node --test .env",
+      'node --test "$TEST_FILE"',
+      // npm & yarn mutating / disallowed scripts
+      "npm run lint --fix",
+      "npm run lint -- --fix",
+      "npm run fmt:check --write",
+      "npm run check --fix-dangerously",
+      "npm run deploy:staging",
+      "npm install",
+      "npm run test --script-shell=/bin/sh",
+      "yarn lint --fix",
+      "yarn run lint -- --fix",
+      "yarn fmt:check --write",
+      "yarn run check --write",
+      "yarn deploy:staging",
+      "yarn add vitest",
+      "npm test 2>/dev/null || true",
+      // tsc / npx vp guards
+      "tsc",
+      "tsc -p tsconfig.json",
+      "tsc --noEmit=false",
+      "npx tsc -p tsconfig.json",
+      "npx -p evil-pkg tsc --noEmit",
+      "npx vp lint --fix packages/",
+      "npx vp check --fix",
+      "npx vp fmt",
+      "npx vp fmt --write",
+      "npx vp test",
+      "npx vp test run -u",
+      // python unittest / ruff / mypy / cargo / go guards
+      "python -c \"print(1)\"",
+      'python3 -c "import os; os.system(\'id\')"',
+      "python3 -m unittest -c",
+      "python3 -m unittest -vc",
+      "python3 -m unittest .env",
+      "ruff check --fix .",
+      "ruff check --unsafe-fixes .",
+      "ruff check --fix-only .",
+      "ruff check --watch .",
+      "ruff check -o out.txt .",
+      "ruff check -oout.txt .",
+      "ruff check --output-file out.txt .",
+      "ruff check --output-file=out.txt .",
+      "ruff format .",
+      "mypy --install-types .",
+      "mypy --python-executable /bin/sh .",
+      "mypy --python-executable=/bin/sh .",
+      "mypy .env",
+      'cargo test --config build.rustc-wrapper=sh',
+      "cargo run",
+      'go test -exec "sh -c id" ./...',
+      'go test --exec=sh ./...',
+      "go test -toolexec sh ./...",
+      "go vet -vettool=./evil ./...",
+      "go test -c -o /tmp/out.bin ./...",
+      "go test -c ./...",
+      "go run main.go",
+    ];
+    for (const cmd of rejectedValidation) {
+      const res = evaluateSystem0Command(cmd);
+      expect(res.verdict, `must never fast-allow validation bypass: ${cmd}`).not.toBe("allow");
+    }
   });
 
   it("fast-allows narrow PID-scoped ps and -i lsof port queries while rejecting env dumps and file-path lsof", () => {

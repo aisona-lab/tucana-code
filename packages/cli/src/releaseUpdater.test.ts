@@ -19,6 +19,7 @@ import {
   NPX_INSTALL_FALLBACK_CMD,
   parseSemver,
   resolveUpdatedRestartTargetBin,
+  sanitizeReleaseNotesSummary,
   verifyChecksumFromManifest,
 } from "./releaseUpdater.ts";
 
@@ -537,5 +538,44 @@ describe("packages/cli releaseUpdater", () => {
 
     // 7. resolveUpdatedRestartTargetBin respects explicit binPath
     expect(resolveUpdatedRestartTargetBin({ binPath: "/custom/bin.mjs" })).toBe("/custom/bin.mjs");
+  });
+
+  it("strips single-line, multi-line, and trailing unclosed HTML comments in sanitizeReleaseNotesSummary", () => {
+    expect(sanitizeReleaseNotesSummary(null)).toBeNull();
+    expect(sanitizeReleaseNotesSummary("")).toBeNull();
+
+    // Single-line HTML comment before real release line
+    expect(
+      sanitizeReleaseNotesSummary(
+        "<!-- Release notes generated using configuration in .github/release.yml -->\n- Fix System 0 release parser",
+      ),
+    ).toBe("Fix System 0 release parser");
+
+    // Multi-line HTML comment followed by GitHub headings and markdown bullets/links
+    expect(
+      sanitizeReleaseNotesSummary(
+        [
+          "<!--",
+          "  Auto-generated GitHub release template",
+          "  Do not display in Control Tower banner",
+          "-->",
+          "## What's Changed",
+          "* [Fix release summary](https://github.com/aisona-lab/tucana-code/pull/99) \u2014 clean HTML comments",
+          "**Full Changelog**: https://github.com/aisona-lab/tucana-code/compare/v0.3.4...v0.3.5",
+        ].join("\n"),
+      ),
+    ).toBe("Fix release summary - clean HTML comments");
+
+    // Comment-only bodies must return null
+    expect(sanitizeReleaseNotesSummary("<!-- single line comment -->")).toBeNull();
+    expect(
+      sanitizeReleaseNotesSummary("<!--\nmulti-line\ncomment only\n-->\n  \n<!-- second -->"),
+    ).toBeNull();
+    expect(sanitizeReleaseNotesSummary("<!-- unclosed comment only\nnever closed")).toBeNull();
+
+    // Trailing unclosed HTML comment stripped without leaking after-comment lines
+    expect(
+      sanitizeReleaseNotesSummary("<!-- intro -->\n- Ship faster safety checks <!-- trailing unclosed\nhidden line"),
+    ).toBe("Ship faster safety checks");
   });
 });
